@@ -1,0 +1,24 @@
+{
+  "name": "sarhad",
+  "version": "0.1.0",
+  "description": "Post-swarm change report: entity-level diff of what parallel coding agents changed, checked against each agent's scope",
+  "private": true,
+  "type": "module",
+  "bin": { "sarhad": "src/cli.ts" },
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "test/acceptance.sh",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@tree-sitter-grammars/tree-sitter-zig": "1.1.2",
+    "tree-sitter-python": "0.25.0",
+    "tree-sitter-typescript": "0.23.2",
+    "typescript": "7.0.2",
+    "web-tree-sitter": "0.27.2",
+    "yaml": "2.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4"
+  }
+}

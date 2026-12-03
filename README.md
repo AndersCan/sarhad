@@ -1,0 +1,104 @@
+# sarhad
+
+A change report for after a swarm of coding agents has worked in one shared working
+tree. It lists what changed, entity by entity (functions, classes, interfaces, members),
+and flags every change that no agent was scoped to make. No LLM, nothing per edit: run
+`start` before the swarm and `check` after.
+
+```
+src/parse.ts
+  ! Options            sig
+      api: …ns { trim: boolean; … → …ns { trim: boolean; strict?: boolean; …
+  ! parseHeader        sig
+      api: …ng; value: string; }… → …ng; value: string; } | null…
+  + helperX            new, unexported
+tests/parse.test.ts
+  ~ parsesEmpty        body               CREEP (scope is append-only)
+src/app.ts
+  ~ main               body               CREEP (no scope claims it)
+cosmetic only, ignored: src/format.ts::pad
+tsc: +3 errors  src/app.ts:5 TS2345, tests/parse.test.ts:5 TS18047, tests/parse.test.ts:10 TS18047
+WARN parseHeader sig changed; mentioned outside every scope in src/app.ts
+WARN new tsc error outside every scope: src/app.ts:5 TS2345
+```
+
+## Use
+
+Node 22.18 or later (runs the TypeScript sources directly).
+
+```sh
+npm install
+node src/cli.ts start <repo>          # before the swarm: records the base, checks it once
+# ... agents work ...
+node src/cli.ts check <repo> [--json] # after: report; exit 1 on any CREEP or new compiler error
+```
+
+`start` records the base commit. If the tree is dirty it commits a snapshot of it,
+untracked files included, without touching HEAD, the index or the stash. Since the tree
+is the base at that moment, it runs the language plugins in place and caches their result
+in `.git/sarhad/`, so `check` only compiles the current tree.
+
+## Scopes
+
+One file per agent, `.scopes/<agent>.yaml`. Everything else is denied.
+
+```yaml
+src/parse.ts:
+  edit: [parseHeader, Options]   # may modify these top-level entities (and their members)
+  add: true                      # may add new entities
+tests/parse.test.ts: append      # may add entities, may not change existing ones
+src/new-feature/**: any          # anything goes
+```
+
+- Files an agent creates under an `add` or `any` scope belong to it.
+- A rename needs the old and new name in `edit`; a move needs `edit` on the old file and
+  `add` (or `append`) on the new one, both in the same agent's scope.
+- Imports and other top-level statements are one `<top-level>` entity per file, allowed
+  for any agent scoped to that file.
+- A change two agents may make is flagged OVERLAP.
+
+## Report marks
+
+| Mark | Meaning |
+|---|---|
+| `+` | added |
+| `-` | deleted |
+| `~` | body changed |
+| `!` | exported, and its signature or inferred API changed |
+| `>` | renamed or moved |
+
+Edits that change only whitespace, formatting or comments are listed as cosmetic and
+never flagged.
+
+## How it works
+
+- **Entities** come from tree-sitter (`web-tree-sitter`, WebAssembly grammars) and one
+  definitions query per language in `queries/`. A language is an entry in `src/lang.ts`
+  plus a `.scm` file: TypeScript/TSX, Python and Zig today.
+- **Matching** is by qualified name (`Options::strict`). Leftover deletes and adds with
+  the same token shape (name blanked) become renames, or moves across files. Equal token
+  streams with different text mean the edit was cosmetic.
+- **Plugins** add what syntax cannot see. Each one returns a public-API dump and a list of
+  compiler errors for one checkout; the core diffs base against now. The TypeScript plugin
+  runs TypeScript 7 once with declaration emit, which gives both: the `.d.ts` shows
+  inferred types (a body edit that turns `Header` into `Header | null` is an API change),
+  and `.d.ts.map` maps each declaration back to its source. Errors are matched by file,
+  code and message, not line, since edits shift lines.
+- **Warnings**: new compiler errors in files outside every scope (evidence), and files
+  outside every scope that mention a changed signature's name (a textual hint).
+
+## Status
+
+Prototype. `npm test` runs the acceptance test: a fixture repo, three scopes and a
+scripted fake swarm (an in-scope edit, an edited test under append-only, an unrelated
+edit, an inferred return-type change, a reformat). It expects two CREEPs, the return type
+as an API change, the reformat ignored and exit code 1.
+
+Not yet:
+
+- Python and Zig plugins (pyright `--outputjson`; `zig build test`). Their files get
+  entity diffs and scope checks, but no API or error checks.
+- `tsc -b` for project references; `--incremental`.
+- Timing on a real-size repo.
+- Attributing creep to a specific agent (needs a per-agent edit log).
+- The worktree fallback (base cache missing) links only the top-level `node_modules`.

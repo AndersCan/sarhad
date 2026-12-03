@@ -1,0 +1,59 @@
+// One entry per language: grammar, definitions query, and what "exported" means.
+// A new language is one entry here plus a .scm file; no other code changes.
+import type { Node } from "web-tree-sitter";
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+
+const req = createRequire(import.meta.url);
+const queryText = (name: string) => readFileSync(new URL(`../queries/${name}.scm`, import.meta.url), "utf8");
+
+export type LangSpec = {
+  id: string;
+  exts: string[];
+  wasm: string;
+  query: string;
+  // Nodes that wrap a definition and belong to its text (export, decorators, `const x =`).
+  wrappers: Set<string>;
+  // Is this top-level-or-member definition part of the public surface? `outer` is the
+  // definition including its wrappers; `parentExported` is the containing entity's answer.
+  exported(outer: Node, name: string, parentExported: boolean | null): boolean;
+};
+
+export const LANGS: LangSpec[] = [
+  {
+    id: "typescript",
+    exts: [".ts", ".mts", ".cts"],
+    wasm: req.resolve("tree-sitter-typescript/tree-sitter-typescript.wasm"),
+    query: queryText("typescript"),
+    wrappers: new Set(["export_statement", "ambient_declaration", "lexical_declaration", "variable_declaration"]),
+    exported: (outer, _n, parent) => parent ?? outer.type === "export_statement",
+  },
+  {
+    id: "tsx",
+    exts: [".tsx"],
+    wasm: req.resolve("tree-sitter-typescript/tree-sitter-tsx.wasm"),
+    query: queryText("typescript"),
+    wrappers: new Set(["export_statement", "ambient_declaration", "lexical_declaration", "variable_declaration"]),
+    exported: (outer, _n, parent) => parent ?? outer.type === "export_statement",
+  },
+  {
+    id: "python",
+    exts: [".py", ".pyi"],
+    wasm: req.resolve("tree-sitter-python/tree-sitter-python.wasm"),
+    query: queryText("python"),
+    wrappers: new Set(["decorated_definition", "expression_statement"]),
+    exported: (_o, name, parent) => (parent ?? true) && (!name.startsWith("_") || /^__\w+__$/.test(name)),
+  },
+  {
+    id: "zig",
+    exts: [".zig"],
+    wasm: req.resolve("@tree-sitter-grammars/tree-sitter-zig/tree-sitter-zig.wasm"),
+    query: queryText("zig"),
+    wrappers: new Set([]),
+    // Fields of a pub container are public; declarations need their own `pub`.
+    exported: (outer, _n, parent) =>
+      outer.type === "container_field" ? !!parent : outer.children.some((c) => c?.type === "pub"),
+  },
+];
+
+export const langFor = (path: string) => LANGS.find((l) => l.exts.some((e) => path.endsWith(e)));

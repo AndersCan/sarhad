@@ -1,0 +1,64 @@
+// Entity diff of a set of file changes. Matches by qualified path, then pairs leftover
+// deletes and adds with the same shape as renames (same file) or moves (other file).
+import { extract, type Entity } from "./entities.ts";
+
+export type FileChange = { file: string; oldFile?: string; before: string | null; after: string | null };
+export type ChangeType = "added" | "modified" | "deleted" | "renamed" | "moved" | "cosmetic";
+export type Change = {
+  file: string; path: string; name: string; top: string; kind: string; type: ChangeType;
+  oldFile?: string; oldPath?: string;
+  exported: boolean; headerChanged: boolean; line: number;
+  before?: Entity; after?: Entity;
+  fileCreated: boolean;
+};
+
+const WHOLE = (file: string, text: string): Entity => ({
+  path: "<file>", name: "<file>", kind: "file", parent: null, exported: false, text,
+  startLine: 1, endLine: text.split("\n").length, tokens: text, shape: text, header: "",
+});
+
+async function entities(file: string, text: string | null) {
+  if (text === null) return new Map<string, Entity>();
+  const es = (await extract(file, text)) ?? [WHOLE(file, text)];
+  return new Map(es.map((e) => [e.path, e]));
+}
+
+export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
+  const out: Change[] = [];
+  const dels: Change[] = [], adds: Change[] = [];
+  for (const fc of fcs) {
+    const [b, a] = [await entities(fc.oldFile ?? fc.file, fc.before), await entities(fc.file, fc.after)];
+    const mk = (path: string, type: ChangeType, be?: Entity, ae?: Entity): Change => {
+      const e = (ae ?? be)!;
+      return {
+        file: fc.file, path, name: e.name, top: path.split("::")[0], kind: e.kind, type,
+        exported: !!(ae?.exported || be?.exported),
+        headerChanged: !!(be && ae && be.header !== ae.header),
+        line: e.startLine, before: be, after: ae, fileCreated: fc.before === null,
+        ...(fc.oldFile && be ? { oldFile: fc.oldFile } : {}),
+      };
+    };
+    for (const [p, ae] of a) {
+      const be = b.get(p);
+      if (!be) adds.push(mk(p, "added", undefined, ae));
+      else if (be.text === ae.text) continue;
+      else out.push(mk(p, be.tokens === ae.tokens ? "cosmetic" : "modified", be, ae));
+    }
+    for (const [p, be] of b) if (!a.has(p)) dels.push(mk(p, "deleted", be));
+  }
+  // Rename / move: a deleted and an added entity with the same shape (name blanked).
+  for (const add of adds) {
+    const i = dels.findIndex((d) => d.before!.shape === add.after!.shape && d.kind === add.kind);
+    if (i < 0) { out.push(add); continue; }
+    const [del] = dels.splice(i, 1);
+    out.push({ ...add, type: del.file === add.file ? "renamed" : "moved", before: del.before,
+      oldFile: del.file, oldPath: del.path, exported: add.exported || del.exported });
+  }
+  out.push(...dels);
+  // Members of an added/deleted entity are reported once, by their container.
+  const whole = new Set(out.filter((c) => c.type === "added" || c.type === "deleted").map((c) => `${c.file}|${c.path}`));
+  const ancestors = (p: string) => p.split("::").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("::"));
+  return out
+    .filter((c) => !ancestors(c.path).some((a) => whole.has(`${c.file}|${a}`)))
+    .sort((x, y) => x.file.localeCompare(y.file) || x.line - y.line);
+}

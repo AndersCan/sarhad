@@ -1,0 +1,47 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import type { FileChange } from "./diff.ts";
+
+export const git = (repo: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string } = {}) =>
+  execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28, ...opts }).trim();
+
+export const stateDir = (repo: string) => join(git(repo, ["rev-parse", "--absolute-git-dir"]), "sarhad");
+
+/** Commit of the working tree as it is, tracked and untracked (not ignored), without touching HEAD, index or stash. */
+export function snapshotCommit(repo: string): string {
+  const tmp = mkdtempSync(join(tmpdir(), "swarm-idx-"));
+  try {
+    const env = { ...process.env, GIT_INDEX_FILE: join(tmp, "index") };
+    git(repo, ["read-tree", "HEAD"], { env });
+    git(repo, ["add", "-A", "--", ".", ":!.scopes"], { env });
+    const tree = git(repo, ["write-tree"], { env });
+    if (tree === git(repo, ["rev-parse", "HEAD^{tree}"])) return git(repo, ["rev-parse", "HEAD"]);
+    return git(repo, ["commit-tree", tree, "-p", "HEAD", "-m", "sarhad base snapshot"]);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+const ignored = (p: string) => p.startsWith(".scopes/");
+
+/** Every file that differs between base and the working tree, untracked files included. */
+export function fileChanges(repo: string, base: string): FileChange[] {
+  const show = (p: string) => execFileSync("git", ["-C", repo, "show", `${base}:${p}`], { encoding: "utf8", maxBuffer: 1 << 28 });
+  const disk = (p: string) => readFileSync(join(repo, p), "utf8");
+  // Diff a throwaway index holding the whole working tree, so untracked files and renames show up.
+  const tmp = mkdtempSync(join(tmpdir(), "swarm-idx-"));
+  try {
+    const env = { ...process.env, GIT_INDEX_FILE: join(tmp, "index") };
+    git(repo, ["read-tree", base], { env });
+    git(repo, ["add", "-A", "--", ".", ":!.scopes"], { env });
+    const lines = git(repo, ["diff", "--cached", "--name-status", "-M", base], { env }).split("\n").filter(Boolean);
+    return lines.flatMap((l): FileChange[] => {
+      const [st, a, b] = l.split("\t");
+      if (ignored(b ?? a)) return [];
+      if (st === "A") return [{ file: a, before: null, after: disk(a) }];
+      if (st === "D") return [{ file: a, before: show(a), after: null }];
+      if (st.startsWith("R")) return [{ file: b, oldFile: a, before: show(a), after: disk(b) }];
+      return [{ file: a, before: show(a), after: disk(a) }];
+    });
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
