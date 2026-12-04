@@ -84,6 +84,7 @@ function edit(dir: string, change: Edit): void {
 /** Runs `check --json`; `row("file::path")` finds a row, failing with the rows that exist if it is absent. */
 function check(dir: string): Checked {
   const result = cli(["check", dir, "--json"]);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
   const report: Report = JSON.parse(result.stdout);
   function row(key: string): Row {
     let listed = "";
@@ -202,5 +203,25 @@ test("import change: the <top-level> entity is modified, in scope, not CREEP", (
   assert.deepEqual(top.agents, ["f"]);
   assert.equal(top.creep, false);
   assert.equal(top.overlap, false);
+  checked.exitIs(0);
+});
+
+test("npm test runs the acceptance script, then this file", () => {
+  const pkg: { scripts: { test: string } } = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
+  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --test src/cli.test.ts");
+});
+
+test("check before start exits 2 and says to run start", () => {
+  const result = cli(["check", init({}), "--json"]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /no base/);
+});
+
+test("start run again re-baselines to the working tree: an earlier edit is no longer a change", () => {
+  const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
+  edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });
+  assert.equal(cli(["start", dir]).status, 0);
+  const checked = check(dir);
+  assert.equal(checked.report.changes.length, 0);
   checked.exitIs(0);
 });
