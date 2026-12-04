@@ -14,10 +14,9 @@ type Row = {
   agents: string[]; why: string; creep: boolean; overlap: boolean; sig: boolean;
 };
 type Report = { changes: Row[]; cosmetic: string[]; newErrors: unknown[]; exit: number };
-type Checked = { report: Report; code: number };
-type Edit = { file: string; from: string; to: string };
-type RowKey = { key: string };
-type ExitCode = { exit: number };
+type Checked = { report: Report; code: number; row: (key: string) => Row };
+interface Edit { file: string; before: string; after: string }
+interface Exit { exit: number }
 
 const dirs: string[] = [];
 after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
@@ -42,92 +41,108 @@ export class Box {
 };
 const FOO = "export function foo(n: number): number {\n  return n + x;\n}\n";
 
-/** Base repo plus `.scopes/<agent>.yaml` files, committed, `sarhad start` run. */
-function repo(scopes: Record<string, string>): string {
+/** Runs the CLI with args; output stays in memory so nothing lands in the repo. */
+function cli(args: string[]) {
+  return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 60_000 });
+}
+
+/** Base repo plus `.scopes/<agent>.yaml` files, committed. Returns its dir, not yet started. */
+function init(scopes: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "sarhad-edge-"));
   dirs.push(dir);
-  write(dir, BASE);
-  write(dir, Object.fromEntries(Object.entries(scopes).map(([agent, yaml]) => [`.scopes/${agent}.yaml`, yaml])));
+  const scopeFiles: Record<string, string> = {};
+  for (const agent of Object.keys(scopes)) scopeFiles[`.scopes/${agent}.yaml`] = scopes[agent];
+  write(dir, { ...BASE, ...scopeFiles });
   for (const args of [["init", "-q"], ["config", "user.email", "t@x"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-qm", "base"]]) {
     const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
   }
-  const start = spawnSync(process.execPath, [CLI, "start", dir], { encoding: "utf8" });
-  assert.equal(start.status, 0, start.stderr);
+  return dir;
+}
+
+/** init, then `sarhad start`. */
+function repo(scopes: Record<string, string>): string {
+  const dir = init(scopes);
+  assert.equal(cli(["start", dir]).status, 0);
   return dir;
 }
 
 /** Writes files relative to dir, creating directories. */
 function write(dir: string, files: Record<string, string>): void {
-  for (const [file, text] of Object.entries(files)) {
+  for (const file of Object.keys(files)) {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
-    writeFileSync(join(dir, file), text);
+    writeFileSync(join(dir, file), files[file]);
   }
 }
 
-/** Replaces the one occurrence of `from` in an existing file. */
-function edit(dir: string, options: Edit): void {
-  const path = join(dir, options.file);
-  const text = readFileSync(path, "utf8");
-  assert.ok(text.includes(options.from), `${options.file} does not contain ${JSON.stringify(options.from)}`);
-  writeFileSync(path, text.replace(options.from, options.to));
+/** Replaces the one occurrence of `before` in an existing file. */
+function edit(dir: string, change: Edit): void {
+  const text = readFileSync(join(dir, change.file), "utf8");
+  assert.ok(text.includes(change.before), `${change.file} does not contain ${JSON.stringify(change.before)}`);
+  writeFileSync(join(dir, change.file), text.replace(change.before, change.after));
 }
 
-/** The fields of a `check --json` report that these tests read. */
-function isReport(value: unknown): value is Report {
-  return value instanceof Object && "changes" in value && Array.isArray(value.changes)
-    && "cosmetic" in value && Array.isArray(value.cosmetic)
-    && "newErrors" in value && Array.isArray(value.newErrors)
-    && "exit" in value && typeof value.exit === "number";
-}
-
-/** Runs `check --json`; stdout stays in memory so nothing lands in the repo. */
+/** Runs `check --json`; `row("file::path")` finds a row, failing with the rows that exist if it is absent. */
 function check(dir: string): Checked {
-  const result = spawnSync(process.execPath, [CLI, "check", dir, "--json"], { encoding: "utf8" });
-  const parsed: unknown = JSON.parse(result.stdout);
-  if (!isReport(parsed)) throw new Error(`not a check report: ${result.stdout}`);
-  return { report: parsed, code: result.status ?? -1 };
+  const result = cli(["check", dir, "--json"]);
+  const report: Report = JSON.parse(result.stdout);
+  function row(key: string): Row {
+    let listed = "";
+    for (const change of report.changes) {
+      const name = `${change.file}::${change.path}`;
+      if (name === key) return change;
+      listed += ` ${name}`;
+    }
+    assert.fail(`no row ${key}; rows:${listed}`);
+  }
+  return { report, code: result.status ?? -1, row };
 }
 
-/** The row for `file::path`; fails with the rows that exist if it is absent. */
-function row(report: Report, options: RowKey): Row {
-  const key = options.key;
-  const at = key.indexOf("::");
-  const file = key.slice(0, at);
-  const path = key.slice(at + 2);
-  const found = report.changes.find((change) => change.file === file && change.path === path);
-  const keys: string[] = [];
-  for (const change of report.changes) keys.push(`${change.file}::${change.path}`);
-  const listed = keys.join(", ");
-  assert.ok(found, `no row ${key}; rows: ${listed}`);
-  return found;
-}
-
-/** Every case: the process exit code matches the report, and the tree is error-free. */
-function expectExit(checked: Checked, options: ExitCode): void {
+/** Every case: the exit code is the report's, and the tree has no new errors. */
+function expectExit(checked: Checked, options: Exit): void {
   assert.equal(checked.code, options.exit);
-  assert.equal(checked.report.exit, checked.code);
+  assert.equal(checked.report.exit, options.exit);
   assert.equal(checked.report.newErrors.length, 0);
 }
+
+test("npm test runs the acceptance script, then this file", () => {
+  const pkg: { scripts: { test: string } } = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
+  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --test test/edge.test.ts");
+});
+
+test("check before start exits 2 and says to run start", () => {
+  const result = cli(["check", init({}), "--json"]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /no base/);
+});
+
+test("start run again re-baselines to the working tree: an earlier edit is no longer a change", () => {
+  const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
+  edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });
+  assert.equal(cli(["start", dir]).status, 0);
+  const checked = check(dir);
+  assert.equal(checked.report.changes.length, 0);
+  expectExit(checked, { exit: 0 });
+});
 
 test("untracked file under any: its new entity is the agent's, a stray file is CREEP", () => {
   const dir = repo({ n: "src/new/**: any\n" });
   write(dir, { "src/new/h.ts": "export function hello() { return 1; }\n", "src/c.ts": "export const y = 2;\n" });
   const checked = check(dir);
-  const hello = row(checked.report, { key: "src/new/h.ts::hello" });
+  const hello = checked.row("src/new/h.ts::hello");
   assert.equal(hello.type, "added");
   assert.deepEqual(hello.agents, ["n"]);
   assert.equal(hello.creep, false);
-  assert.equal(row(checked.report, { key: "src/c.ts::y" }).creep, true);
+  assert.equal(checked.row("src/c.ts::y").creep, true);
   expectExit(checked, { exit: 1 });
 });
 
 test("rename in scope: one change, renamed, not CREEP", () => {
   const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
-  edit(dir, { file: "src/a.ts", from: "function foo", to: "function bar" });
+  edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });
   const checked = check(dir);
   assert.equal(checked.report.changes.length, 1);
-  const bar = row(checked.report, { key: "src/a.ts::bar" });
+  const bar = checked.row("src/a.ts::bar");
   assert.equal(bar.type, "renamed");
   assert.equal(bar.oldPath, "foo");
   assert.deepEqual(bar.agents, ["r"]);
@@ -137,11 +152,11 @@ test("rename in scope: one change, renamed, not CREEP", () => {
 
 test("move in scope: one change, moved from a.ts, not CREEP", () => {
   const dir = repo({ m: "src/a.ts:\n  edit: [foo]\nsrc/b.ts: append\n" });
-  edit(dir, { file: "src/a.ts", from: FOO + "\n", to: "" });
-  edit(dir, { file: "src/b.ts", from: "export const x = 1;\n", to: "export const x = 1;\n\n" + FOO });
+  edit(dir, { file: "src/a.ts", before: FOO + "\n", after: "" });
+  edit(dir, { file: "src/b.ts", before: "export const x = 1;\n", after: "export const x = 1;\n\n" + FOO });
   const checked = check(dir);
   assert.equal(checked.report.changes.length, 1);
-  const moved = row(checked.report, { key: "src/b.ts::foo" });
+  const moved = checked.row("src/b.ts::foo");
   assert.equal(moved.type, "moved");
   assert.equal(moved.oldFile, "src/a.ts");
   assert.deepEqual(moved.agents, ["m"]);
@@ -154,9 +169,9 @@ test("OVERLAP: two agents may edit the same entity, flagged but not a failure", 
     p: "src/a.ts:\n  edit: [foo]\n",
     q: "src/a.ts:\n  edit: [foo]\n",
   });
-  edit(dir, { file: "src/a.ts", from: "n + x", to: "n + x + 1" });
+  edit(dir, { file: "src/a.ts", before: "n + x", after: "n + x + 1" });
   const checked = check(dir);
-  const foo = row(checked.report, { key: "src/a.ts::foo" });
+  const foo = checked.row("src/a.ts::foo");
   assert.equal(foo.type, "modified");
   assert.deepEqual([...foo.agents].sort(), ["p", "q"]);
   assert.equal(foo.overlap, true);
@@ -166,14 +181,14 @@ test("OVERLAP: two agents may edit the same entity, flagged but not a failure", 
 
 test("non-code file: an in-scope doc edit is the agent's, a new text file is CREEP", () => {
   const dir = repo({ d: "README.md: any\n" });
-  edit(dir, { file: "README.md", from: "# notes\n", to: "# notes\nmore\n" });
+  edit(dir, { file: "README.md", before: "# notes\n", after: "# notes\nmore\n" });
   write(dir, { "notes.txt": "x\n" });
   const checked = check(dir);
-  const readme = row(checked.report, { key: "README.md::<file>" });
+  const readme = checked.row("README.md::<file>");
   assert.equal(readme.type, "modified");
   assert.deepEqual(readme.agents, ["d"]);
   assert.equal(readme.creep, false);
-  const notes = row(checked.report, { key: "notes.txt::<file>" });
+  const notes = checked.row("notes.txt::<file>");
   assert.equal(notes.type, "added");
   assert.equal(notes.creep, true);
   expectExit(checked, { exit: 1 });
@@ -181,15 +196,17 @@ test("non-code file: an in-scope doc edit is the agent's, a new text file is CRE
 
 test("member of a CREEP container: the container is reported once, the member is not", () => {
   const dir = repo({ f: "src/a.ts:\n  edit: [foo]\n" });
-  edit(dir, { file: "src/a.ts", from: "this.size++", to: "this.size += 2" });
+  edit(dir, { file: "src/a.ts", before: "this.size++", after: "this.size += 2" });
   const checked = check(dir);
-  const box = row(checked.report, { key: "src/a.ts::Box" });
+  const box = checked.row("src/a.ts::Box");
   assert.equal(box.creep, true);
   assert.equal(box.why, "Box not in f's edit list");
-  const grow = row(checked.report, { key: "src/a.ts::Box::grow" });
+  const grow = checked.row("src/a.ts::Box::grow");
   assert.equal(grow.creep, false);
   assert.equal(grow.why, "see container");
-  assert.equal(checked.report.changes.filter((change) => change.creep).length, 1);
+  let creeps = 0;
+  for (const change of checked.report.changes) if (change.creep) creeps++;
+  assert.equal(creeps, 1);
   expectExit(checked, { exit: 1 });
 });
 
@@ -197,12 +214,12 @@ test("import change: the <top-level> entity is modified, in scope, not CREEP", (
   const dir = repo({ f: "src/a.ts:\n  edit: [foo]\n" });
   edit(dir, {
     file: "src/a.ts",
-    from: 'import { x } from "./b.js";\n',
-    to: 'import { readFileSync } from "node:fs";\nimport { x } from "./b.js";\n',
+    before: 'import { x } from "./b.js";\n',
+    after: 'import { readFileSync } from "node:fs";\nimport { x } from "./b.js";\n',
   });
   const checked = check(dir);
   assert.equal(checked.report.changes.length, 1);
-  const top = row(checked.report, { key: "src/a.ts::<top-level>" });
+  const top = checked.row("src/a.ts::<top-level>");
   assert.equal(top.type, "modified");
   assert.deepEqual(top.agents, ["f"]);
   assert.equal(top.creep, false);
