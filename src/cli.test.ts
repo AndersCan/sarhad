@@ -206,9 +206,9 @@ test("import change: the <top-level> entity is modified, in scope, not CREEP", (
   checked.exitIs(0);
 });
 
-test("npm test runs the acceptance script, then this file", () => {
+test("npm test runs the acceptance script, then the src and test suites", () => {
   const pkg: { scripts: { test: string } } = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
-  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --test src/cli.test.ts");
+  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --test src/*.test.ts test/*.test.ts");
 });
 
 test("check before start exits 2 and says to run start", () => {
