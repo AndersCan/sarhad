@@ -120,7 +120,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const warns: string[] = [];
   for (const r of rows.filter((r) => r.sig)) {
     let hits: string[] = [];
-    try { hits = git(repo, ["grep", "-l", "-w", "--untracked", "-F", r.top]).split("\n").filter(Boolean); } catch { /* none */ }
+    try { hits = git(repo, ["grep", "-l", "-z", "-w", "--untracked", "-F", r.top]).split("\0").filter(Boolean); } catch { /* none */ }
     const outside = hits.filter((f) => f !== r.file && !f.startsWith(".scopes/") && !inAnyScope(f, scopes));
     if (outside.length) warns.push(`${r.top} sig changed; mentioned outside every scope in ${outside.join(", ")}`);
   }

@@ -196,3 +196,74 @@ test("SARHAD_DEBUG=1 adds the stack to a failure", () => {
   const quiet = sarhad(["check", missing]);
   assert.doesNotMatch(quiet.stderr, /^\s+at /m);
 });
+
+test("check reports a changed file whose name git would quote", () => {
+  const repo = tmp();
+  git(repo, ["init", "-q"]);
+  writeFileSync(join(repo, "café.ts"), "export const a = 1\n");
+  git(repo, ["add", "café.ts"]);
+  git(repo, ["commit", "-qm", "init"]);
+  assert.equal(sarhad(["start", repo]).status, 0);
+  writeFileSync(join(repo, "café.ts"), "export const a = 2\n");
+  const run = sarhad(["check", repo, "--json"]);
+  assert.equal(run.status, 1);
+  assert.deepEqual(JSON.parse(run.stdout).changes.map((c: { file: string }) => c.file), ["café.ts"]);
+});
+
+test("start twice records the same base, and a check after the second start is clean", () => {
+  const repo = tmp();
+  git(repo, ["init", "-q"]);
+  writeFileSync(join(repo, "a.ts"), "export const a = 1\n");
+  git(repo, ["add", "a.ts"]);
+  git(repo, ["commit", "-qm", "init"]);
+  assert.equal(sarhad(["start", repo]).status, 0);
+  const base = readFileSync(join(gitDir(repo), "sarhad", "base"), "utf8");
+  assert.equal(sarhad(["start", repo]).status, 0);
+  assert.equal(readFileSync(join(gitDir(repo), "sarhad", "base"), "utf8"), base);
+  const clean = sarhad(["check", repo]);
+  assert.equal(clean.status, 0);
+  assert.match(clean.stdout.trimEnd().split("\n").at(-1) ?? "", /^result: clean; no changes since base [0-9a-f]{12}$/);
+});
+
+test("start on a dirty tree leaves HEAD, index, stash and the working tree as they were", () => {
+  const repo = tmp();
+  git(repo, ["init", "-q"]);
+  writeFileSync(join(repo, "a.ts"), "export const a = 1\n");
+  git(repo, ["add", "a.ts"]);
+  git(repo, ["commit", "-qm", "init"]);
+  writeFileSync(join(repo, "a.ts"), "export const a = 2\n");
+  git(repo, ["stash", "push", "-q", "-m", "earlier"]);
+  writeFileSync(join(repo, "a.ts"), "export const a = 3\n");
+  git(repo, ["add", "a.ts"]);
+  writeFileSync(join(repo, "a.ts"), "export const a = 4\n");
+  writeFileSync(join(repo, "untracked.ts"), "export const u = 1\n");
+  function state(): string[] {
+    return [
+      git(repo, ["rev-parse", "HEAD"]).stdout,
+      git(repo, ["diff", "--cached"]).stdout,
+      git(repo, ["stash", "list"]).stdout,
+      git(repo, ["status", "--porcelain"]).stdout,
+      readFileSync(join(repo, "a.ts"), "utf8"),
+    ];
+  }
+  const before = state();
+  assert.equal(sarhad(["start", repo]).status, 0);
+  assert.deepEqual(state(), before);
+});
+
+test("check rebuilds a missing base snapshot in a repo without node_modules and reports the same", () => {
+  const repo = tmp();
+  git(repo, ["init", "-q"]);
+  writeFileSync(join(repo, "a.ts"), "export const a = 1\n");
+  writeFileSync(join(repo, "tsconfig.json"), "{}\n");
+  git(repo, ["add", "a.ts", "tsconfig.json"]);
+  git(repo, ["commit", "-qm", "init"]);
+  assert.equal(sarhad(["start", repo]).status, 0);
+  writeFileSync(join(repo, "b.ts"), "export const b = 2\n");
+  const state = join(gitDir(repo), "sarhad");
+  const cachedRun = sarhad(["check", repo, "--json"]);
+  rmSync(join(state, "cache", readFileSync(join(state, "base"), "utf8").trim(), "tsc.json"));
+  const rebuilt = sarhad(["check", repo, "--json"]);
+  assert.equal(rebuilt.status, 1);
+  assert.deepEqual(reportOf(rebuilt), reportOf(cachedRun));
+});

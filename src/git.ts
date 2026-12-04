@@ -38,14 +38,21 @@ export function fileChanges(repo: string, base: string): FileChange[] {
     const env = { ...process.env, GIT_INDEX_FILE: join(tmp, "index") };
     git(repo, ["read-tree", base], { env });
     git(repo, ["add", "-A", "--", ".", ":!.scopes"], { env });
-    const lines = git(repo, ["diff", "--cached", "--name-status", "-M", base], { env }).split("\n").filter(Boolean);
-    return lines.flatMap((l): FileChange[] => {
-      const [st, a, b] = l.split("\t");
+    // -z: paths are NUL-terminated and unquoted (git quotes non-ASCII names otherwise); a rename has two.
+    const fields = git(repo, ["diff", "--cached", "--name-status", "-z", "-M", base], { env }).split("\0").filter(Boolean);
+    const entries: string[][] = [];
+    for (let i = 0; i < fields.length; ) {
+      const status = fields[i++];
+      entries.push([status, ...fields.slice(i, (i += status.startsWith("R") ? 2 : 1))]);
+    }
+    return entries.flatMap(([status, a, b]): FileChange[] => {
       if (ignored(b ?? a)) return [];
-      if (st === "A") return [{ file: a, before: null, after: disk(a) }];
-      if (st === "D") return [{ file: a, before: show(a), after: null }];
-      if (st.startsWith("R")) return [{ file: b, oldFile: a, before: show(a), after: disk(b) }];
-      return [{ file: a, before: show(a), after: disk(a) }];
+      switch (status[0]) {
+        case "A": return [{ file: a, before: null, after: disk(a) }];
+        case "D": return [{ file: a, before: show(a), after: null }];
+        case "R": return [{ file: b, oldFile: a, before: show(a), after: disk(b) }];
+        default: return [{ file: a, before: show(a), after: disk(a) }];
+      }
     });
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
