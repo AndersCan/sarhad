@@ -1,0 +1,166 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { HELP, USAGE, parseArgs } from "../src/args.ts";
+
+const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+const sarhad = (args: string[], cwd?: string) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd });
+const git = (cwd: string, args: string[]) =>
+  spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+const tmp = () => mkdtempSync(join(tmpdir(), "sarhad-cli-"));
+const usageErr = (message: string, usage: string) => ({ ok: false, error: { message, usage } });
+
+test("parseArgs: help and version win over everything else", () => {
+  assert.deepEqual(parseArgs([]), { ok: true, cmd: { kind: "help" } });
+  assert.deepEqual(parseArgs(["--help"]), { ok: true, cmd: { kind: "help" } });
+  assert.deepEqual(parseArgs(["-h"]), { ok: true, cmd: { kind: "help" } });
+  assert.deepEqual(parseArgs(["check", "--help"]), { ok: true, cmd: { kind: "help" } });
+  assert.deepEqual(parseArgs(["--version"]), { ok: true, cmd: { kind: "version" } });
+  assert.deepEqual(parseArgs(["bogus", "--version"]), { ok: true, cmd: { kind: "version" } });
+});
+
+test("parseArgs: usage errors name the problem and the usage line", () => {
+  assert.deepEqual(parseArgs(["bogus"]), usageErr('unknown command "bogus"', USAGE.general));
+  assert.deepEqual(parseArgs(["check", "--jsn"]), usageErr('unknown option "--jsn" for check', USAGE.check));
+  assert.deepEqual(parseArgs(["start", "--json"]), usageErr('unknown option "--json" for start', USAGE.start));
+  assert.deepEqual(parseArgs(["--jsn"]), usageErr('unknown option "--jsn"', USAGE.general));
+  assert.deepEqual(parseArgs(["check", "a", "b"]), usageErr('check takes one <repo>; extra argument "b"', USAGE.check));
+  assert.deepEqual(parseArgs(["--json"]), usageErr("no command given", USAGE.general));
+});
+
+test("parseArgs: valid commands", () => {
+  assert.deepEqual(parseArgs(["start"]), { ok: true, cmd: { kind: "start", repo: "." } });
+  assert.deepEqual(parseArgs(["start", "r"]), { ok: true, cmd: { kind: "start", repo: "r" } });
+  assert.deepEqual(parseArgs(["check"]), { ok: true, cmd: { kind: "check", repo: ".", json: false } });
+  assert.deepEqual(parseArgs(["check", "r", "--json"]), { ok: true, cmd: { kind: "check", repo: "r", json: true } });
+  assert.deepEqual(parseArgs(["check", "--json", "r"]), { ok: true, cmd: { kind: "check", repo: "r", json: true } });
+});
+
+test("sarhad --help and bare sarhad print the help on stdout, exit 0", () => {
+  for (const args of [["--help"], []]) {
+    const r = sarhad(args);
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, HELP);
+    assert.equal(r.stderr, "");
+  }
+  assert.match(HELP, /^usage: sarhad <command>/);
+});
+
+test("sarhad --version prints the package version", () => {
+  const r = sarhad(["--version"]);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /^sarhad \d+\.\d+\.\d+\n$/);
+});
+
+test("sarhad bogus: two stderr lines, empty stdout, exit 2, no stack", () => {
+  const r = sarhad(["bogus"]);
+  assert.equal(r.status, 2);
+  assert.equal(r.stdout, "");
+  const lines = r.stderr.trimEnd().split("\n");
+  assert.deepEqual(lines, ['sarhad: unknown command "bogus"', USAGE.general]);
+});
+
+test("sarhad check on a missing path, a non-git folder, a repo without commits, and before start", () => {
+  const dir = tmp();
+  const missing = join(dir, "nope");
+  const missingRun = sarhad(["check", missing]);
+  assert.equal(missingRun.status, 2);
+  assert.equal(missingRun.stderr.split("\n")[0], `sarhad: no such directory: ${missing}`);
+  const file = join(dir, "file.txt");
+  writeFileSync(file, "not a folder\n");
+  assert.equal(sarhad(["start", file]).stderr.split("\n")[0], `sarhad: no such directory: ${file}`);
+
+  const plain = join(dir, "plain");
+  mkdirSync(plain);
+  const plainRun = sarhad(["check", plain]);
+  assert.equal(plainRun.status, 2);
+  assert.equal(plainRun.stderr.split("\n")[0], `sarhad: ${plain} is not inside a git repository`);
+
+  const empty = join(dir, "empty");
+  mkdirSync(empty);
+  git(empty, ["init", "-q"]);
+  const emptyRun = sarhad(["check", empty]);
+  assert.equal(emptyRun.status, 2);
+  assert.equal(emptyRun.stderr.split("\n")[0], `sarhad: ${empty} has no commits; make the first commit, then run sarhad start`);
+
+  const committed = join(dir, "committed");
+  mkdirSync(committed);
+  git(committed, ["init", "-q"]);
+  writeFileSync(join(committed, "a.ts"), "export const a = 1\n");
+  git(committed, ["add", "a.ts"]);
+  git(committed, ["commit", "-qm", "init"]);
+  const beforeStart = sarhad(["check", committed]);
+  assert.equal(beforeStart.status, 2);
+  assert.equal(beforeStart.stderr.split("\n")[0], `sarhad: no base for ${committed}; run 'sarhad start ${committed}' first`);
+
+  for (const run of [missingRun, plainRun, emptyRun, beforeStart]) assert.doesNotMatch(run.stderr, /^\s+at /m);
+});
+
+test("sarhad start then check: clean report, then CREEP with exit 1", () => {
+  const repo = tmp();
+  git(repo, ["init", "-q"]);
+  writeFileSync(join(repo, "a.ts"), "export const a = 1\n");
+  git(repo, ["add", "a.ts"]);
+  git(repo, ["commit", "-qm", "init"]);
+
+  const started = sarhad(["start", repo]);
+  assert.equal(started.status, 0);
+  assert.match(started.stdout.trimEnd().split("\n").at(-1) ?? "", /^base [0-9a-f]{12} recorded for .+; run 'sarhad check .+' after the agents' edits$/);
+
+  const clean = sarhad(["check", repo]);
+  assert.equal(clean.status, 0);
+  assert.match(clean.stdout.trimEnd().split("\n").at(-1) ?? "", /^result: clean; no changes since base [0-9a-f]{12}$/);
+
+  writeFileSync(join(repo, "b.ts"), "export const b = 2\n");
+  const creep = sarhad(["check", repo]);
+  assert.equal(creep.status, 1);
+  assert.equal(creep.stdout.trimEnd().split("\n").at(-1), "result: 1 CREEP, 0 new errors");
+});
+
+test("a parse error that is not an unknown option is reported with the command's usage", () => {
+  assert.deepEqual(parseArgs(["check", "--json=1"]), usageErr("Option '--json' does not take an argument", USAGE.check));
+});
+
+test("a git failure prints git's first stderr line once, exit 2", () => {
+  const repo = tmp();
+  git(repo, ["init", "-q"]);
+  writeFileSync(join(repo, "a.ts"), "export const a = 1\n");
+  git(repo, ["add", "a.ts"]);
+  git(repo, ["commit", "-qm", "init"]);
+  assert.equal(sarhad(["start", repo]).status, 0);
+  const stateDirFile = spawnSync("git", ["-C", repo, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).stdout.trim();
+  writeFileSync(join(stateDirFile, "sarhad", "base"), "0123456789abcdef0123456789abcdef01234567\n");
+  const failed = sarhad(["check", repo]);
+  assert.equal(failed.status, 2);
+  assert.equal(failed.stderr.trimEnd().split("\n").length, 1);
+  assert.match(failed.stderr, /^sarhad: fatal: /);
+});
+
+test("a clean check that lists changes says so, exit 0", () => {
+  const repo = tmp();
+  git(repo, ["init", "-q"]);
+  writeFileSync(join(repo, "a.ts"), "export const a = 1\n");
+  git(repo, ["add", "a.ts"]);
+  git(repo, ["commit", "-qm", "init"]);
+  assert.equal(sarhad(["start", repo]).status, 0);
+  mkdirSync(join(repo, ".scopes"));
+  writeFileSync(join(repo, ".scopes", "agent.yaml"), "a.ts: any\n");
+  writeFileSync(join(repo, "a.ts"), "export const a = 2\n");
+  const scoped = sarhad(["check", repo]);
+  assert.equal(scoped.status, 0);
+  assert.match(scoped.stdout.trimEnd().split("\n").at(-1) ?? "", /^result: clean; 1 change since base [0-9a-f]{12}$/);
+});
+
+test("SARHAD_DEBUG=1 adds the stack to a failure", () => {
+  const dir = tmp();
+  const missing = join(dir, "nope");
+  const debugRun = spawnSync(process.execPath, [CLI, "check", missing], { encoding: "utf8", env: { ...process.env, SARHAD_DEBUG: "1" } });
+  assert.equal(debugRun.status, 2);
+  assert.match(debugRun.stderr, /^\s+at /m);
+  const quiet = sarhad(["check", missing]);
+  assert.doesNotMatch(quiet.stderr, /^\s+at /m);
+});

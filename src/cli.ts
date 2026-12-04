@@ -1,21 +1,20 @@
 #!/usr/bin/env node
 // sarhad start [repo]          record the base, snapshot its API and errors
 // sarhad check [repo] [--json] report changes since base; exit 1 on CREEP or new errors
-import { mkdirSync, writeFileSync, readFileSync, existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+// sarhad --help | --version
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { git, snapshotCommit, stateDir, fileChanges } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { loadScopes, claims, inAnyScope } from "./scopes.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { typescript } from "./plugins/typescript.ts";
+import { HELP, parseArgs, type Command } from "./args.ts";
 
 const PLUGINS: Plugin[] = [typescript];
-const [cmd = "check", ...rest] = process.argv.slice(2);
-const repo = resolve(rest.find((a) => !a.startsWith("--")) ?? ".");
-const asJson = rest.includes("--json");
-const state = stateDir(repo);
-const cacheFile = (base: string, p: Plugin) => join(state, "cache", base, `${p.id}.json`);
 
 async function snapshotAll(dir: string, plugins: Plugin[]) {
   const work = mkdtempSync(join(tmpdir(), "sarhad-"));
@@ -24,7 +23,22 @@ async function snapshotAll(dir: string, plugins: Plugin[]) {
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 
-if (cmd === "start") {
+/** Refuses before any other git call: the path, the repo, the commits. Returns the absolute path. */
+function preflight(input: string): string {
+  const abs = resolve(input);
+  if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new Error(`no such directory: ${input}`);
+  const gitOk = (args: string[]) => spawnSync("git", ["-C", abs, ...args], { encoding: "utf8" }).status === 0;
+  if (!gitOk(["rev-parse", "--is-inside-work-tree"])) throw new Error(`${abs} is not inside a git repository`);
+  if (!gitOk(["rev-parse", "--verify", "-q", "HEAD"])) throw new Error(`${abs} has no commits; make the first commit, then run sarhad start`);
+  return abs;
+}
+
+async function start(input: string): Promise<number> {
+  const repo = preflight(input);
+  const state = stateDir(repo);
+  function cacheFile(base: string, plugin: Plugin): string {
+    return join(state, "cache", base, `${plugin.id}.json`);
+  }
   const base = snapshotCommit(repo);
   mkdirSync(join(state, "cache", base), { recursive: true });
   writeFileSync(join(state, "base"), base + "\n");
@@ -34,15 +48,20 @@ if (cmd === "start") {
     writeFileSync(cacheFile(base, PLUGINS.find((p) => p.id === s.plugin)!), JSON.stringify(s));
     console.log(`${s.plugin}: base has ${s.diags.length} errors, ${s.api.length} public declarations (${s.ms} ms)`);
   }
-  console.log(`base ${base.slice(0, 12)} recorded; start the swarm`);
-  process.exit(0);
+  const short = base.slice(0, 12);
+  console.log(`base ${short} recorded for ${repo}; run 'sarhad check ${repo}' after the agents' edits`);
+  return 0;
 }
 
-if (cmd !== "check") { console.error("usage: sarhad start|check [repo] [--json]"); process.exit(2); }
-
-const baseFile = join(state, "base");
-if (!existsSync(baseFile)) { console.error("no base: run `sarhad start` before the swarm"); process.exit(2); }
-const base = readFileSync(baseFile, "utf8").trim();
+async function check(input: string, asJson: boolean): Promise<number> {
+  const repo = preflight(input);
+  const state = stateDir(repo);
+  function cacheFile(base: string, plugin: Plugin): string {
+    return join(state, "cache", base, `${plugin.id}.json`);
+  }
+  const baseFile = join(state, "base");
+  if (!existsSync(baseFile)) throw new Error(`no base for ${repo}; run 'sarhad start ${repo}' first`);
+  const base = readFileSync(baseFile, "utf8").trim();
 
 const changes = await diffChanges(fileChanges(repo, base));
 const scopes = loadScopes(repo);
@@ -112,7 +131,7 @@ const exit = creep || errors.length ? 1 : 0;
 if (asJson) {
   console.log(JSON.stringify({ base, changes: rows, cosmetic, apiChanges, newErrors: errors, warnings: warns,
     timings: Object.fromEntries(nowSnaps.map((s) => [s.plugin, s.ms])), exit }, null, 2));
-  process.exit(exit);
+  return exit;
 }
 // Show where two declarations differ, not their common prefix.
 function delta(a = "", b = "") {
@@ -140,4 +159,46 @@ for (const s of nowSnaps) {
   console.log(`${s.plugin}: +${es.length} errors${es.length ? "  " + es.map((e) => `${e.file}:${e.line} ${e.code}`).join(", ") : ""}  (${s.ms} ms)`);
 }
 for (const w of warns) console.log(`WARN ${w}`);
-process.exit(exit);
+const short = base.slice(0, 12);
+const errorWord = errors.length === 1 ? "error" : "errors";
+const changeWord = rows.length === 1 ? "change" : "changes";
+const verdict = exit
+  ? `result: ${creep} CREEP, ${errors.length} new ${errorWord}`
+  : rows.length ? `result: clean; ${rows.length} ${changeWord} since base ${short}` : `result: clean; no changes since base ${short}`;
+console.log(verdict);
+return exit;
+}
+
+function run(cmd: Command): Promise<number> {
+  if (cmd.kind === "help") { process.stdout.write(HELP); return Promise.resolve(0); }
+  if (cmd.kind === "version") { console.log(`sarhad ${version()}`); return Promise.resolve(0); }
+  if (cmd.kind === "start") return start(cmd.repo);
+  return check(cmd.repo, cmd.json);
+}
+
+function version(): string {
+  return JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")).version;
+}
+
+async function main(): Promise<void> {
+  const parsed = parseArgs(process.argv.slice(2));
+  if (!parsed.ok) {
+    console.error(`sarhad: ${parsed.error.message}`);
+    console.error(parsed.error.usage);
+    process.exitCode = 2;
+    return;
+  }
+  try {
+    process.exitCode = await run(parsed.cmd);
+  } catch (error: unknown) {
+    // The first stderr line git printed, else the message; the stack only when debugging.
+    const err = error as { stderr?: unknown; message?: unknown; stack?: unknown };
+    const firstStderr = String(err.stderr ?? "").split("\n").find((line) => line.trim() !== "");
+    console.error(`sarhad: ${firstStderr ?? String(err.message ?? error).split("\n")[0]}`);
+    if (process.env.SARHAD_DEBUG === "1") console.error(err.stack);
+    process.exitCode = 2;
+  }
+}
+
+await main();
+
