@@ -8,10 +8,11 @@ node "$HERE/src/cli.ts" check "$R"
 # Install hygiene: a dependency's install script does not run under .npmrc, and the grammars still resolve.
 H=$(mktemp -d); mkdir "$H/dep"
 echo '{"name":"dep","version":"1.0.0","scripts":{"postinstall":"touch ran"}}' > "$H/dep/package.json"
-(cd "$H/dep" && npm pack --silent >/dev/null 2>&1)
+(cd "$H/dep" && npm pack --silent >/dev/null 2>&1) || { printf 'ACCEPTANCE FAIL\n  npm pack of the fixture dependency failed\n'; exit 1; }
 echo '{"name":"host","version":"1.0.0","private":true,"dependencies":{"dep":"file:dep/dep-1.0.0.tgz"}}' > "$H/package.json"
-cp "$HERE/.npmrc" "$H/" 2>/dev/null
-(cd "$H" && npm install --no-audit --no-fund >/dev/null 2>&1)
+cp "$HERE/.npmrc" "$H/" || { printf 'ACCEPTANCE FAIL\n  repo .npmrc not copied\n'; exit 1; }
+(cd "$H" && npm install --no-audit --no-fund >/dev/null 2>&1) || { printf 'ACCEPTANCE FAIL\n  npm install of the fixture failed\n'; exit 1; }
+[ -e "$H/node_modules/dep/package.json" ] || { printf 'ACCEPTANCE FAIL\n  fixture dependency not installed\n'; exit 1; }
 if [ -e "$H/node_modules/dep/ran" ]; then printf 'ACCEPTANCE FAIL\n  dependency install script ran\n'; exit 1; fi
 node --input-type=module -e "
 import { LANGS } from '$HERE/src/lang.ts';
