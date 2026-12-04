@@ -28,13 +28,14 @@ result: 2 CREEP, 3 new errors
 Node 22.18 or later (runs the TypeScript sources directly).
 
 ```sh
-npm install && npm install -g .   # or: npm link; puts `sarhad` on PATH
+npm install && npm link           # puts `sarhad` on PATH
 sarhad start <repo>               # before the swarm: records the base, checks it once
 # ... agents work ...
 sarhad check <repo> [--json]      # after: report; exit 1 on any CREEP or new compiler error
 ```
 
 Exit codes: 0 nothing flagged, 1 CREEP or new compiler errors, 2 usage error or could not run.
+A bare `sarhad` with no command is a usage error (exit 2), so a gate that runs it without one fails.
 `sarhad --help` lists the options; `sarhad --version` prints the version.
 
 `start` records the base commit. If the tree is dirty it commits a snapshot of it,

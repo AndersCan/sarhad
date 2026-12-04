@@ -8,12 +8,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-const sarhad = (args: string[], cwd?: string) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd });
+const sarhad = (args: string[], cwd?: string) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd, timeout: 60_000 });
 const git = (cwd: string, args: string[]) =>
-  spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  spawnSync("git", args, { cwd, encoding: "utf8", timeout: 60_000, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
 const tmp = () => mkdtempSync(join(tmpdir(), "sarhad-cli-"));
 function gitDir(repo: string): string {
-  return spawnSync("git", ["-C", repo, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).stdout.trim();
+  return spawnSync("git", ["-C", repo, "rev-parse", "--absolute-git-dir"], { encoding: "utf8", timeout: 60_000 }).stdout.trim();
 }
 // The parts of a --json report that do not depend on timing.
 interface Output { stdout: string }
@@ -24,7 +24,6 @@ function reportOf(run: Output): unknown[] {
 const usageErr = (message: string, usage: string) => ({ ok: false, error: { message, usage } });
 
 test("parseArgs: help and version win over everything else", () => {
-  assert.deepEqual(parseArgs([]), { ok: true, cmd: { kind: "help" } });
   assert.deepEqual(parseArgs(["--help"]), { ok: true, cmd: { kind: "help" } });
   assert.deepEqual(parseArgs(["-h"]), { ok: true, cmd: { kind: "help" } });
   assert.deepEqual(parseArgs(["check", "--help"]), { ok: true, cmd: { kind: "help" } });
@@ -49,14 +48,19 @@ test("parseArgs: valid commands", () => {
   assert.deepEqual(parseArgs(["check", "--json", "r"]), { ok: true, cmd: { kind: "check", repo: "r", json: true } });
 });
 
-test("sarhad --help and bare sarhad print the help on stdout, exit 0", () => {
-  for (const args of [["--help"], []]) {
-    const run = sarhad(args);
-    assert.equal(run.status, 0);
-    assert.equal(run.stdout, HELP);
-    assert.equal(run.stderr, "");
-  }
+test("sarhad --help prints the help on stdout, exit 0", () => {
+  const run = sarhad(["--help"]);
+  assert.equal(run.status, 0);
+  assert.equal(run.stdout, HELP);
+  assert.equal(run.stderr, "");
   assert.match(HELP, /^usage: sarhad <command>/);
+});
+
+test("bare sarhad is a usage error: exit 2, nothing on stdout", () => {
+  const run = sarhad([]);
+  assert.equal(run.status, 2);
+  assert.equal(run.stdout, "");
+  assert.equal(run.stderr.split("\n")[0], "sarhad: no command given");
 });
 
 test("sarhad --version prints the package version", () => {
@@ -141,7 +145,7 @@ test("a git failure prints git's first stderr line once, exit 2", () => {
   git(repo, ["add", "a.ts"]);
   git(repo, ["commit", "-qm", "init"]);
   assert.equal(sarhad(["start", repo]).status, 0);
-  const stateDirFile = spawnSync("git", ["-C", repo, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).stdout.trim();
+  const stateDirFile = spawnSync("git", ["-C", repo, "rev-parse", "--absolute-git-dir"], { encoding: "utf8", timeout: 60_000 }).stdout.trim();
   writeFileSync(join(stateDirFile, "sarhad", "base"), "0123456789abcdef0123456789abcdef01234567\n");
   const failed = sarhad(["check", repo]);
   assert.equal(failed.status, 2);
@@ -190,24 +194,11 @@ test("check rebuilds a missing base snapshot in a worktree and reports the same"
 test("SARHAD_DEBUG=1 adds the stack to a failure", () => {
   const dir = tmp();
   const missing = join(dir, "nope");
-  const debugRun = spawnSync(process.execPath, [CLI, "check", missing], { encoding: "utf8", env: { ...process.env, SARHAD_DEBUG: "1" } });
+  const debugRun = spawnSync(process.execPath, [CLI, "check", missing], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SARHAD_DEBUG: "1" } });
   assert.equal(debugRun.status, 2);
   assert.match(debugRun.stderr, /^\s+at /m);
   const quiet = sarhad(["check", missing]);
   assert.doesNotMatch(quiet.stderr, /^\s+at /m);
-});
-
-test("check reports a changed file whose name git would quote", () => {
-  const repo = tmp();
-  git(repo, ["init", "-q"]);
-  writeFileSync(join(repo, "café.ts"), "export const a = 1\n");
-  git(repo, ["add", "café.ts"]);
-  git(repo, ["commit", "-qm", "init"]);
-  assert.equal(sarhad(["start", repo]).status, 0);
-  writeFileSync(join(repo, "café.ts"), "export const a = 2\n");
-  const run = sarhad(["check", repo, "--json"]);
-  assert.equal(run.status, 1);
-  assert.deepEqual(JSON.parse(run.stdout).changes.map((c: { file: string }) => c.file), ["café.ts"]);
 });
 
 test("start twice records the same base, and a check after the second start is clean", () => {

@@ -82,8 +82,9 @@ function commandOf(flags: Flags): Parsed {
 
 /** argv = process.argv.slice(2). Help and version win over every other argument. */
 export function parseArgs(argv: string[]): Parsed {
-  const wantsHelp = argv.length === 0 || argv.includes("--help") || argv.includes("-h");
-  if (wantsHelp) return { ok: true, cmd: { kind: "help" } };
+  // A bare `sarhad` is a usage error, so a gate that runs it without a command fails rather than passes.
+  if (argv.length === 0) return { ok: false, error: { message: "no command given", usage: USAGE.general } };
+  if (argv.includes("--help") || argv.includes("-h")) return { ok: true, cmd: { kind: "help" } };
   if (argv.includes("--version")) return { ok: true, cmd: { kind: "version" } };
   const word = argv.find((arg) => !arg.startsWith("-"));
   const raw = unsafeNodeParse(argv);
