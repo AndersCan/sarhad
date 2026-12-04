@@ -7,7 +7,7 @@
   "bin": { "sarhad": "src/cli.ts" },
   "engines": { "node": ">=22.18" },
   "scripts": {
-    "test": "test/acceptance.sh",
+    "test": "test/acceptance.sh && node --test src/cli.test.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

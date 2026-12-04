@@ -93,6 +93,7 @@ Prototype. `npm test` runs the acceptance test: a fixture repo, three scopes and
 scripted fake swarm (an in-scope edit, an edited test under append-only, an unrelated
 edit, an inferred return-type change, a reformat). It expects two CREEPs, the return type
 as an API change, the reformat ignored and exit code 1.
+`npm test` then runs `src/cli.test.ts`, one test per hand-tested edge case.
 
 Not yet:
 

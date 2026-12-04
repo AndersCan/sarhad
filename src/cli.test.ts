@@ -1,0 +1,227 @@
+// One test per hand-tested edge case: a real git repo in a temp dir, `start`, an edit, `check --json`.
+import { after, test } from "node:test";
+import { dirname, join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+
+const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
+
+type Row = {
+  file: string; path: string; type: string; oldFile?: string; oldPath?: string;
+  agents: string[]; why: string; creep: boolean; overlap: boolean; sig: boolean;
+};
+type Report = { changes: Row[]; cosmetic: string[]; newErrors: unknown[]; exit: number };
+type Checked = { report: Report; code: number; row: (key: string) => Row; exitIs: (exit: number) => void };
+interface Edit { file: string; before: string; after: string }
+
+const dirs: string[] = [];
+after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
+
+const BASE: Record<string, string> = {
+  "tsconfig.json": `{ "compilerOptions": { "strict": true, "target": "es2022", "module": "nodenext", "declaration": true, "skipLibCheck": true }, "include": ["src"] }\n`,
+  "src/a.ts": `import { x } from "./b.js";
+
+export function foo(n: number): number {
+  return n + x;
+}
+
+export class Box {
+  size = 1;
+  grow(): void {
+    this.size++;
+  }
+}
+`,
+  "src/b.ts": "export const x = 1;\n",
+  "README.md": "# notes\n",
+};
+const FOO = "export function foo(n: number): number {\n  return n + x;\n}\n";
+
+/** Runs the CLI with args; output stays in memory so nothing lands in the repo. */
+function cli(args: string[]) {
+  return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 60_000 });
+}
+
+/** Base repo plus `.scopes/<agent>.yaml` files, committed. Returns its dir, not yet started. */
+function init(scopes: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-edge-"));
+  dirs.push(dir);
+  const scopeFiles: Record<string, string> = {};
+  for (const agent of Object.keys(scopes)) scopeFiles[`.scopes/${agent}.yaml`] = scopes[agent];
+  write(dir, { ...BASE, ...scopeFiles });
+  for (const args of [["init", "-q"], ["config", "user.email", "t@x"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-qm", "base"]]) {
+    const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  return dir;
+}
+
+/** init, then `sarhad start`. */
+function repo(scopes: Record<string, string>): string {
+  const dir = init(scopes);
+  assert.equal(cli(["start", dir]).status, 0);
+  return dir;
+}
+
+/** Writes files relative to dir, creating directories. */
+function write(dir: string, files: Record<string, string>): void {
+  for (const file of Object.keys(files)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), files[file]);
+  }
+}
+
+/** Replaces the one occurrence of `before` in an existing file. */
+function edit(dir: string, change: Edit): void {
+  const text = readFileSync(join(dir, change.file), "utf8");
+  assert.ok(text.includes(change.before), `${change.file} does not contain ${JSON.stringify(change.before)}`);
+  writeFileSync(join(dir, change.file), text.replace(change.before, change.after));
+}
+
+/** Runs `check --json`; `row("file::path")` finds a row, failing with the rows that exist if it is absent. */
+function check(dir: string): Checked {
+  const result = cli(["check", dir, "--json"]);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report: Report = JSON.parse(result.stdout);
+  function row(key: string): Row {
+    let listed = "";
+    for (const change of report.changes) {
+      const name = `${change.file}::${change.path}`;
+      if (name === key) return change;
+      listed += ` ${name}`;
+    }
+    assert.fail(`no row ${key}; rows:${listed}`);
+  }
+  const code = result.status ?? -1;
+  function exitIs(exit: number): void {
+    assert.equal(code, exit);
+    assert.equal(report.exit, exit);
+    assert.equal(report.newErrors.length, 0);
+  }
+  return { report, code, row, exitIs };
+}
+
+test("untracked file under any: its new entity is the agent's, a stray file is CREEP", () => {
+  const dir = repo({ n: "src/new/**: any\n" });
+  write(dir, { "src/new/h.ts": "export function hello() { return 1; }\n", "src/c.ts": "export const y = 2;\n" });
+  const checked = check(dir);
+  const hello = checked.row("src/new/h.ts::hello");
+  assert.equal(hello.type, "added");
+  assert.deepEqual(hello.agents, ["n"]);
+  assert.equal(hello.creep, false);
+  assert.equal(checked.row("src/c.ts::y").creep, true);
+  checked.exitIs(1);
+});
+
+test("rename in scope: one change, renamed, not CREEP", () => {
+  const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
+  edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });
+  const checked = check(dir);
+  assert.equal(checked.report.changes.length, 1);
+  const bar = checked.row("src/a.ts::bar");
+  assert.equal(bar.type, "renamed");
+  assert.equal(bar.oldPath, "foo");
+  assert.deepEqual(bar.agents, ["r"]);
+  assert.equal(bar.creep, false);
+  checked.exitIs(0);
+});
+
+test("move in scope: one change, moved from a.ts, not CREEP", () => {
+  const dir = repo({ m: "src/a.ts:\n  edit: [foo]\nsrc/b.ts: append\n" });
+  edit(dir, { file: "src/a.ts", before: FOO + "\n", after: "" });
+  edit(dir, { file: "src/b.ts", before: "export const x = 1;\n", after: "export const x = 1;\n\n" + FOO });
+  const checked = check(dir);
+  assert.equal(checked.report.changes.length, 1);
+  const moved = checked.row("src/b.ts::foo");
+  assert.equal(moved.type, "moved");
+  assert.equal(moved.oldFile, "src/a.ts");
+  assert.deepEqual(moved.agents, ["m"]);
+  assert.equal(moved.creep, false);
+  checked.exitIs(0);
+});
+
+test("OVERLAP: two agents may edit the same entity, flagged but not a failure", () => {
+  const dir = repo({
+    p: "src/a.ts:\n  edit: [foo]\n",
+    q: "src/a.ts:\n  edit: [foo]\n",
+  });
+  edit(dir, { file: "src/a.ts", before: "n + x", after: "n + x + 1" });
+  const checked = check(dir);
+  const foo = checked.row("src/a.ts::foo");
+  assert.equal(foo.type, "modified");
+  assert.deepEqual([...foo.agents].sort(), ["p", "q"]);
+  assert.equal(foo.overlap, true);
+  assert.equal(foo.creep, false);
+  checked.exitIs(0);
+});
+
+test("non-code file: an in-scope doc edit is the agent's, a new text file is CREEP", () => {
+  const dir = repo({ d: "README.md: any\n" });
+  edit(dir, { file: "README.md", before: "# notes\n", after: "# notes\nmore\n" });
+  write(dir, { "notes.txt": "x\n" });
+  const checked = check(dir);
+  const readme = checked.row("README.md::<file>");
+  assert.equal(readme.type, "modified");
+  assert.deepEqual(readme.agents, ["d"]);
+  assert.equal(readme.creep, false);
+  const notes = checked.row("notes.txt::<file>");
+  assert.equal(notes.type, "added");
+  assert.equal(notes.creep, true);
+  checked.exitIs(1);
+});
+
+test("member of a CREEP container: the container is reported once, the member is not", () => {
+  const dir = repo({ f: "src/a.ts:\n  edit: [foo]\n" });
+  edit(dir, { file: "src/a.ts", before: "this.size++", after: "this.size += 2" });
+  const checked = check(dir);
+  const box = checked.row("src/a.ts::Box");
+  assert.equal(box.creep, true);
+  assert.equal(box.why, "Box not in f's edit list");
+  const grow = checked.row("src/a.ts::Box::grow");
+  assert.equal(grow.creep, false);
+  assert.equal(grow.why, "see container");
+  let creeps = 0;
+  for (const change of checked.report.changes) if (change.creep) creeps++;
+  assert.equal(creeps, 1);
+  checked.exitIs(1);
+});
+
+test("import change: the <top-level> entity is modified, in scope, not CREEP", () => {
+  const dir = repo({ f: "src/a.ts:\n  edit: [foo]\n" });
+  edit(dir, {
+    file: "src/a.ts",
+    before: 'import { x } from "./b.js";\n',
+    after: 'import { readFileSync } from "node:fs";\nimport { x } from "./b.js";\n',
+  });
+  const checked = check(dir);
+  assert.equal(checked.report.changes.length, 1);
+  const top = checked.row("src/a.ts::<top-level>");
+  assert.equal(top.type, "modified");
+  assert.deepEqual(top.agents, ["f"]);
+  assert.equal(top.creep, false);
+  assert.equal(top.overlap, false);
+  checked.exitIs(0);
+});
+
+test("npm test runs the acceptance script, then this file", () => {
+  const pkg: { scripts: { test: string } } = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
+  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --test src/cli.test.ts");
+});
+
+test("check before start exits 2 and says to run start", () => {
+  const result = cli(["check", init({}), "--json"]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /no base/);
+});
+
+test("start run again re-baselines to the working tree: an earlier edit is no longer a change", () => {
+  const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
+  edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });
+  assert.equal(cli(["start", dir]).status, 0);
+  const checked = check(dir);
+  assert.equal(checked.report.changes.length, 0);
+  checked.exitIs(0);
+});
