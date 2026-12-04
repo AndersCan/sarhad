@@ -41,22 +41,13 @@ exit status:
 const COMMANDS = ["start", "check"];
 
 type Flags = { json: boolean; positionals: string[] };
-type Raw = { ok: true; flags: Flags } | { ok: false; message: string };
+type Raw = { ok: true; parsed: ReturnType<typeof nodeParseArgs> } | { ok: false; message: string };
 type Broken = { word: string | undefined; unknownOption: string | undefined; message: string };
-
-interface NodeParsed {
-  values: { json?: string | boolean };
-  positionals: string[];
-}
-
-function flagsOf(parsed: NodeParsed): Flags {
-  return { json: parsed.values.json === true, positionals: parsed.positionals };
-}
 
 // The one unsafe call: node:util throws on an unknown option, and that comes back as a value.
 function unsafeNodeParse(argv: string[]): Raw {
   try {
-    return { ok: true, flags: flagsOf(nodeParseArgs({ args: argv, options: { json: { type: "boolean" } }, strict: true, allowPositionals: true })) };
+    return { ok: true, parsed: nodeParseArgs({ args: argv, options: { json: { type: "boolean" } }, strict: true, allowPositionals: true }) };
   } catch (error: unknown) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
@@ -70,25 +61,21 @@ function usageOf(name: string | undefined): string {
   return name === "start" ? USAGE.start : name === "check" ? USAGE.check : USAGE.general;
 }
 
-function usageError(error: UsageError): Parsed {
-  return { ok: false, error };
-}
-
 function brokenArgs(broken: Broken): Parsed {
   const isUnknownCommand = broken.word !== undefined && !COMMANDS.includes(broken.word);
-  if (isUnknownCommand) return usageError({ message: `unknown command "${broken.word}"`, usage: USAGE.general });
-  if (broken.unknownOption === undefined) return usageError({ message: broken.message, usage: usageOf(broken.word) });
-  if (broken.word === undefined) return usageError({ message: `unknown option "${broken.unknownOption}"`, usage: USAGE.general });
-  return usageError({ message: `unknown option "${broken.unknownOption}" for ${broken.word}`, usage: usageOf(broken.word) });
+  if (isUnknownCommand) return { ok: false, error: { message: `unknown command "${broken.word}"`, usage: USAGE.general } };
+  if (broken.unknownOption === undefined) return { ok: false, error: { message: broken.message, usage: usageOf(broken.word) } };
+  if (broken.word === undefined) return { ok: false, error: { message: `unknown option "${broken.unknownOption}"`, usage: USAGE.general } };
+  return { ok: false, error: { message: `unknown option "${broken.unknownOption}" for ${broken.word}`, usage: usageOf(broken.word) } };
 }
 
 function commandOf(flags: Flags): Parsed {
   const [name, ...rest] = flags.positionals;
-  if (name === undefined) return usageError({ message: "no command given", usage: USAGE.general });
-  if (!COMMANDS.includes(name)) return usageError({ message: `unknown command "${name}"`, usage: USAGE.general });
+  if (name === undefined) return { ok: false, error: { message: "no command given", usage: USAGE.general } };
+  if (!COMMANDS.includes(name)) return { ok: false, error: { message: `unknown command "${name}"`, usage: USAGE.general } };
   const isStart = name === "start";
-  if (isStart && flags.json) return usageError({ message: `unknown option "--json" for start`, usage: USAGE.start });
-  if (rest.length > 1) return usageError({ message: `${name} takes one <repo>; extra argument "${rest[1]}"`, usage: usageOf(name) });
+  if (isStart && flags.json) return { ok: false, error: { message: `unknown option "--json" for start`, usage: USAGE.start } };
+  if (rest.length > 1) return { ok: false, error: { message: `${name} takes one <repo>; extra argument "${rest[1]}"`, usage: usageOf(name) } };
   const repo = rest[0] ?? ".";
   return isStart ? { ok: true, cmd: { kind: "start", repo } } : { ok: true, cmd: { kind: "check", repo, json: flags.json } };
 }
@@ -101,5 +88,5 @@ export function parseArgs(argv: string[]): Parsed {
   const word = argv.find((arg) => !arg.startsWith("-"));
   const raw = unsafeNodeParse(argv);
   if (!raw.ok) return brokenArgs({ word, unknownOption: unknownOptionOf(raw.message), message: raw.message.split("\n")[0] });
-  return commandOf(raw.flags);
+  return commandOf({ json: raw.parsed.values.json === true, positionals: raw.parsed.positionals });
 }

@@ -2,6 +2,7 @@
 // sarhad start [repo]          record the base, snapshot its API and errors
 // sarhad check [repo] [--json] report changes since base; exit 1 on CREEP or new errors
 // sarhad --help | --version
+import { type Command, HELP, parseArgs } from "./args.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -12,9 +13,12 @@ import { diffChanges, type Change } from "./diff.ts";
 import { loadScopes, claims, inAnyScope } from "./scopes.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { typescript } from "./plugins/typescript.ts";
-import { HELP, parseArgs, type Command } from "./args.ts";
 
 const PLUGINS: Plugin[] = [typescript];
+
+function cacheFile(cacheDir: string, plugin: Plugin): string {
+  return join(cacheDir, `${plugin.id}.json`);
+}
 
 async function snapshotAll(dir: string, plugins: Plugin[]) {
   const work = mkdtempSync(join(tmpdir(), "sarhad-"));
@@ -36,16 +40,14 @@ function preflight(input: string): string {
 async function start(input: string): Promise<number> {
   const repo = preflight(input);
   const state = stateDir(repo);
-  function cacheFile(base: string, plugin: Plugin): string {
-    return join(state, "cache", base, `${plugin.id}.json`);
-  }
   const base = snapshotCommit(repo);
-  mkdirSync(join(state, "cache", base), { recursive: true });
+  const cacheDir = join(state, "cache", base);
+  mkdirSync(cacheDir, { recursive: true });
   writeFileSync(join(state, "base"), base + "\n");
   // The working tree is the base right now, so check it in place: no worktree, warm caches.
   const plugins = PLUGINS.filter((p) => p.applies(repo));
   for (const s of await snapshotAll(repo, plugins)) {
-    writeFileSync(cacheFile(base, PLUGINS.find((p) => p.id === s.plugin)!), JSON.stringify(s));
+    writeFileSync(cacheFile(cacheDir, PLUGINS.find((p) => p.id === s.plugin)!), JSON.stringify(s));
     console.log(`${s.plugin}: base has ${s.diags.length} errors, ${s.api.length} public declarations (${s.ms} ms)`);
   }
   const short = base.slice(0, 12);
@@ -56,31 +58,30 @@ async function start(input: string): Promise<number> {
 async function check(input: string, asJson: boolean): Promise<number> {
   const repo = preflight(input);
   const state = stateDir(repo);
-  function cacheFile(base: string, plugin: Plugin): string {
-    return join(state, "cache", base, `${plugin.id}.json`);
-  }
   const baseFile = join(state, "base");
   if (!existsSync(baseFile)) throw new Error(`no base for ${repo}; run 'sarhad start ${repo}' first`);
   const base = readFileSync(baseFile, "utf8").trim();
+  const cacheDir = join(state, "cache", base);
 
   const changes = await diffChanges(fileChanges(repo, base));
   const scopes = loadScopes(repo);
 
   // Plugins: base from the cache written at start; a worktree only if it is missing.
   const plugins = PLUGINS.filter((p) => p.applies(repo));
-  const cached = plugins.map((p) => existsSync(cacheFile(base, p)) ? JSON.parse(readFileSync(cacheFile(base, p), "utf8")) as Snapshot : null);
+  const cached = plugins.map((p) => existsSync(cacheFile(cacheDir, p)) ? JSON.parse(readFileSync(cacheFile(cacheDir, p), "utf8")) as Snapshot : null);
   const missing = plugins.filter((_, i) => !cached[i]);
   let baseSnaps: Snapshot[] = cached.filter((s): s is Snapshot => !!s);
-  const nowPromise = snapshotAll(repo, plugins);
+  const nowSnaps = await snapshotAll(repo, plugins);
   if (missing.length) {
     const wt = mkdtempSync(join(tmpdir(), "swarm-base-"));
     try {
       git(repo, ["worktree", "add", "--detach", "-q", wt, base]);
-      if (existsSync(join(repo, "node_modules"))) symlinkSync(join(repo, "node_modules"), join(wt, "node_modules"));
-      baseSnaps = baseSnaps.concat(await snapshotAll(wt, missing));
-    } finally { git(repo, ["worktree", "remove", "--force", wt]); rmSync(wt, { recursive: true, force: true }); }
+      try {
+        if (existsSync(join(repo, "node_modules"))) symlinkSync(join(repo, "node_modules"), join(wt, "node_modules"));
+        baseSnaps = baseSnaps.concat(await snapshotAll(wt, missing));
+      } finally { git(repo, ["worktree", "remove", "--force", wt]); }
+    } finally { rmSync(wt, { recursive: true, force: true }); }
   }
-  const nowSnaps = await nowPromise;
 
   type ApiChange = { plugin: string; file: string; path: string; before?: string; after?: string };
   const apiChanges: ApiChange[] = [];

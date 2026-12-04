@@ -1,17 +1,26 @@
+import { HELP, parseArgs, USAGE } from "../src/args.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HELP, USAGE, parseArgs } from "../src/args.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const sarhad = (args: string[], cwd?: string) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd });
 const git = (cwd: string, args: string[]) =>
   spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
 const tmp = () => mkdtempSync(join(tmpdir(), "sarhad-cli-"));
+function gitDir(repo: string): string {
+  return spawnSync("git", ["-C", repo, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).stdout.trim();
+}
+// The parts of a --json report that do not depend on timing.
+interface Output { stdout: string }
+function reportOf(run: Output): unknown[] {
+  const report = JSON.parse(run.stdout);
+  return [report.changes, report.apiChanges, report.newErrors, report.warnings];
+}
 const usageErr = (message: string, usage: string) => ({ ok: false, error: { message, usage } });
 
 test("parseArgs: help and version win over everything else", () => {
@@ -42,18 +51,18 @@ test("parseArgs: valid commands", () => {
 
 test("sarhad --help and bare sarhad print the help on stdout, exit 0", () => {
   for (const args of [["--help"], []]) {
-    const r = sarhad(args);
-    assert.equal(r.status, 0);
-    assert.equal(r.stdout, HELP);
-    assert.equal(r.stderr, "");
+    const run = sarhad(args);
+    assert.equal(run.status, 0);
+    assert.equal(run.stdout, HELP);
+    assert.equal(run.stderr, "");
   }
   assert.match(HELP, /^usage: sarhad <command>/);
 });
 
 test("sarhad --version prints the package version", () => {
-  const r = sarhad(["--version"]);
-  assert.equal(r.status, 0);
-  assert.match(r.stdout, /^sarhad \d+\.\d+\.\d+\n$/);
+  const run = sarhad(["--version"]);
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /^sarhad \d+\.\d+\.\d+\n$/);
 });
 
 test("sarhad bogus: two stderr lines, empty stdout, exit 2, no stack", () => {
@@ -153,6 +162,29 @@ test("a clean check that lists changes says so, exit 0", () => {
   const scoped = sarhad(["check", repo]);
   assert.equal(scoped.status, 0);
   assert.match(scoped.stdout.trimEnd().split("\n").at(-1) ?? "", /^result: clean; 1 change since base [0-9a-f]{12}$/);
+});
+
+test("check rebuilds a missing base snapshot in a worktree and reports the same", () => {
+  const repo = tmp();
+  git(repo, ["init", "-q"]);
+  // a.ts types come from node_modules, so the rebuilt base only matches if node_modules is linked into the worktree.
+  mkdirSync(join(repo, "node_modules", "pkg"), { recursive: true });
+  writeFileSync(join(repo, "node_modules", "pkg", "package.json"), '{ "name": "pkg", "types": "index.d.ts" }\n');
+  writeFileSync(join(repo, "node_modules", "pkg", "index.d.ts"), "export declare const x: number;\n");
+  writeFileSync(join(repo, "a.ts"), 'import { x } from "pkg";\nexport function a() { return x; }\n');
+  writeFileSync(join(repo, "tsconfig.json"), "{}\n");
+  writeFileSync(join(repo, ".gitignore"), "node_modules\n");
+  git(repo, ["add", "a.ts", "tsconfig.json", ".gitignore"]);
+  git(repo, ["commit", "-qm", "init"]);
+  assert.equal(sarhad(["start", repo]).status, 0);
+  writeFileSync(join(repo, "b.ts"), "export const b = 2\n");
+  const state = join(gitDir(repo), "sarhad");
+  const cachedRun = sarhad(["check", repo, "--json"]);
+  rmSync(join(state, "cache", readFileSync(join(state, "base"), "utf8").trim(), "tsc.json"));
+  const rebuilt = sarhad(["check", repo, "--json"]);
+  assert.equal(rebuilt.status, 1);
+  assert.equal(rebuilt.status, cachedRun.status);
+  assert.deepEqual(reportOf(rebuilt), reportOf(cachedRun));
 });
 
 test("SARHAD_DEBUG=1 adds the stack to a failure", () => {
