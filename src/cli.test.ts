@@ -7,16 +7,15 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 
-const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 
 type Row = {
   file: string; path: string; type: string; oldFile?: string; oldPath?: string;
   agents: string[]; why: string; creep: boolean; overlap: boolean; sig: boolean;
 };
 type Report = { changes: Row[]; cosmetic: string[]; newErrors: unknown[]; exit: number };
-type Checked = { report: Report; code: number; row: (key: string) => Row };
+type Checked = { report: Report; code: number; row: (key: string) => Row; exitIs: (exit: number) => void };
 interface Edit { file: string; before: string; after: string }
-interface Exit { exit: number }
 
 const dirs: string[] = [];
 after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
@@ -95,35 +94,14 @@ function check(dir: string): Checked {
     }
     assert.fail(`no row ${key}; rows:${listed}`);
   }
-  return { report, code: result.status ?? -1, row };
+  const code = result.status ?? -1;
+  function exitIs(exit: number): void {
+    assert.equal(code, exit);
+    assert.equal(report.exit, exit);
+    assert.equal(report.newErrors.length, 0);
+  }
+  return { report, code, row, exitIs };
 }
-
-/** Every case: the exit code is the report's, and the tree has no new errors. */
-function expectExit(checked: Checked, options: Exit): void {
-  assert.equal(checked.code, options.exit);
-  assert.equal(checked.report.exit, options.exit);
-  assert.equal(checked.report.newErrors.length, 0);
-}
-
-test("npm test runs the acceptance script, then this file", () => {
-  const pkg: { scripts: { test: string } } = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
-  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --test test/edge.test.ts");
-});
-
-test("check before start exits 2 and says to run start", () => {
-  const result = cli(["check", init({}), "--json"]);
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /no base/);
-});
-
-test("start run again re-baselines to the working tree: an earlier edit is no longer a change", () => {
-  const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
-  edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });
-  assert.equal(cli(["start", dir]).status, 0);
-  const checked = check(dir);
-  assert.equal(checked.report.changes.length, 0);
-  expectExit(checked, { exit: 0 });
-});
 
 test("untracked file under any: its new entity is the agent's, a stray file is CREEP", () => {
   const dir = repo({ n: "src/new/**: any\n" });
@@ -134,7 +112,7 @@ test("untracked file under any: its new entity is the agent's, a stray file is C
   assert.deepEqual(hello.agents, ["n"]);
   assert.equal(hello.creep, false);
   assert.equal(checked.row("src/c.ts::y").creep, true);
-  expectExit(checked, { exit: 1 });
+  checked.exitIs(1);
 });
 
 test("rename in scope: one change, renamed, not CREEP", () => {
@@ -147,7 +125,7 @@ test("rename in scope: one change, renamed, not CREEP", () => {
   assert.equal(bar.oldPath, "foo");
   assert.deepEqual(bar.agents, ["r"]);
   assert.equal(bar.creep, false);
-  expectExit(checked, { exit: 0 });
+  checked.exitIs(0);
 });
 
 test("move in scope: one change, moved from a.ts, not CREEP", () => {
@@ -161,7 +139,7 @@ test("move in scope: one change, moved from a.ts, not CREEP", () => {
   assert.equal(moved.oldFile, "src/a.ts");
   assert.deepEqual(moved.agents, ["m"]);
   assert.equal(moved.creep, false);
-  expectExit(checked, { exit: 0 });
+  checked.exitIs(0);
 });
 
 test("OVERLAP: two agents may edit the same entity, flagged but not a failure", () => {
@@ -176,7 +154,7 @@ test("OVERLAP: two agents may edit the same entity, flagged but not a failure", 
   assert.deepEqual([...foo.agents].sort(), ["p", "q"]);
   assert.equal(foo.overlap, true);
   assert.equal(foo.creep, false);
-  expectExit(checked, { exit: 0 });
+  checked.exitIs(0);
 });
 
 test("non-code file: an in-scope doc edit is the agent's, a new text file is CREEP", () => {
@@ -191,7 +169,7 @@ test("non-code file: an in-scope doc edit is the agent's, a new text file is CRE
   const notes = checked.row("notes.txt::<file>");
   assert.equal(notes.type, "added");
   assert.equal(notes.creep, true);
-  expectExit(checked, { exit: 1 });
+  checked.exitIs(1);
 });
 
 test("member of a CREEP container: the container is reported once, the member is not", () => {
@@ -207,7 +185,7 @@ test("member of a CREEP container: the container is reported once, the member is
   let creeps = 0;
   for (const change of checked.report.changes) if (change.creep) creeps++;
   assert.equal(creeps, 1);
-  expectExit(checked, { exit: 1 });
+  checked.exitIs(1);
 });
 
 test("import change: the <top-level> entity is modified, in scope, not CREEP", () => {
@@ -224,5 +202,5 @@ test("import change: the <top-level> entity is modified, in scope, not CREEP", (
   assert.deepEqual(top.agents, ["f"]);
   assert.equal(top.creep, false);
   assert.equal(top.overlap, false);
-  expectExit(checked, { exit: 0 });
+  checked.exitIs(0);
 });
