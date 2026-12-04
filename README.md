@@ -93,9 +93,10 @@ never flagged.
 
 ## Status
 
-Prototype. `npm test` runs the acceptance test and the CLI tests (`test/cli.test.ts`): the
-acceptance test is a fixture repo, three scopes and a scripted fake swarm (an in-scope edit, an edited test under append-only, an unrelated
-edit, an inferred return-type change, a reformat). It expects two CREEPs, the return type
+Prototype. `npm test` runs the acceptance test and the CLI tests (`test/cli.test.ts`).
+The acceptance test is a fixture repo, three scopes and a scripted fake swarm (an
+in-scope edit, an edited test under append-only, an unrelated edit, an inferred
+return-type change, a reformat). It expects two CREEPs, the return type
 as an API change, the reformat ignored and exit code 1.
 `npm test` then runs `src/cli.test.ts`, one test per hand-tested edge case.
 
