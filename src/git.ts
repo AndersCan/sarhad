@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import type { FileChange } from "./diff.ts";
 
 export const git = (repo: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string } = {}) =>
-  execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28, ...opts }).trim();
+  execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe", ...opts }).trim();
 
 export const stateDir = (repo: string) => join(git(repo, ["rev-parse", "--absolute-git-dir"]), "sarhad");
 
@@ -26,7 +26,7 @@ const ignored = (p: string) => p.startsWith(".scopes/");
 
 /** Every file that differs between base and the working tree, untracked files included. */
 export function fileChanges(repo: string, base: string): FileChange[] {
-  const show = (p: string) => execFileSync("git", ["-C", repo, "show", `${base}:${p}`], { encoding: "utf8", maxBuffer: 1 << 28 });
+  const show = (p: string) => execFileSync("git", ["-C", repo, "show", `${base}:${p}`], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe" });
   const disk = (p: string) => readFileSync(join(repo, p), "utf8");
   // Diff a throwaway index holding the whole working tree, so untracked files and renames show up.
   const tmp = mkdtempSync(join(tmpdir(), "swarm-idx-"));

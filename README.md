@@ -20,6 +20,7 @@ cosmetic only, ignored: src/format.ts::pad
 tsc: +3 errors  src/app.ts:5 TS2345, tests/parse.test.ts:5 TS18047, tests/parse.test.ts:10 TS18047
 WARN parseHeader sig changed; mentioned outside every scope in src/app.ts
 WARN new tsc error outside every scope: src/app.ts:5 TS2345
+result: 2 CREEP, 3 new errors
 ```
 
 ## Use
@@ -27,11 +28,15 @@ WARN new tsc error outside every scope: src/app.ts:5 TS2345
 Node 22.18 or later (runs the TypeScript sources directly).
 
 ```sh
-npm install
-node src/cli.ts start <repo>          # before the swarm: records the base, checks it once
+npm install && npm link           # puts `sarhad` on PATH
+sarhad start <repo>               # before the swarm: records the base, checks it once
 # ... agents work ...
-node src/cli.ts check <repo> [--json] # after: report; exit 1 on any CREEP or new compiler error
+sarhad check <repo> [--json]      # after: report; exit 1 on any CREEP or new compiler error
 ```
+
+Exit codes: 0 nothing flagged, 1 CREEP or new compiler errors, 2 usage error or could not run.
+A bare `sarhad` with no command is a usage error (exit 2), so a gate that runs it without one fails.
+`sarhad --help` lists the options; `sarhad --version` prints the version.
 
 `start` records the base commit. If the tree is dirty it commits a snapshot of it,
 untracked files included, without touching HEAD, the index or the stash. Since the tree
@@ -89,9 +94,10 @@ never flagged.
 
 ## Status
 
-Prototype. `npm test` runs the acceptance test: a fixture repo, three scopes and a
-scripted fake swarm (an in-scope edit, an edited test under append-only, an unrelated
-edit, an inferred return-type change, a reformat). It expects two CREEPs, the return type
+Prototype. `npm test` runs the acceptance test and the CLI tests (`test/cli.test.ts`).
+The acceptance test is a fixture repo, three scopes and a scripted fake swarm (an
+in-scope edit, an edited test under append-only, an unrelated edit, an inferred
+return-type change, a reformat). It expects two CREEPs, the return type
 as an API change, the reformat ignored and exit code 1.
 `npm test` then runs `src/cli.test.ts`, one test per hand-tested edge case.
 
