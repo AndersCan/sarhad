@@ -132,6 +132,19 @@ test("scope glob src/**/util.ts claims src/util.ts and src/deep/util.ts, not src
   checked.exitIs(1);
 });
 
+test("scope glob **/util.ts claims a root util.ts, not my-util.ts", () => {
+  const dir = repo({ g: "'**/util.ts': any\n" });
+  write(dir, {
+    "util.ts": "export function u() { return 1; }\n",
+    "my-util.ts": "export function m() { return 2; }\n",
+  });
+  const checked = check(dir);
+  assert.deepEqual(checked.row("util.ts::u").agents, ["g"]);
+  assert.equal(checked.row("util.ts::u").creep, false);
+  assert.equal(checked.row("my-util.ts::m").creep, true);
+  checked.exitIs(1);
+});
+
 test("rename in scope: one change, renamed, not CREEP", () => {
   const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
   edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });
