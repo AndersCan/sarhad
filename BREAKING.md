@@ -10,3 +10,7 @@
 - In a repo given as a subdirectory, `--json` `apiChanges` and `newErrors` now
   use repo-root paths in every git config (`pkg/app/src/a.ts`, was `src/a.ts`),
   so they match the changed-file paths. Repo-root runs are unchanged.
+- In `.scopes` globs, `**/` now matches zero or more directories, so
+  `src/**/util.ts` matches `src/util.ts` and `src/a/util.ts`, not `src/my-util.ts`.
+  Scopes written against the old behaviour report such files as CREEP; widen the
+  glob (`src/**/*util.ts`) to keep them.
