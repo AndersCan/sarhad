@@ -492,6 +492,17 @@ test("add: true lets the agent create a new file in its glob, not a file outside
   checked.exitIs(1);
 });
 
+test("a failed start keeps the scopes recorded before it", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
+  const broken = spawnSync(process.execPath, [CLI, "start", dir], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SWARM_TSC: "/nonexistent/tsc" } });
+  assert.notEqual(broken.status, 0);
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/b.ts::x").creep, true);
+  checked.exitIs(1);
+});
+
 test("re-running start on the same base keeps the scopes recorded first", () => {
   const dir = repo({ g: "src/a.ts: any\n" });
   write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });

@@ -4,7 +4,7 @@
 // sarhad --help | --version
 import { claims, inAnyScope, parseScopes, readScopeFiles } from "./scopes.ts";
 import { type Command, HELP, parseArgs } from "./args.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -51,7 +51,12 @@ async function start(input: string): Promise<number> {
   }
   // Scopes are recorded once per base, so re-running start after an edit to .scopes/ cannot widen an agent's claim.
   const scopesFile = join(cacheDir, "scopes.json");
-  if (!existsSync(scopesFile)) writeFileSync(scopesFile, JSON.stringify({ version: 1, files: readScopeFiles(repo) }));
+  // Written to a temporary file and renamed, so an interrupted start never leaves a truncated record.
+  if (!existsSync(scopesFile)) {
+    const temporary = `${scopesFile}.${process.pid}.tmp`;
+    writeFileSync(temporary, JSON.stringify({ version: 1, files: readScopeFiles(repo) }));
+    renameSync(temporary, scopesFile);
+  }
   // The base moves only once every snapshot and the scopes exist: a failed start keeps the previous base.
   writeFileSync(join(state, "base"), base + "\n");
   const short = base.slice(0, 12);
