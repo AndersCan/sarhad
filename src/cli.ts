@@ -43,13 +43,14 @@ async function start(input: string): Promise<number> {
   const base = snapshotCommit(repo);
   const cacheDir = join(state, "cache", base);
   mkdirSync(cacheDir, { recursive: true });
-  writeFileSync(join(state, "base"), base + "\n");
   // The working tree is the base right now, so check it in place: no worktree, warm caches.
   const plugins = PLUGINS.filter((p) => p.applies(repo));
   for (const s of await snapshotAll(repo, plugins)) {
     writeFileSync(cacheFile(cacheDir, PLUGINS.find((p) => p.id === s.plugin)!), JSON.stringify(s));
     console.log(`${s.plugin}: base has ${s.diags.length} errors, ${s.api.length} public declarations (${s.ms} ms)`);
   }
+  // The base moves only once every snapshot exists: a failed start keeps the previous base.
+  writeFileSync(join(state, "base"), base + "\n");
   const short = base.slice(0, 12);
   console.log(`base ${short} recorded for ${repo}; run 'sarhad check ${repo}' after the agents' edits`);
   return 0;
