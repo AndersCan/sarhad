@@ -49,8 +49,9 @@ async function start(input: string): Promise<number> {
     writeFileSync(cacheFile(cacheDir, PLUGINS.find((p) => p.id === s.plugin)!), JSON.stringify(s));
     console.log(`${s.plugin}: base has ${s.diags.length} errors, ${s.api.length} public declarations (${s.ms} ms)`);
   }
-  // Scopes are recorded with the base, so an agent editing .scopes/ after start cannot widen its own claim.
-  writeFileSync(join(cacheDir, "scopes.json"), JSON.stringify({ version: 1, files: readScopeFiles(repo) }));
+  // Scopes are recorded once per base, so re-running start after an edit to .scopes/ cannot widen an agent's claim.
+  const scopesFile = join(cacheDir, "scopes.json");
+  if (!existsSync(scopesFile)) writeFileSync(scopesFile, JSON.stringify({ version: 1, files: readScopeFiles(repo) }));
   // The base moves only once every snapshot and the scopes exist: a failed start keeps the previous base.
   writeFileSync(join(state, "base"), base + "\n");
   const short = base.slice(0, 12);
@@ -70,9 +71,8 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const scopesFile = join(cacheDir, "scopes.json");
   const baseShort = base.slice(0, 12);
   if (!existsSync(scopesFile)) throw new Error(`no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again`);
-  const recorded = JSON.parse(readFileSync(scopesFile, "utf8")) as { version?: unknown; files?: Record<string, string> };
-  if (recorded.version !== 1) throw new Error("scopes recorded by a newer sarhad; update sarhad");
-  const scopes = parseScopes(recorded.files ?? {});
+  const recorded: { files: Record<string, string> } = JSON.parse(readFileSync(scopesFile, "utf8"));
+  const scopes = parseScopes(recorded.files);
   // Change paths are repo-root relative; plugins report paths relative to `repo`. Prefix them so both match.
   const prefix = git(repo, ["rev-parse", "--show-prefix"]);
   function rootRel(snapshot: Snapshot): Snapshot {

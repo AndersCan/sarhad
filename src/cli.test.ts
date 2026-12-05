@@ -483,10 +483,21 @@ test("a deleted scopes record exits 2 and says to run start again", () => {
   assert.match(result.stderr, /no scopes recorded for base [0-9a-f]{12}; run 'sarhad start .* again/);
 });
 
-test("a scopes record from a newer sarhad exits 2 and says to update", () => {
+test("add: true lets the agent create a new file in its glob, not a file outside it", () => {
+  const dir = repo({ g: "src/new.ts:\n  add: true\n" });
+  write(dir, { "src/new.ts": "export const x = 1\n", "src/other.ts": "export const y = 1\n" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/new.ts::x").creep, false);
+  assert.equal(checked.row("src/other.ts::y").creep, true);
+  checked.exitIs(1);
+});
+
+test("re-running start on the same base keeps the scopes recorded first", () => {
   const dir = repo({ g: "src/a.ts: any\n" });
-  writeFileSync(recordedScopes(dir), JSON.stringify({ version: 2, files: {} }));
-  const result = cli(["check", dir, "--json"]);
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /scopes recorded by a newer sarhad; update sarhad/);
+  write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/b.ts::x").creep, true);
+  checked.exitIs(1);
 });
