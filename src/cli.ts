@@ -45,12 +45,12 @@ async function start(input: string): Promise<number> {
   mkdirSync(cacheDir, { recursive: true });
   // The working tree is the base right now, so check it in place: no worktree, warm caches.
   const plugins = PLUGINS.filter((p) => p.applies(repo));
-  const snapshots = await snapshotAll(repo, plugins);
-  // snapshotAll keeps plugin order, so snapshots[i] belongs to plugins[i].
-  for (let i = 0; i < snapshots.length; i++) writeFileSync(cacheFile(cacheDir, plugins[i]), JSON.stringify(snapshots[i]));
-  // The base moves only once its snapshots exist: a failed start keeps the previous base.
+  for (const s of await snapshotAll(repo, plugins)) {
+    writeFileSync(cacheFile(cacheDir, PLUGINS.find((p) => p.id === s.plugin)!), JSON.stringify(s));
+    console.log(`${s.plugin}: base has ${s.diags.length} errors, ${s.api.length} public declarations (${s.ms} ms)`);
+  }
+  // The base moves only once every snapshot exists: a failed start keeps the previous base.
   writeFileSync(join(state, "base"), base + "\n");
-  for (const snapshot of snapshots) console.log(`${snapshot.plugin}: base has ${snapshot.diags.length} errors, ${snapshot.api.length} public declarations (${snapshot.ms} ms)`);
   const short = base.slice(0, 12);
   console.log(`base ${short} recorded for ${repo}; run 'sarhad check ${repo}' after the agents' edits`);
   return 0;

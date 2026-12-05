@@ -1,8 +1,8 @@
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { HELP, parseArgs, USAGE } from "../src/args.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -293,3 +293,31 @@ test("a failed start keeps the recorded base: check still reports the edits sinc
   assert.ok(report.changes.some((c: { path: string }) => c.path === "g"), "the edit since the good base is reported");
   rmSync(repo, { recursive: true, force: true });
 });
+
+// A start whose tsc dies (killed, or exits with no diagnostics) must fail and keep the old base.
+for (const [name, script] of [
+  ["is killed by a signal after a partial diagnostic", "#!/bin/sh\necho 'a.ts(1,1): error TS1: partial'\nkill -KILL $$\n"],
+  ["exits 7 with no diagnostics", "#!/bin/sh\necho 'internal failure' >&2\nexit 7\n"],
+] as const) {
+  test(`a start whose tsc is ${name} fails and keeps the recorded base`, () => {
+    const repo = tmp();
+    const fake = join(tmp(), "tsc");
+    writeFileSync(fake, script);
+    chmodSync(fake, 0o755);
+    git(repo, ["init", "-q"]);
+    writeFileSync(join(repo, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, target: "es2022", module: "nodenext" }, include: ["src"] }));
+    mkdirSync(join(repo, "src"));
+    writeFileSync(join(repo, "src/a.ts"), "export const a = 1;\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "init"]);
+    assert.equal(sarhad(["start", repo]).status, 0);
+    writeFileSync(join(repo, "src/a.ts"), "export const a = 1;\nexport const g = 2;\n");
+    const broken = spawnSync(process.execPath, [CLI, "start", repo], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SWARM_TSC: fake } });
+    assert.equal(broken.status, 2);
+    const run = sarhad(["check", repo, "--json"]);
+    assert.equal(run.status, 1);
+    const report = JSON.parse(run.stdout);
+    assert.ok(report.changes.some((c: { path: string }) => c.path === "g"), "the edit since the good base is reported");
+    rmSync(repo, { recursive: true, force: true });
+  });
+}

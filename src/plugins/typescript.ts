@@ -29,11 +29,18 @@ export const typescript: Plugin = {
       "--noEmit", "false", "--noEmitOnError", "false", "--incremental", "false", "--composite", "false",
       "--outDir", out, "--pretty", "false"], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28 });
     if (r.error) throw r.error;
+    const stderr = r.stderr.trim();
     const diags: Diag[] = [];
     for (const l of r.stdout.split("\n")) {
       const m = l.match(/^(.+?)\((\d+),\d+\): error (TS\d+): (.*)$/);
       if (m) diags.push({ file: relative(dir, resolve(dir, m[1])), line: +m[2], code: m[3], msg: m[4] });
       else if (/^error TS\d+/.test(l)) diags.push({ file: "<config>", line: 0, code: l.split(":")[0].slice(6), msg: l });
+    }
+    // A run killed by a signal, or exiting non-zero with no diagnostics, crashed: that is not a result.
+    const killed = r.signal !== null;
+    const exitedWithoutDiagnostics = r.status !== 0 && diags.length === 0;
+    if (killed || exitedWithoutDiagnostics) {
+      throw new Error(`tsc crashed (status ${r.status}, signal ${r.signal}): ${stderr}`);
     }
     // The .d.ts.map names the source file, whatever rootDir/outDir layout the project uses.
     const api: ApiEntry[] = [];
