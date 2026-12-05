@@ -65,20 +65,35 @@ async function check(input: string, asJson: boolean): Promise<number> {
 
   const changes = await diffChanges(fileChanges(repo, base));
   const scopes = loadScopes(repo);
+  // Change paths are repo-root relative; plugins report paths relative to `repo`. Prefix them so both match.
+  const prefix = git(repo, ["rev-parse", "--show-prefix"]);
+  function rootRel(snapshot: Snapshot): Snapshot {
+    if (prefix === "") return snapshot;
+    const api: ApiEntry[] = [];
+    for (const entry of snapshot.api) api.push({ ...entry, file: prefix + entry.file });
+    const diags: Diag[] = [];
+    for (const diag of snapshot.diags) diags.push({ ...diag, file: prefix + diag.file });
+    return { ...snapshot, api, diags };
+  }
 
   // Plugins: base from the cache written at start; a worktree only if it is missing.
   const plugins = PLUGINS.filter((p) => p.applies(repo));
   const cached = plugins.map((p) => existsSync(cacheFile(cacheDir, p)) ? JSON.parse(readFileSync(cacheFile(cacheDir, p), "utf8")) as Snapshot : null);
   const missing = plugins.filter((_, i) => !cached[i]);
-  let baseSnaps: Snapshot[] = cached.filter((s): s is Snapshot => !!s);
-  const nowSnaps = await snapshotAll(repo, plugins);
+  const baseSnaps: Snapshot[] = [];
+  for (const snap of cached) if (snap) baseSnaps.push(rootRel(snap));
+  const nowSnaps = (await snapshotAll(repo, plugins)).map(rootRel);
   if (missing.length) {
     const wt = mkdtempSync(join(tmpdir(), "swarm-base-"));
     try {
       git(repo, ["worktree", "add", "--detach", "-q", wt, base]);
       try {
         if (existsSync(join(repo, "node_modules"))) symlinkSync(join(repo, "node_modules"), join(wt, "node_modules"));
-        baseSnaps = baseSnaps.concat(await snapshotAll(wt, missing));
+        // Snapshot the same subdirectory of the base tree that `repo` is, so paths line up; absent there means an empty base.
+        const missingSnaps = existsSync(join(wt, prefix))
+          ? await snapshotAll(join(wt, prefix), missing)
+          : missing.map((p): Snapshot => ({ plugin: p.id, api: [], diags: [], ms: 0 }));
+        for (const snap of missingSnaps) baseSnaps.push(rootRel(snap));
       } finally { git(repo, ["worktree", "remove", "--force", wt]); }
     } finally { rmSync(wt, { recursive: true, force: true }); }
   }

@@ -1,7 +1,7 @@
 // One test per hand-tested edge case: a real git repo in a temp dir, `start`, an edit, `check --json`.
 import { after, test } from "node:test";
 import { dirname, join } from "node:path";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -11,7 +11,7 @@ const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 
 type Row = {
   file: string; path: string; type: string; oldFile?: string; oldPath?: string;
-  agents: string[]; why: string; creep: boolean; overlap: boolean; sig: boolean;
+  agents: string[]; why: string; creep: boolean; overlap: boolean; sig: boolean; api?: unknown;
 };
 type Report = { changes: Row[]; cosmetic: string[]; newErrors: unknown[]; exit: number };
 type Checked = { report: Report; code: number; row: (key: string) => Row; exitIs: (exit: number) => void };
@@ -292,4 +292,159 @@ test("start run again re-baselines to the working tree: an earlier edit is no lo
   const checked = check(dir);
   assert.equal(checked.report.changes.length, 0);
   checked.exitIs(0);
+});
+
+test("repo given as a subdirectory: start and check read its files by repo-root path, not doubled", () => {
+  const dir = init({});
+  const sub = join(dir, "pkg", "app");
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(join(sub, "a.ts"), "export function foo(n: number): number {\n  return n + 1;\n}\n");
+  for (const args of [["add", "-A"], ["commit", "-qm", "sub"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", sub]).status, 0);
+  writeFileSync(join(sub, "a.ts"), "export function foo(n: number): number {\n  return n + 2;\n}\n");
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report: Report = JSON.parse(result.stdout);
+  assert.ok(report.changes.some((c) => c.file === "pkg/app/a.ts"), `changes: ${JSON.stringify(report.changes.map((c) => c.file))}`);
+});
+
+test("repo given as a subdirectory with diff.relative=true: edited file is read without ENOENT", () => {
+  const dir = init({});
+  const sub = join(dir, "pkg", "app");
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(join(sub, "a.ts"), "export function foo(n: number): number {\n  return n + 1;\n}\n");
+  for (const args of [["add", "-A"], ["commit", "-qm", "sub"], ["config", "diff.relative", "true"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", sub]).status, 0);
+  writeFileSync(join(sub, "a.ts"), "export function foo(n: number): number {\n  return n + 2;\n}\n");
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report: Report = JSON.parse(result.stdout);
+  assert.ok(report.changes.some((c) => c.file === "pkg/app/a.ts"), `changes: ${JSON.stringify(report.changes.map((c) => c.file))}`);
+});
+
+test("repo given as a subdirectory: an added and a renamed file are read without ENOENT", () => {
+  const dir = init({});
+  const sub = join(dir, "pkg", "app");
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(join(sub, "a.ts"), "export function foo(n: number): number {\n  return n + 1;\n}\n");
+  for (const args of [["add", "-A"], ["commit", "-qm", "sub"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", sub]).status, 0);
+  writeFileSync(join(sub, "new.ts"), "export const added = 1;\n");
+  renameSync(join(sub, "a.ts"), join(sub, "renamed.ts"));
+  writeFileSync(join(sub, "renamed.ts"), "export function foo(n: number): number {\n  return n + 3;\n}\n");
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report: Report = JSON.parse(result.stdout);
+  const files = report.changes.map((c) => c.file);
+  assert.ok(files.includes("pkg/app/new.ts"), `changes: ${JSON.stringify(files)}`);
+  assert.ok(files.includes("pkg/app/renamed.ts"), `changes: ${JSON.stringify(files)}`);
+  const renamed = report.changes.find((c) => c.file === "pkg/app/renamed.ts");
+  assert.equal(renamed?.oldFile, "pkg/app/a.ts");
+});
+
+test("repo given as a subdirectory: a deleted file is read from its base without ENOENT, with and without diff.relative=true", () => {
+  for (const config of [[], [["config", "diff.relative", "true"]]]) {
+    const dir = init({});
+    const sub = join(dir, "pkg", "app");
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(sub, "a.ts"), "export function foo(n: number): number {\n  return n + 1;\n}\n");
+    for (const args of [["add", "-A"], ["commit", "-qm", "sub"], ...config]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+    assert.equal(cli(["start", sub]).status, 0);
+    rmSync(join(sub, "a.ts"));
+    const result = cli(["check", sub, "--json"]);
+    assert.doesNotMatch(result.stderr, /ENOENT/);
+    assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+    const report: Report = JSON.parse(result.stdout);
+    const deleted = report.changes.filter((c) => c.file === "pkg/app/a.ts" && c.type === "deleted");
+    assert.ok(deleted.some((c) => c.path === "foo"), `changes: ${JSON.stringify(report.changes.map((c) => [c.file, c.path, c.type]))}`);
+  }
+});
+
+test("repo given as a subdirectory with its own tsconfig: API changes match changes under repo-root paths", () => {
+  const dir = init({});
+  const sub = join(dir, "pkg", "app");
+  write(sub, { "tsconfig.json": BASE["tsconfig.json"], "src/a.ts": "export function foo(n: number): number {\n  return n + 1;\n}\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "sub"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", sub]).status, 0);
+  writeFileSync(join(sub, "src", "a.ts"), "export function foo(n: number): string {\n  return \"x\";\n}\n");
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report: Report = JSON.parse(result.stdout);
+  const foo = report.changes.find((c) => c.file === "pkg/app/src/a.ts" && c.path === "foo");
+  assert.ok(foo, `changes: ${JSON.stringify(report.changes.map((c) => [c.file, c.path]))}`);
+  assert.ok(foo.api, `no API change matched to ${foo.file}::${foo.path}`);
+});
+
+type Json = { apiChanges: { file: string; path: string; before?: string; after?: string }[]; newErrors: { file: string; code: string }[]; exit: number };
+const SUB_A = "export function foo(n: number): number {\n  return n + 1;\n}\n";
+const SUB_A_STRING = "export function foo(n: number): string {\n  return \"x\";\n}\n";
+
+/** Repo root with a tsconfig of its own under pkg/app; `start` runs on the subdirectory. Returns [root, subdir]. */
+function subRepo(tsconfig: string = BASE["tsconfig.json"]): [string, string] {
+  const dir = init({});
+  const sub = join(dir, "pkg", "app");
+  write(sub, { "tsconfig.json": tsconfig, "src/a.ts": SUB_A });
+  for (const args of [["add", "-A"], ["commit", "-qm", "sub"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", sub]).status, 0);
+  return [dir, sub];
+}
+
+interface DropOptions { dir: string; plugin: string }
+/** Deletes the cached base snapshot of one plugin, so `check` must rebuild it in a worktree. */
+function dropCache(options: DropOptions): void {
+  const state = join(options.dir, ".git", "sarhad");
+  rmSync(join(state, "cache", readFileSync(join(state, "base"), "utf8").trim(), `${options.plugin}.json`));
+}
+
+function isJson(x: unknown): x is Json {
+  return typeof x === "object" && x !== null && "apiChanges" in x && "newErrors" in x;
+}
+function parseReport(text: string): Json {
+  const value: unknown = JSON.parse(text);
+  assert.ok(isJson(value), text);
+  return value;
+}
+
+test("repo given as a subdirectory with its base cache missing: the rebuilt base matches API changes under repo-root paths", () => {
+  const [dir, sub] = subRepo();
+  writeFileSync(join(sub, "src", "a.ts"), SUB_A_STRING);
+  dropCache({ dir, plugin: "tsc" });
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report = parseReport(result.stdout);
+  const api = report.apiChanges.find((a) => a.file === "pkg/app/src/a.ts" && a.path === "foo");
+  assert.ok(api, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
+  assert.match(api.before ?? "", /number/);
+  assert.match(api.after ?? "", /string/);
+});
+
+test("repo given as a subdirectory: new compiler errors are listed under repo-root paths in --json", () => {
+  // rootDir keeps tsc from reporting a config error that hides the one in src/c.ts.
+  const [, sub] = subRepo(`{ "compilerOptions": { "strict": true, "target": "es2022", "module": "nodenext", "rootDir": "src", "declaration": true, "skipLibCheck": true }, "include": ["src"] }\n`);
+  writeFileSync(join(sub, "src", "c.ts"), "export const bad: number = \"x\";\n");
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.equal(result.status, 1);
+  const report = parseReport(result.stdout);
+  assert.ok(report.newErrors.some((e) => e.file === "pkg/app/src/c.ts"), `newErrors: ${JSON.stringify(report.newErrors)}`);
+});
+
+test("repo given as a subdirectory absent at base, base cache missing: the base is empty, with no ENOENT", () => {
+  const dir = init({});
+  assert.equal(cli(["start", dir]).status, 0);
+  const sub = join(dir, "pkg", "app");
+  write(sub, { "tsconfig.json": BASE["tsconfig.json"], "src/a.ts": SUB_A });
+  dropCache({ dir, plugin: "tsc" });
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report = parseReport(result.stdout);
+  const api = report.apiChanges.find((a) => a.file === "pkg/app/src/a.ts" && a.path === "foo");
+  assert.ok(api, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
+  assert.equal(api.before, undefined);
 });
