@@ -27,7 +27,7 @@ export const typescript: Plugin = {
     rmSync(out, { recursive: true, force: true });
     const r = spawnSync(TSC, ["-p", dir, "--declaration", "--emitDeclarationOnly", "--declarationMap",
       "--noEmit", "false", "--noEmitOnError", "false", "--incremental", "false", "--composite", "false",
-      "--outDir", out, "--pretty", "false"], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28 });
+      "--outDir", out, "--pretty", "false"], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28, timeout: 600_000 });
     if (r.error) throw r.error;
     const stderr = r.stderr.trim();
     const diags: Diag[] = [];
