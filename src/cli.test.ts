@@ -378,3 +378,73 @@ test("repo given as a subdirectory with its own tsconfig: API changes match chan
   assert.ok(foo, `changes: ${JSON.stringify(report.changes.map((c) => [c.file, c.path]))}`);
   assert.ok(foo.api, `no API change matched to ${foo.file}::${foo.path}`);
 });
+
+type Json = { apiChanges: { file: string; path: string; before?: string; after?: string }[]; newErrors: { file: string; code: string }[]; exit: number };
+const SUB_A = "export function foo(n: number): number {\n  return n + 1;\n}\n";
+const SUB_A_STRING = "export function foo(n: number): string {\n  return \"x\";\n}\n";
+
+/** Repo root with a tsconfig of its own under pkg/app; `start` runs on the subdirectory. Returns [root, subdir]. */
+function subRepo(tsconfig: string = BASE["tsconfig.json"]): [string, string] {
+  const dir = init({});
+  const sub = join(dir, "pkg", "app");
+  write(sub, { "tsconfig.json": tsconfig, "src/a.ts": SUB_A });
+  for (const args of [["add", "-A"], ["commit", "-qm", "sub"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", sub]).status, 0);
+  return [dir, sub];
+}
+
+interface DropOptions { dir: string; plugin: string }
+/** Deletes the cached base snapshot of one plugin, so `check` must rebuild it in a worktree. */
+function dropCache(options: DropOptions): void {
+  const state = join(options.dir, ".git", "sarhad");
+  rmSync(join(state, "cache", readFileSync(join(state, "base"), "utf8").trim(), `${options.plugin}.json`));
+}
+
+function isJson(x: unknown): x is Json {
+  return typeof x === "object" && x !== null && "apiChanges" in x && "newErrors" in x;
+}
+function parseReport(text: string): Json {
+  const value: unknown = JSON.parse(text);
+  assert.ok(isJson(value), text);
+  return value;
+}
+
+test("repo given as a subdirectory with its base cache missing: the rebuilt base matches API changes under repo-root paths", () => {
+  const [dir, sub] = subRepo();
+  writeFileSync(join(sub, "src", "a.ts"), SUB_A_STRING);
+  dropCache({ dir, plugin: "tsc" });
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report = parseReport(result.stdout);
+  const api = report.apiChanges.find((a) => a.file === "pkg/app/src/a.ts" && a.path === "foo");
+  assert.ok(api, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
+  assert.match(api.before ?? "", /number/);
+  assert.match(api.after ?? "", /string/);
+});
+
+test("repo given as a subdirectory: new compiler errors are listed under repo-root paths in --json", () => {
+  // rootDir keeps tsc from reporting a config error that hides the one in src/c.ts.
+  const [, sub] = subRepo(`{ "compilerOptions": { "strict": true, "target": "es2022", "module": "nodenext", "rootDir": "src", "declaration": true, "skipLibCheck": true }, "include": ["src"] }\n`);
+  writeFileSync(join(sub, "src", "c.ts"), "export const bad: number = \"x\";\n");
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.equal(result.status, 1);
+  const report = parseReport(result.stdout);
+  assert.ok(report.newErrors.some((e) => e.file === "pkg/app/src/c.ts"), `newErrors: ${JSON.stringify(report.newErrors)}`);
+});
+
+test("repo given as a subdirectory absent at base, base cache missing: the base is empty, with no ENOENT", () => {
+  const dir = init({});
+  assert.equal(cli(["start", dir]).status, 0);
+  const sub = join(dir, "pkg", "app");
+  write(sub, { "tsconfig.json": BASE["tsconfig.json"], "src/a.ts": SUB_A });
+  dropCache({ dir, plugin: "tsc" });
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report = parseReport(result.stdout);
+  const api = report.apiChanges.find((a) => a.file === "pkg/app/src/a.ts" && a.path === "foo");
+  assert.ok(api, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
+  assert.equal(api.before, undefined);
+});

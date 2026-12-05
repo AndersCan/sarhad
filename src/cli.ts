@@ -89,8 +89,10 @@ async function check(input: string, asJson: boolean): Promise<number> {
       git(repo, ["worktree", "add", "--detach", "-q", wt, base]);
       try {
         if (existsSync(join(repo, "node_modules"))) symlinkSync(join(repo, "node_modules"), join(wt, "node_modules"));
-        // Snapshot the same subdirectory of the base tree that `repo` is, so paths line up.
-        const missingSnaps = await snapshotAll(join(wt, prefix), missing);
+        // Snapshot the same subdirectory of the base tree that `repo` is, so paths line up; absent there means an empty base.
+        const missingSnaps = existsSync(join(wt, prefix))
+          ? await snapshotAll(join(wt, prefix), missing)
+          : missing.map((p): Snapshot => ({ plugin: p.id, api: [], diags: [], ms: 0 }));
         for (const snap of missingSnaps) baseSnaps.push(rootRel(snap));
       } finally { git(repo, ["worktree", "remove", "--force", wt]); }
     } finally { rmSync(wt, { recursive: true, force: true }); }
