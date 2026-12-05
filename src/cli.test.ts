@@ -344,3 +344,21 @@ test("repo given as a subdirectory: an added and a renamed file are read without
   const renamed = report.changes.find((c) => c.file === "pkg/app/renamed.ts");
   assert.equal(renamed?.oldFile, "pkg/app/a.ts");
 });
+
+test("repo given as a subdirectory: a deleted file is read from its base without ENOENT, with and without diff.relative=true", () => {
+  for (const config of [[], [["config", "diff.relative", "true"]]]) {
+    const dir = init({});
+    const sub = join(dir, "pkg", "app");
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(sub, "a.ts"), "export function foo(n: number): number {\n  return n + 1;\n}\n");
+    for (const args of [["add", "-A"], ["commit", "-qm", "sub"], ...config]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+    assert.equal(cli(["start", sub]).status, 0);
+    rmSync(join(sub, "a.ts"));
+    const result = cli(["check", sub, "--json"]);
+    assert.doesNotMatch(result.stderr, /ENOENT/);
+    assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+    const report: Report = JSON.parse(result.stdout);
+    const deleted = report.changes.filter((c) => c.file === "pkg/app/a.ts" && c.type === "deleted");
+    assert.ok(deleted.some((c) => c.path === "foo"), `changes: ${JSON.stringify(report.changes.map((c) => [c.file, c.path, c.type]))}`);
+  }
+});
