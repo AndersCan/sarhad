@@ -29,7 +29,7 @@ const ignored = (p: string) => p.startsWith(".scopes/");
 /** Every file that differs between base and the working tree, untracked files included. */
 export function fileChanges(repo: string, base: string): FileChange[] {
   const show = (p: string) => execFileSync("git", ["-C", repo, "show", `${base}:${p}`], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe" });
-  // Paths from git are relative to the top of the work tree, which may sit above `repo` (a subdirectory).
+  // Paths are relative to the top of the work tree, which may sit above `repo` (a subdirectory); --no-relative keeps that under diff.relative=true.
   const top = git(repo, ["rev-parse", "--show-toplevel"]);
   function disk(file: string): string { return readFileSync(join(top, file), "utf8"); }
   // Diff a throwaway index holding the whole working tree, so untracked files and renames show up.
@@ -38,7 +38,7 @@ export function fileChanges(repo: string, base: string): FileChange[] {
     const env = { ...process.env, GIT_INDEX_FILE: join(tmp, "index") };
     git(repo, ["read-tree", base], { env });
     git(repo, ["add", "-A", "--", ".", ":!.scopes"], { env });
-    const lines = git(repo, ["diff", "--cached", "--name-status", "-M", base], { env }).split("\n").filter(Boolean);
+    const lines = git(repo, ["diff", "--cached", "--no-relative", "--name-status", "-M", base], { env }).split("\n").filter(Boolean);
     return lines.flatMap((l): FileChange[] => {
       const [st, a, b] = l.split("\t");
       if (ignored(b ?? a)) return [];

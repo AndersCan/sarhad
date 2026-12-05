@@ -309,6 +309,21 @@ test("repo given as a subdirectory: start and check read its files by repo-root 
   assert.ok(report.changes.some((c) => c.file === "pkg/app/a.ts"), `changes: ${JSON.stringify(report.changes.map((c) => c.file))}`);
 });
 
+test("repo given as a subdirectory with diff.relative=true: edited file is read without ENOENT", () => {
+  const dir = init({});
+  const sub = join(dir, "pkg", "app");
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(join(sub, "a.ts"), "export function foo(n: number): number {\n  return n + 1;\n}\n");
+  for (const args of [["add", "-A"], ["commit", "-qm", "sub"], ["config", "diff.relative", "true"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", sub]).status, 0);
+  writeFileSync(join(sub, "a.ts"), "export function foo(n: number): number {\n  return n + 2;\n}\n");
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report: Report = JSON.parse(result.stdout);
+  assert.ok(report.changes.some((c) => c.file === "pkg/app/a.ts"), `changes: ${JSON.stringify(report.changes.map((c) => c.file))}`);
+});
+
 test("repo given as a subdirectory: an added and a renamed file are read without ENOENT", () => {
   const dir = init({});
   const sub = join(dir, "pkg", "app");
