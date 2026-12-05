@@ -448,3 +448,67 @@ test("repo given as a subdirectory absent at base, base cache missing: the base 
   assert.ok(api, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
   assert.equal(api.before, undefined);
 });
+
+/** The recorded scopes file for the current base: <git dir>/sarhad/cache/<base>/scopes.json. */
+function recordedScopes(dir: string): string {
+  const gitDir = spawnSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: dir, encoding: "utf8" }).stdout.trim();
+  const base = readFileSync(join(gitDir, "sarhad", "base"), "utf8").trim();
+  return join(gitDir, "sarhad", "cache", base, "scopes.json");
+}
+
+test("an agent that adds itself a file under .scopes after start is still CREEP", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/b.ts::x").creep, true);
+  assert.deepEqual(checked.row("src/b.ts::x").agents, []);
+  checked.exitIs(1);
+});
+
+test("a new .scopes file granting src/b.ts after start is still CREEP", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  write(dir, { ".scopes/h.yaml": "src/b.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/b.ts::x").creep, true);
+  checked.exitIs(1);
+});
+
+test("a deleted scopes record exits 2 and says to run start again", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  rmSync(recordedScopes(dir));
+  const result = cli(["check", dir, "--json"]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /no scopes recorded for base [0-9a-f]{12}; run 'sarhad start .* again/);
+});
+
+test("add: true lets the agent create a new file in its glob, not a file outside it", () => {
+  const dir = repo({ g: "src/new.ts:\n  add: true\n" });
+  write(dir, { "src/new.ts": "export const x = 1\n", "src/other.ts": "export const y = 1\n" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/new.ts::x").creep, false);
+  assert.equal(checked.row("src/other.ts::y").creep, true);
+  checked.exitIs(1);
+});
+
+test("a failed start keeps the scopes recorded before it", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
+  const broken = spawnSync(process.execPath, [CLI, "start", dir], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SWARM_TSC: "/nonexistent/tsc" } });
+  assert.notEqual(broken.status, 0);
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/b.ts::x").creep, true);
+  checked.exitIs(1);
+});
+
+test("re-running start on the same base keeps the scopes recorded first", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/b.ts::x").creep, true);
+  checked.exitIs(1);
+});

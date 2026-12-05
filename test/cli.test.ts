@@ -159,9 +159,9 @@ test("a clean check that lists changes says so, exit 0", () => {
   writeFileSync(join(repo, "a.ts"), "export const a = 1\n");
   git(repo, ["add", "a.ts"]);
   git(repo, ["commit", "-qm", "init"]);
-  assert.equal(sarhad(["start", repo]).status, 0);
   mkdirSync(join(repo, ".scopes"));
   writeFileSync(join(repo, ".scopes", "agent.yaml"), "a.ts: any\n");
+  assert.equal(sarhad(["start", repo]).status, 0);
   writeFileSync(join(repo, "a.ts"), "export const a = 2\n");
   const scoped = sarhad(["check", repo]);
   assert.equal(scoped.status, 0);
