@@ -7,9 +7,12 @@ import type { Change } from "./diff.ts";
 type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean };
 export type Scope = { agent: string; glob: string; re: RegExp; rule: Rule };
 
-// `**/` is zero or more directories (so src/**/util.ts matches src/util.ts, not src/my-util.ts); `**` is anything.
+/**
+ * `**\/` is zero or more directories (so src/**\/util.ts matches src/util.ts, not src/my-util.ts); `**` is anything,
+ * and a trailing `**\/` (src/**\/) is anything too, as it was before.
+ */
 function globRe(glob: string): RegExp {
-  const body = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+  const body = glob.replace(/\*\*\/$/, "**").replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replace(/\*\*\/|\*\*|\*|\?/g, (m) => m === "**/" ? "(?:.*/)?" : m === "**" ? ".*" : m === "*" ? "[^/]*" : "[^/]");
   return new RegExp("^" + body + "$");
 }
