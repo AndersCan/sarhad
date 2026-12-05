@@ -29,7 +29,9 @@ const ignored = (p: string) => p.startsWith(".scopes/");
 /** Every file that differs between base and the working tree, untracked files included. */
 export function fileChanges(repo: string, base: string): FileChange[] {
   const show = (p: string) => execFileSync("git", ["-C", repo, "show", `${base}:${p}`], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe" });
-  const disk = (p: string) => readFileSync(join(repo, p), "utf8");
+  // Paths from git are relative to the top of the work tree, which may sit above `repo` (a subdirectory).
+  const top = git(repo, ["rev-parse", "--show-toplevel"]);
+  const disk = (p: string) => readFileSync(join(top, p), "utf8");
   // Diff a throwaway index holding the whole working tree, so untracked files and renames show up.
   const tmp = mkdtempSync(join(tmpdir(), "swarm-idx-"));
   try {
