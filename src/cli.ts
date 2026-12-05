@@ -2,6 +2,7 @@
 // sarhad start [repo]          record the base, snapshot its API and errors
 // sarhad check [repo] [--json] report changes since base; exit 1 on CREEP or new errors
 // sarhad --help | --version
+import { claims, inAnyScope, parseScopes, readScopeFiles } from "./scopes.ts";
 import { type Command, HELP, parseArgs } from "./args.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -10,7 +11,6 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { git, snapshotCommit, stateDir, fileChanges } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
-import { loadScopes, claims, inAnyScope } from "./scopes.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { typescript } from "./plugins/typescript.ts";
 
@@ -49,7 +49,9 @@ async function start(input: string): Promise<number> {
     writeFileSync(cacheFile(cacheDir, PLUGINS.find((p) => p.id === s.plugin)!), JSON.stringify(s));
     console.log(`${s.plugin}: base has ${s.diags.length} errors, ${s.api.length} public declarations (${s.ms} ms)`);
   }
-  // The base moves only once every snapshot exists: a failed start keeps the previous base.
+  // Scopes are recorded with the base, so an agent editing .scopes/ after start cannot widen its own claim.
+  writeFileSync(join(cacheDir, "scopes.json"), JSON.stringify({ version: 1, files: readScopeFiles(repo) }));
+  // The base moves only once every snapshot and the scopes exist: a failed start keeps the previous base.
   writeFileSync(join(state, "base"), base + "\n");
   const short = base.slice(0, 12);
   console.log(`base ${short} recorded for ${repo}; run 'sarhad check ${repo}' after the agents' edits`);
@@ -65,7 +67,12 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const cacheDir = join(state, "cache", base);
 
   const changes = await diffChanges(fileChanges(repo, base));
-  const scopes = loadScopes(repo);
+  const scopesFile = join(cacheDir, "scopes.json");
+  const baseShort = base.slice(0, 12);
+  if (!existsSync(scopesFile)) throw new Error(`no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again`);
+  const recorded = JSON.parse(readFileSync(scopesFile, "utf8")) as { version?: unknown; files?: Record<string, string> };
+  if (recorded.version !== 1) throw new Error("scopes recorded by a newer sarhad; update sarhad");
+  const scopes = parseScopes(recorded.files ?? {});
   // Change paths are repo-root relative; plugins report paths relative to `repo`. Prefix them so both match.
   const prefix = git(repo, ["rev-parse", "--show-prefix"]);
   function rootRel(snapshot: Snapshot): Snapshot {
