@@ -116,6 +116,74 @@ test("untracked file under any: its new entity is the agent's, a stray file is C
   checked.exitIs(1);
 });
 
+test("scope glob src/**/util.ts claims src/util.ts and src/deep/util.ts, not src/my-util.ts", () => {
+  const dir = repo({ g: "src/**/util.ts: any\n" });
+  write(dir, {
+    "src/util.ts": "export function u() { return 1; }\n",
+    "src/deep/util.ts": "export function d() { return 2; }\n",
+    "src/my-util.ts": "export function m() { return 3; }\n",
+  });
+  const checked = check(dir);
+  assert.deepEqual(checked.row("src/util.ts::u").agents, ["g"]);
+  assert.deepEqual(checked.row("src/deep/util.ts::d").agents, ["g"]);
+  assert.equal(checked.row("src/deep/util.ts::d").creep, false);
+  assert.equal(checked.row("src/my-util.ts::m").creep, true);
+  assert.deepEqual(checked.row("src/my-util.ts::m").agents, []);
+  checked.exitIs(1);
+});
+
+test("scope glob **/util.ts claims a root util.ts, not my-util.ts", () => {
+  const dir = repo({ g: "'**/util.ts': any\n" });
+  write(dir, {
+    "util.ts": "export function u() { return 1; }\n",
+    "my-util.ts": "export function m() { return 2; }\n",
+  });
+  const checked = check(dir);
+  assert.deepEqual(checked.row("util.ts::u").agents, ["g"]);
+  assert.equal(checked.row("util.ts::u").creep, false);
+  assert.equal(checked.row("my-util.ts::m").creep, true);
+  checked.exitIs(1);
+});
+
+test("scope glob src/*.ts claims src/a.ts, not src/deep/a.ts", () => {
+  const dir = repo({ s: "src/*.ts: any\n" });
+  write(dir, {
+    "src/a.ts": "export function a() { return 1; }\n",
+    "src/deep/a.ts": "export function d() { return 2; }\n",
+  });
+  const checked = check(dir);
+  assert.deepEqual(checked.row("src/a.ts::a").agents, ["s"]);
+  assert.equal(checked.row("src/deep/a.ts::d").creep, true);
+  assert.deepEqual(checked.row("src/deep/a.ts::d").agents, []);
+  checked.exitIs(1);
+});
+
+test("scope glob src/?.ts claims src/a.ts, not src/ab.ts", () => {
+  const dir = repo({ q: "src/?.ts: any\n" });
+  write(dir, {
+    "src/a.ts": "export function a() { return 1; }\n",
+    "src/ab.ts": "export function b() { return 2; }\n",
+  });
+  const checked = check(dir);
+  assert.deepEqual(checked.row("src/a.ts::a").agents, ["q"]);
+  assert.equal(checked.row("src/ab.ts::b").creep, true);
+  checked.exitIs(1);
+});
+
+test("scope glob src/** ending in **/ claims every file under src, including src/a.ts", () => {
+  const dir = repo({ t: "src/**/: any\n" });
+  write(dir, {
+    "src/a.ts": "export function a() { return 1; }\n",
+    "src/deep/b.ts": "export function b() { return 2; }\n",
+  });
+  const checked = check(dir);
+  assert.deepEqual(checked.row("src/a.ts::a").agents, ["t"]);
+  assert.equal(checked.row("src/a.ts::a").creep, false);
+  assert.deepEqual(checked.row("src/deep/b.ts::b").agents, ["t"]);
+  assert.equal(checked.row("src/deep/b.ts::b").creep, false);
+  checked.exitIs(0);
+});
+
 test("rename in scope: one change, renamed, not CREEP", () => {
   const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
   edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });

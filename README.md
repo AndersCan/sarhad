@@ -60,6 +60,9 @@ src/new-feature/**: any          # anything goes
   `add` (or `append`) on the new one, both in the same agent's scope.
 - Imports and other top-level statements are one `<top-level>` entity per file, allowed
   for any agent scoped to that file.
+- Globs: `**/` matches zero or more directories, so `src/**/util.ts` matches `src/util.ts` and
+  `src/a/util.ts`, not `src/my-util.ts`. Scopes written against the old behaviour now report
+  such files as CREEP; widen the glob (`src/**/*util.ts`) to keep them.
 - A change two agents may make is flagged OVERLAP.
 
 ## Report marks
