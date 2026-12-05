@@ -116,6 +116,22 @@ test("untracked file under any: its new entity is the agent's, a stray file is C
   checked.exitIs(1);
 });
 
+test("scope glob src/**/util.ts claims src/util.ts and src/deep/util.ts, not src/my-util.ts", () => {
+  const dir = repo({ g: "src/**/util.ts: any\n" });
+  write(dir, {
+    "src/util.ts": "export function u() { return 1; }\n",
+    "src/deep/util.ts": "export function d() { return 2; }\n",
+    "src/my-util.ts": "export function m() { return 3; }\n",
+  });
+  const checked = check(dir);
+  assert.deepEqual(checked.row("src/util.ts::u").agents, ["g"]);
+  assert.deepEqual(checked.row("src/deep/util.ts::d").agents, ["g"]);
+  assert.equal(checked.row("src/deep/util.ts::d").creep, false);
+  assert.equal(checked.row("src/my-util.ts::m").creep, true);
+  assert.deepEqual(checked.row("src/my-util.ts::m").agents, []);
+  checked.exitIs(1);
+});
+
 test("rename in scope: one change, renamed, not CREEP", () => {
   const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
   edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });

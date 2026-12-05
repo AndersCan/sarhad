@@ -7,9 +7,14 @@ import type { Change } from "./diff.ts";
 type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean };
 export type Scope = { agent: string; glob: string; re: RegExp; rule: Rule };
 
-const globRe = (g: string) => new RegExp("^" + g
-  .replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\0").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")
-  .replace(/\0/g, ".*") + "$");
+// `**/` is zero or more directories (so src/**/util.ts matches src/util.ts, not src/my-util.ts); `**` is anything.
+function globRe(glob: string): RegExp {
+  const DIRS = "", ANY = ""; // private-use placeholders, never in a glob
+  return new RegExp("^" + glob
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\//g, DIRS).replace(/\*\*/g, ANY)
+    .replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")
+    .replace(new RegExp(DIRS, "g"), "(?:.*/)?").replace(new RegExp(ANY, "g"), ".*") + "$");
+}
 
 export function loadScopes(repo: string): Scope[] {
   const dir = join(repo, ".scopes");
