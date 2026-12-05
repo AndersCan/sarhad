@@ -242,6 +242,21 @@ test("start on a dirty tree leaves HEAD, index, stash and the working tree as th
   assert.deepEqual(state(), before);
 });
 
+test("a repeated start on a dirty tree records the same base, even a second later", () => {
+  const repo = tmp();
+  git(repo, ["init", "-q"]);
+  writeFileSync(join(repo, "a.ts"), "export const a = 1\n");
+  git(repo, ["add", "a.ts"]);
+  git(repo, ["commit", "-qm", "init"]);
+  writeFileSync(join(repo, "a.ts"), "export const a = 2\n");
+  assert.equal(sarhad(["start", repo]).status, 0);
+  const first = readFileSync(join(gitDir(repo), "sarhad", "base"), "utf8");
+  // The snapshot commit used to carry the current time, so a later start got a new sha.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+  assert.equal(sarhad(["start", repo]).status, 0);
+  assert.equal(readFileSync(join(gitDir(repo), "sarhad", "base"), "utf8"), first);
+});
+
 test("check rebuilds a missing base snapshot in a repo without node_modules and reports the same", () => {
   const repo = tmp();
   git(repo, ["init", "-q"]);
