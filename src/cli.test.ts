@@ -1,7 +1,7 @@
 // One test per hand-tested edge case: a real git repo in a temp dir, `start`, an edit, `check --json`.
 import { after, test } from "node:test";
 import { dirname, join } from "node:path";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -307,4 +307,25 @@ test("repo given as a subdirectory: start and check read its files by repo-root 
   assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
   const report: Report = JSON.parse(result.stdout);
   assert.ok(report.changes.some((c) => c.file === "pkg/app/a.ts"), `changes: ${JSON.stringify(report.changes.map((c) => c.file))}`);
+});
+
+test("repo given as a subdirectory: an added and a renamed file are read without ENOENT", () => {
+  const dir = init({});
+  const sub = join(dir, "pkg", "app");
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(join(sub, "a.ts"), "export function foo(n: number): number {\n  return n + 1;\n}\n");
+  for (const args of [["add", "-A"], ["commit", "-qm", "sub"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", sub]).status, 0);
+  writeFileSync(join(sub, "new.ts"), "export const added = 1;\n");
+  renameSync(join(sub, "a.ts"), join(sub, "renamed.ts"));
+  writeFileSync(join(sub, "renamed.ts"), "export function foo(n: number): number {\n  return n + 3;\n}\n");
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report: Report = JSON.parse(result.stdout);
+  const files = report.changes.map((c) => c.file);
+  assert.ok(files.includes("pkg/app/new.ts"), `changes: ${JSON.stringify(files)}`);
+  assert.ok(files.includes("pkg/app/renamed.ts"), `changes: ${JSON.stringify(files)}`);
+  const renamed = report.changes.find((c) => c.file === "pkg/app/renamed.ts");
+  assert.equal(renamed?.oldFile, "pkg/app/a.ts");
 });
