@@ -11,7 +11,7 @@ const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 
 type Row = {
   file: string; path: string; type: string; oldFile?: string; oldPath?: string;
-  agents: string[]; why: string; creep: boolean; overlap: boolean; sig: boolean;
+  agents: string[]; why: string; creep: boolean; overlap: boolean; sig: boolean; api?: unknown;
 };
 type Report = { changes: Row[]; cosmetic: string[]; newErrors: unknown[]; exit: number };
 type Checked = { report: Report; code: number; row: (key: string) => Row; exitIs: (exit: number) => void };
@@ -361,4 +361,20 @@ test("repo given as a subdirectory: a deleted file is read from its base without
     const deleted = report.changes.filter((c) => c.file === "pkg/app/a.ts" && c.type === "deleted");
     assert.ok(deleted.some((c) => c.path === "foo"), `changes: ${JSON.stringify(report.changes.map((c) => [c.file, c.path, c.type]))}`);
   }
+});
+
+test("repo given as a subdirectory with its own tsconfig: API changes match changes under repo-root paths", () => {
+  const dir = init({});
+  const sub = join(dir, "pkg", "app");
+  write(sub, { "tsconfig.json": BASE["tsconfig.json"], "src/a.ts": "export function foo(n: number): number {\n  return n + 1;\n}\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "sub"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", sub]).status, 0);
+  writeFileSync(join(sub, "src", "a.ts"), "export function foo(n: number): string {\n  return \"x\";\n}\n");
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report: Report = JSON.parse(result.stdout);
+  const foo = report.changes.find((c) => c.file === "pkg/app/src/a.ts" && c.path === "foo");
+  assert.ok(foo, `changes: ${JSON.stringify(report.changes.map((c) => [c.file, c.path]))}`);
+  assert.ok(foo.api, `no API change matched to ${foo.file}::${foo.path}`);
 });

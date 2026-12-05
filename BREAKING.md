@@ -1,6 +1,6 @@
 # Breaking changes
 
-## 0.2.0
+## Unreleased
 
 - With `diff.relative=true` in git config, a repo given as a subdirectory now
   reports changed files by their repo-root path (`pkg/app/a.ts`), not relative
