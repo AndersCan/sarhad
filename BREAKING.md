@@ -18,6 +18,11 @@
   `src/a**/util.ts`, `a**` or `**a/b.ts` is refused: `check` exits 2 and names the
   glob and file. `start` still records the base and prints a `WARN`, so the
   refusal shows on the next `check`. Use `*` inside a name (`src/a*/util.ts`).
+- `start` pins the snapshot's author and committer to `sarhad <sarhad@localhost>`,
+  so a dirty tree gets the same base sha whatever `user.name` or `user.email` is
+  set, and works with none set. A dirty tree's base sha changes once, on the first
+  `sarhad start` under this version; the tree is the same, so the guard that refuses
+  a re-baseline over pending edits still lets it through. `check` needs no change.
 - Suppression comments (`// @ts-ignore`, `@ts-expect-error`, `@ts-nocheck`,
   `eslint-disable`; Python `type: ignore`, `noqa`, `pyright: ignore`) are no
   longer cosmetic. An edit that only adds one is `modified`, so it is CREEP out

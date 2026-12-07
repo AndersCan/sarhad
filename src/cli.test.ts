@@ -402,6 +402,22 @@ test("same dirty tree under another author: the second start records the same ba
   assert.equal(readFileSync(join(gitDir, "sarhad", "base"), "utf8").trim(), first);
 });
 
+test("base recorded before the pinned identity: start on the same dirty tree still works", () => {
+  const dir = init({ g: "src/a.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  const gitDir = git({ dir, args: ["rev-parse", "--absolute-git-dir"] });
+  // The snapshot an older sarhad wrote: same tree, author and committer from the git config.
+  const head = git({ dir, args: ["rev-parse", "HEAD"] });
+  const tree = spawnSync("sh", ["-c", "GIT_INDEX_FILE=\"$1/index\" git read-tree HEAD && GIT_INDEX_FILE=\"$1/index\" git add -A -- . ':!.scopes' && GIT_INDEX_FILE=\"$1/index\" git write-tree", "sh", gitDir], { cwd: dir, encoding: "utf8" });
+  assert.equal(tree.status, 0, tree.stderr);
+  const old = git({ dir, args: ["commit-tree", tree.stdout.trim(), "-p", head, "-m", "sarhad base snapshot"] });
+  mkdirSync(join(gitDir, "sarhad"), { recursive: true });
+  writeFileSync(join(gitDir, "sarhad", "base"), old + "\n");
+  const started = cli(["start", dir]);
+  assert.equal(started.status, 0, started.stderr);
+  assert.match(started.stdout, /base [0-9a-f]{12} recorded/);
+});
+
 test("dirty tree with no user.name or user.email anywhere: start still succeeds", () => {
   const dir = init({ g: "src/a.ts: any\n" });
   git({ dir, args: ["config", "--unset", "user.name"] });
