@@ -42,3 +42,7 @@
   by an older sarhad has no scopes record, so `check` exits 2 until `sarhad start`
   runs again. A base recorded with a glued glob keeps that record on a re-run at
   the same HEAD: fix the glob, commit, then `sarhad start` again.
+- Two agents whose scopes both name one planned new file (an exact path not yet
+  tracked) with a shared edit name, or one `any` scope, is now an `ERROR`, so
+  `check` exits 1. Such plans passed as clean before. Give each agent its own
+  file, or give the names disjoint `edit` lists.

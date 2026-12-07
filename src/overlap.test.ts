@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { parseScopes } from "./scopes.ts";
+import { scopeFindings } from "./overlap.ts";
+import { test } from "node:test";
+
+interface FindingsOptions {
+  tracked: string[];
+}
+
+function findings(files: Record<string, string>, options: FindingsOptions) {
+  const parsed = parseScopes(files);
+  if (!parsed.ok) assert.fail(parsed.message);
+  return scopeFindings({ scopes: parsed.scopes, files: options.tracked });
+}
+
+test("two scopes each editing the same planned new file is an ERROR", () => {
+  const got = findings(
+    { "alpha.yaml": "src/new.ts: {edit: [run]}\n", "beta.yaml": "src/new.ts: {edit: [run]}\n" },
+    { tracked: ["src/a.ts", "src/b.ts"] },
+  );
+  assert.deepEqual(got, [{ level: "ERROR", file: "src/new.ts", agents: ["alpha", "beta"], message: "alpha and beta both edit run" }]);
+});
+
+test("two scopes on one planned file with different names: clean, no WARN", () => {
+  const got = findings(
+    { "alpha.yaml": "src/new.ts: {edit: [run]}\n", "beta.yaml": "src/new.ts: {edit: [stop]}\n" },
+    { tracked: ["src/a.ts", "src/b.ts"] },
+  );
+  assert.deepEqual(got, []);
+});
+
+test("an any scope on a planned file overlapping another scope is an ERROR", () => {
+  const got = findings(
+    { "alpha.yaml": "src/new.ts: any\n", "beta.yaml": "src/new.ts: {edit: [run]}\n" },
+    { tracked: ["src/a.ts"] },
+  );
+  assert.deepEqual(got, [{ level: "ERROR", file: "src/new.ts", agents: ["alpha", "beta"], message: "alpha's any scope overlaps beta's" }]);
+});
+
+test("one scope alone on a planned file: no findings", () => {
+  const got = findings({ "alpha.yaml": "src/new.ts: {edit: [run]}\n" }, { tracked: ["src/a.ts"] });
+  assert.deepEqual(got, []);
+});
+
+test("two scopes on a glob matching nothing and not a planned path: WARN each, no ERROR", () => {
+  const got = findings(
+    { "alpha.yaml": "src/*.tsx: {edit: [run]}\n", "beta.yaml": "src/*.tsx: {edit: [run]}\n" },
+    { tracked: ["src/a.ts"] },
+  );
+  assert.deepEqual(got.map((f) => f.level), ["WARN", "WARN"]);
+});
+
+test("two scopes editing one tracked exact path: exactly one ERROR", () => {
+  const got = findings(
+    { "alpha.yaml": "src/a.ts: {edit: [run]}\n", "beta.yaml": "src/a.ts: {edit: [run]}\n" },
+    { tracked: ["src/a.ts", "src/b.ts"] },
+  );
+  assert.deepEqual(got, [{ level: "ERROR", file: "src/a.ts", agents: ["alpha", "beta"], message: "alpha and beta both edit run" }]);
+});
