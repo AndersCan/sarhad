@@ -25,6 +25,36 @@ test("an unchanged entity in a file that was not renamed is no change", async ()
   assert.deepEqual(changes, []);
 });
 
+test("an unchanged entity whose oldFile is its own file is no change", async () => {
+  const changes = await diffChanges([{ file: "src/b.ts", oldFile: "src/b.ts", before: RUN, after: RUN }]);
+  assert.deepEqual(changes, []);
+});
+
+const CLASS = "export class A {\n  m() {\n    return 1;\n  }\n}\n";
+
+test("a moved class is one moved row, its members are not repeated", async () => {
+  const changes = await diffChanges([{ file: "src/stray.ts", oldFile: "src/b.ts", before: CLASS, after: CLASS }]);
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].path, "A");
+  assert.equal(changes[0].type, "moved");
+});
+
+test("an added class is one added row, its members are not repeated", async () => {
+  const changes = await diffChanges([{ file: "src/b.ts", before: RUN, after: `${RUN}${CLASS}` }]);
+  assert.deepEqual(changes.map((c) => [c.type, c.path]), [["added", "A"]]);
+});
+
+test("a deleted class is one deleted row, its members are not repeated", async () => {
+  const changes = await diffChanges([{ file: "src/b.ts", before: `${RUN}${CLASS}`, after: RUN }]);
+  assert.deepEqual(changes.map((c) => [c.type, c.path]), [["deleted", "A"]]);
+});
+
+test("a moved file with two top-level entities gives one moved row each, no member rows", async () => {
+  const two = `${RUN}${CLASS}`;
+  const changes = await diffChanges([{ file: "src/stray.ts", oldFile: "src/b.ts", before: two, after: two }]);
+  assert.deepEqual(changes.map((c) => [c.type, c.path]), [["moved", "run"], ["moved", "A"]]);
+});
+
 test("a renamed file outside the old file's scope is claimed by no agent", async () => {
   const [move] = await diffChanges([{ file: "src/stray.ts", oldFile: "src/b.ts", before: RUN, after: RUN }]);
   const verdict = claims(move, scopesOf({ "alpha.yaml": "src/b.ts: any\n" }));
