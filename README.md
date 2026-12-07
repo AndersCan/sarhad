@@ -105,7 +105,9 @@ are compared as one unit.
   and `.d.ts.map` maps each declaration back to its source. Errors are matched by file,
   code and message, not line, since edits shift lines.
 - **Size**: each `--json` change row has `linesAdded` and `linesRemoved`, a line diff of
-  the entity's text (all lines for an added or deleted one). sarhad enforces no budget;
+  the entity's text (all lines for an added or deleted one). When the changed middle of a
+  very large entity passes 4 million line pairs, it counts as replaced whole: an upper
+  bound, not an exact diff. sarhad enforces no budget;
   it is there for whoever planned the task sizes.
 - **Warnings**: new compiler errors in files outside every scope (evidence), and files
   outside every scope that mention a changed signature's name (a textual hint).
