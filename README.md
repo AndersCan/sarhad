@@ -25,10 +25,17 @@ result: 2 CREEP, 3 new errors
 
 ## Use
 
-Node 22.18 or later (runs the TypeScript sources directly).
+Node 22.18 or later. Install the latest release as a global command:
 
 ```sh
-npm install && npm link           # puts `sarhad` on PATH
+npm install -g https://github.com/AndersCan/sarhad/releases/latest/download/sarhad.tgz
+```
+
+Run the same command again to update. The package is compiled JavaScript with its
+grammars inside, so it needs no build tools. In a checkout, `npm ci` and then
+`node src/cli.ts` runs the TypeScript sources directly.
+
+```sh
 sarhad scopes <repo> [--json]     # after writing .scopes: exit 1 if two agents' scopes collide
 sarhad start <repo>               # before the swarm: records the base, checks it once
 # ... agents work ...
