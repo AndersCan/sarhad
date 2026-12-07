@@ -49,3 +49,11 @@ test("two scopes on a glob matching nothing and not a planned path: WARN each, n
   );
   assert.deepEqual(got.map((f) => f.level), ["WARN", "WARN"]);
 });
+
+test("two scopes editing one tracked exact path: exactly one ERROR", () => {
+  const got = findings(
+    { "alpha.yaml": "src/a.ts: {edit: [run]}\n", "beta.yaml": "src/a.ts: {edit: [run]}\n" },
+    { tracked: ["src/a.ts", "src/b.ts"] },
+  );
+  assert.deepEqual(got, [{ level: "ERROR", file: "src/a.ts", agents: ["alpha", "beta"], message: "alpha and beta both edit run" }]);
+});
