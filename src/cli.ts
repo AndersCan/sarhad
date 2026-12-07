@@ -166,6 +166,18 @@ async function check(input: string, asJson: boolean): Promise<number> {
   // A member's CREEP is already its container's CREEP: report it once.
   const creepTops = new Set(rows.filter((r) => r.creep && !r.path.includes("::")).map((r) => `${r.file}|${r.top}`));
   for (const r of rows) if (r.creep && r.path.includes("::") && creepTops.has(`${r.file}|${r.top}`)) { r.creep = false; r.why = "see container"; }
+  // A guess, not attribution: when exactly one agent was scoped to a CREEP's file, it most likely strayed there.
+  const suspects = new Map<string, string>();
+  for (const row of rows) {
+    if (!row.creep) continue;
+    const scoped = new Set<string>();
+    for (const scope of scopes) if (scope.re.test(row.file)) scoped.add(scope.agent);
+    if (scoped.size === 1) suspects.set(`${row.file}|${row.path}`, [...scoped][0]);
+  }
+  const reported = rows.map((row) => {
+    const suspect = suspects.get(`${row.file}|${row.path}`);
+    return suspect ? { ...row, suspect } : row;
+  });
   const orphanApi = apiChanges.filter((a) => !shown.has(`${a.file}|${a.path}`)
     && !rows.some((r) => r.file === a.file && r.top === a.path && (r.type === "added" || r.type === "deleted")));
   // Hints: files mentioning a changed signature that no scope covers. Textual, so a hint only;
@@ -190,7 +202,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const exit = creep || errors.length ? 1 : 0;
 
   if (asJson) {
-    console.log(JSON.stringify({ base, changes: rows, cosmetic, apiChanges, newErrors: errors, warnings: warns,
+    console.log(JSON.stringify({ base, changes: reported, cosmetic, apiChanges, newErrors: errors, warnings: warns,
       timings: Object.fromEntries(nowSnaps.map((s) => [s.plugin, s.ms])), exit }, null, 2));
     return exit;
   }
@@ -201,14 +213,16 @@ async function check(input: string, asJson: boolean): Promise<number> {
     const cut = (s: string) => (i > 24 ? "…" + s.slice(i - 20, s.length - j) : s.slice(0, s.length - j)) + (j ? "…" : "");
     return `${cut(a) || "∅"} → ${cut(b) || "∅"}`;
   }
-  for (const [file, rs] of Map.groupBy(rows, (r) => r.file)) {
+  for (const [file, fileRows] of Map.groupBy(reported, (r) => r.file)) {
     console.log(file);
-    for (const r of rs) {
+    for (const r of fileRows) {
       const mark = { added: "+", deleted: "-", renamed: ">", moved: ">", modified: r.sig ? "!" : "~", cosmetic: "" }[r.type];
       const what = r.type === "added" ? `new${r.exported ? "" : ", unexported"}`
         : r.type === "renamed" || r.type === "moved" ? `${r.type} from ${r.type === "moved" ? r.oldFile + "::" : ""}${r.oldPath}`
         : r.type === "deleted" ? "deleted" : r.path === "<top-level>" ? "imports/statements" : r.sig ? "sig" : "body";
-      const flag = r.creep ? `CREEP (${r.why})` : r.why === "see container" ? "(container CREEP)" : r.overlap ? `OVERLAP (${r.agents.join(", ")})` : "";
+      const suspect = "suspect" in r ? ` suspect: ${r.suspect}` : "";
+      const overlapping = r.agents.join(", ");
+      const flag = r.creep ? `CREEP (${r.why})${suspect}` : r.why === "see container" ? "(container CREEP)" : r.overlap ? `OVERLAP (${overlapping})` : "";
       console.log(`  ${mark} ${r.path.padEnd(18)} ${what.padEnd(18)} ${flag}`);
       if (r.api && r.type !== "added") console.log(`      api: ${delta(r.api.before, r.api.after)}`);
     }
