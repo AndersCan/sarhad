@@ -11,13 +11,27 @@ export const stateDir = (repo: string) => join(git(repo, ["rev-parse", "--absolu
 
 export const SNAPSHOT_MESSAGE = "sarhad base snapshot";
 
+/**
+ * Stages the whole working tree into the index env points at, keeping .scopes/ as `base` has it.
+ * A ":!.scopes" pathspec would fail when .scopes/ is git-ignored, as the swarm setup does.
+ */
+interface StageOptions {
+  env: NodeJS.ProcessEnv;
+  base: string;
+}
+
+function stageTree(repo: string, options: StageOptions): void {
+  git(repo, ["add", "-A", "--", "."], { env: options.env });
+  git(repo, ["reset", "-q", options.base, "--", ".scopes"], { env: options.env });
+}
+
 /** Commit of the working tree as it is, tracked and untracked (not ignored), without touching HEAD, index or stash. */
 export function snapshotCommit(repo: string): string {
   const tmp = mkdtempSync(join(tmpdir(), "swarm-idx-"));
   try {
     const env = { ...process.env, GIT_INDEX_FILE: join(tmp, "index") };
     git(repo, ["read-tree", "HEAD"], { env });
-    git(repo, ["add", "-A", "--", ".", ":!.scopes"], { env });
+    stageTree(repo, { env, base: "HEAD" });
     const tree = git(repo, ["write-tree"], { env });
     if (tree === git(repo, ["rev-parse", "HEAD^{tree}"])) return git(repo, ["rev-parse", "HEAD"]);
     // Fixed dates and identity: the same tree on the same HEAD always gets the same sha, whoever runs start, so a repeated start keeps its base.
@@ -43,7 +57,7 @@ export function fileChanges(repo: string, base: string): FileChange[] {
   try {
     const env = { ...process.env, GIT_INDEX_FILE: join(tmp, "index") };
     git(repo, ["read-tree", base], { env });
-    git(repo, ["add", "-A", "--", ".", ":!.scopes"], { env });
+    stageTree(repo, { env, base });
     const lines = git(repo, ["diff", "--cached", "--no-relative", "--name-status", "-M", base], { env }).split("\n").filter(Boolean);
     return lines.flatMap((l): FileChange[] => {
       const [st, a, b] = l.split("\t");
