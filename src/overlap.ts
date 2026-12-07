@@ -66,6 +66,23 @@ function isPlannedFile(glob: string, options: IsPlannedFileOptions): boolean {
   return options.files.some((file) => file.startsWith(folder));
 }
 
+interface PairFindingsOptions {
+  scopes: Scope[];
+}
+
+/** Every pair of agents whose scopes cover this path: one finding per pair that conflicts. */
+function pairFindings(file: string, options: PairFindingsOptions): Finding[] {
+  const allowed = allowedOn(file, options);
+  const findings: Finding[] = [];
+  for (const [index, first] of allowed.entries()) {
+    for (const second of allowed.slice(index + 1)) {
+      const finding = pairFinding(file, { first, second });
+      if (finding) findings.push(finding);
+    }
+  }
+  return findings;
+}
+
 /** Findings for every tracked file two agents' scopes share, then for every glob that matches no tracked file. */
 export function scopeFindings(check: ScopeCheck): Finding[] {
   const { scopes, files } = check;
@@ -73,14 +90,12 @@ export function scopeFindings(check: ScopeCheck): Finding[] {
   const matched = new Set<Scope>();
   for (const file of files) {
     for (const scope of scopes) if (scope.re.test(file)) matched.add(scope);
-    const allowed = allowedOn(file, { scopes });
-    for (let i = 0; i < allowed.length; i++) {
-      for (let j = i + 1; j < allowed.length; j++) {
-        const finding = pairFinding(file, { first: allowed[i], second: allowed[j] });
-        if (finding) findings.push(finding);
-      }
-    }
+    findings.push(...pairFindings(file, { scopes }));
   }
+  // A planned file is not tracked yet, so the loop above never sees it: check its pairs the same way.
+  const planned = new Set<string>();
+  for (const scope of scopes) if (!matched.has(scope) && isPlannedFile(scope.glob, { files })) planned.add(scope.glob);
+  for (const file of planned) findings.push(...pairFindings(file, { scopes }));
   for (const scope of scopes) {
     if (matched.has(scope) || isPlannedFile(scope.glob, { files })) continue;
     findings.push({ level: "WARN", glob: scope.glob, agents: [scope.agent], message: `${scope.agent}'s glob ${scope.glob} matches no tracked file` });
