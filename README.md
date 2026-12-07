@@ -29,12 +29,14 @@ Node 22.18 or later (runs the TypeScript sources directly).
 
 ```sh
 npm install && npm link           # puts `sarhad` on PATH
+sarhad scopes <repo> [--json]     # after writing .scopes: exit 1 if two agents' scopes collide
 sarhad start <repo>               # before the swarm: records the base, checks it once
 # ... agents work ...
 sarhad check <repo> [--json]      # after: report; exit 1 on any CREEP or new compiler error
 ```
 
-Exit codes: 0 nothing flagged, 1 CREEP or new compiler errors, 2 usage error or could not run.
+Exit codes: 0 nothing flagged, 1 CREEP or new compiler errors (`check`) or an ERROR
+(`scopes`), 2 usage error or could not run.
 A bare `sarhad` with no command is a usage error (exit 2), so a gate that runs it without one fails.
 `sarhad --help` lists the options; `sarhad --version` prints the version.
 
@@ -63,7 +65,12 @@ src/new-feature/**: any          # anything goes
 - Globs: `**/` matches zero or more directories, so `src/**/util.ts` matches `src/util.ts` and
   `src/a/util.ts`, not `src/my-util.ts`. Scopes written against the old behaviour now report
   such files as CREEP; widen the glob (`src/**/*util.ts`) to keep them.
-- A change two agents may make is flagged OVERLAP.
+- A change two agents may make is flagged OVERLAP by `check`, after the fact.
+- `sarhad scopes` finds the same planning bug before any agent runs. It expands each glob
+  against `git ls-files` and, per file, reports ERROR when two agents' `edit` lists share a
+  name or an `any` scope overlaps another agent's scope, and WARN when two agents may both
+  `add`/`append` there (their new names may collide) or a glob matches no tracked file (a
+  typo, or a file still to be created). `start` prints the same findings but does not fail.
 
 ## Report marks
 

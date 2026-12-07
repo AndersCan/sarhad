@@ -38,6 +38,7 @@ test("parseArgs: usage errors name the problem and the usage line", () => {
   assert.deepEqual(parseArgs(["--jsn"]), usageErr('unknown option "--jsn"', USAGE.general));
   assert.deepEqual(parseArgs(["check", "a", "b"]), usageErr('check takes one <repo>; extra argument "b"', USAGE.check));
   assert.deepEqual(parseArgs(["--json"]), usageErr("no command given", USAGE.general));
+  assert.deepEqual(parseArgs(["scopes", "--jsn"]), usageErr('unknown option "--jsn" for scopes', USAGE.scopes));
 });
 
 test("parseArgs: valid commands", () => {
@@ -46,6 +47,8 @@ test("parseArgs: valid commands", () => {
   assert.deepEqual(parseArgs(["check"]), { ok: true, cmd: { kind: "check", repo: ".", json: false } });
   assert.deepEqual(parseArgs(["check", "r", "--json"]), { ok: true, cmd: { kind: "check", repo: "r", json: true } });
   assert.deepEqual(parseArgs(["check", "--json", "r"]), { ok: true, cmd: { kind: "check", repo: "r", json: true } });
+  assert.deepEqual(parseArgs(["scopes"]), { ok: true, cmd: { kind: "scopes", repo: ".", json: false } });
+  assert.deepEqual(parseArgs(["scopes", "r", "--json"]), { ok: true, cmd: { kind: "scopes", repo: "r", json: true } });
 });
 
 test("sarhad --help prints the help on stdout, exit 0", () => {
