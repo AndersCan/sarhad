@@ -1,7 +1,7 @@
 // One test per hand-tested edge case: a real git repo in a temp dir, `start`, an edit, `check --json`.
 import { after, test } from "node:test";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -786,4 +786,16 @@ test("scopes written after a start with none are recorded by the next start", ()
   const checked = check(dir);
   assert.equal(checked.row("src/b.ts::x").creep, false);
   checked.exitIs(0);
+});
+
+test("start and check run when .scopes/ is git-ignored and untracked, as a swarm sets it up", () => {
+  const dir = init({});
+  write(dir, { ".scopes/g.yaml": "src/a.ts: any\n" });
+  appendFileSync(join(dir, ".git", "info", "exclude"), ".scopes/\n");
+  const started = cli(["start", dir]);
+  assert.equal(started.status, 0, started.stderr);
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/b.ts::x").creep, true);
+  checked.exitIs(1);
 });
