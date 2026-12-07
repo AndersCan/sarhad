@@ -17,17 +17,28 @@ function globRe(glob: string): RegExp {
   return new RegExp("^" + body + "$");
 }
 
-export function loadScopes(repo: string): Scope[] {
+/** File name → text of each `.scopes/*.yaml|*.yml`, sorted by name. Empty when there is no `.scopes/`. */
+export function readScopeFiles(repo: string): Record<string, string> {
   const dir = join(repo, ".scopes");
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).flatMap((f) => {
-    const doc = (parse(readFileSync(join(dir, f), "utf8")) ?? {}) as Record<string, unknown>;
-    return Object.entries(doc).map(([glob, v]) => {
-      const o = (v && typeof v === "object" ? v : {}) as { edit?: string[]; add?: boolean };
-      return { agent: f.replace(/\.ya?ml$/, ""), glob, re: globRe(glob),
-        rule: { edit: o.edit ?? [], add: !!o.add, any: v === "any", append: v === "append" } };
-    });
-  });
+  const files: Record<string, string> = {};
+  if (!existsSync(dir)) return files;
+  for (const fileName of readdirSync(dir).sort()) {
+    if (/\.ya?ml$/.test(fileName)) files[fileName] = readFileSync(join(dir, fileName), "utf8");
+  }
+  return files;
+}
+
+export function parseScopes(files: Record<string, string>): Scope[] {
+  const scopes: Scope[] = [];
+  for (const [fileName, text] of Object.entries(files)) {
+    const doc = (parse(text) ?? {}) as Record<string, unknown>;
+    for (const [glob, value] of Object.entries(doc)) {
+      const options = (value && typeof value === "object" ? value : {}) as { edit?: string[]; add?: boolean };
+      scopes.push({ agent: fileName.replace(/\.ya?ml$/, ""), glob, re: globRe(glob),
+        rule: { edit: options.edit ?? [], add: !!options.add, any: value === "any", append: value === "append" } });
+    }
+  }
+  return scopes;
 }
 
 export type Verdict = { agents: string[]; why: string };
