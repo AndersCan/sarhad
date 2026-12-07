@@ -128,7 +128,8 @@ async function start(input: string): Promise<number> {
     }
     const head = git(repo, ["rev-parse", "HEAD"]);
     const headUnmoved = previousHead === head;
-    const editsPending = base !== head && base !== previous;
+    // Same tree as the record means no edits since it: a snapshot re-taken under another identity is not an edit.
+    const editsPending = base !== head && git(repo, ["rev-parse", `${base}^{tree}`]) !== git(repo, ["rev-parse", `${previous}^{tree}`]);
     if (headUnmoved && editsPending) {
       console.error(`working tree changed since base ${previousShort}; run 'sarhad check ${repo}', then commit or discard the changes before 'sarhad start' again`);
       return 2;
