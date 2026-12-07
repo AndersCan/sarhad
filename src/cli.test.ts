@@ -12,7 +12,7 @@ const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 type Row = {
   file: string; path: string; type: string; oldFile?: string; oldPath?: string;
   agents: string[]; why: string; creep: boolean; overlap: boolean; sig: boolean; api?: unknown;
-  suspect?: string;
+  suspect?: string; linesAdded: number; linesRemoved: number;
 };
 type Report = { changes: Row[]; cosmetic: string[]; newErrors: unknown[]; warnings: string[]; exit: number };
 type Checked = { report: Report; code: number; row: (key: string) => Row; exitIs: (exit: number) => void };
@@ -627,4 +627,19 @@ test("CREEP move: the one agent scoped to the source file is the suspect", () =>
   assert.equal(moved.type, "moved");
   assert.equal(moved.creep, true);
   assert.equal(moved.suspect, "m");
+});
+
+test("each change row carries its line delta; a ~ row shows it as +N/-M", () => {
+  const dir = repo({ f: "src/a.ts:\n  edit: [foo]\n" });
+  edit(dir, { file: "src/a.ts", before: "  return n + x;\n", after: "  const m = n * 2;\n  const k = m + 1;\n  return k + x;\n" });
+  const foo = check(dir).row("src/a.ts::foo");
+  assert.deepEqual([foo.linesAdded, foo.linesRemoved], [3, 1]);
+  assert.match(cli(["check", dir]).stdout, /~ foo +body \+3\/-1/);
+});
+
+test("an added entity counts all its lines as added", () => {
+  const dir = repo({ f: "src/b.ts:\n  add: true\n" });
+  edit(dir, { file: "src/b.ts", before: "export const x = 1;\n", after: "export const x = 1;\nfunction two() {\n  return 2;\n}\n" });
+  const two = check(dir).row("src/b.ts::two");
+  assert.deepEqual([two.linesAdded, two.linesRemoved], [3, 0]);
 });

@@ -52,13 +52,13 @@ function printFindings(findings: Finding[]): void {
   }
 }
 
-function scopes(input: string, asJson: boolean): number {
-  const repo = preflight(input);
+function scopes(cmd: Extract<Command, { kind: "scopes" }>): number {
+  const repo = preflight(cmd.repo);
   const findings = findingsOf(repo);
   const errors = findings.filter((finding) => finding.level === "ERROR").length;
   const exit = errors ? 1 : 0;
-  if (asJson) {
-    console.log(JSON.stringify({ findings, exit }, null, 2));
+  if (cmd.json) {
+    console.log(JSON.stringify({ findings, exit }, undefined, 2));
     return exit;
   }
   printFindings(findings);
@@ -221,10 +221,13 @@ async function check(input: string, asJson: boolean): Promise<number> {
       const what = r.type === "added" ? `new${r.exported ? "" : ", unexported"}`
         : r.type === "renamed" || r.type === "moved" ? `${r.type} from ${r.type === "moved" ? r.oldFile + "::" : ""}${r.oldPath}`
         : r.type === "deleted" ? "deleted" : r.path === "<top-level>" ? "imports/statements" : r.sig ? "sig" : "body";
+      const size = mark === "~" ? `${what} +${r.linesAdded}/-${r.linesRemoved}` : what;
       const suspect = "suspect" in r ? ` suspect: ${r.suspect}` : "";
       const overlapping = r.agents.join(", ");
       const flag = r.creep ? `CREEP (${r.why})${suspect}` : r.why === "see container" ? "(container CREEP)" : r.overlap ? `OVERLAP (${overlapping})` : "";
-      console.log(`  ${mark} ${r.path.padEnd(18)} ${what.padEnd(18)} ${flag}`);
+      const name = r.path.padEnd(18);
+      const detail = size.padEnd(18);
+      console.log(`  ${mark} ${name} ${detail} ${flag}`);
       if (r.api && r.type !== "added") console.log(`      api: ${delta(r.api.before, r.api.after)}`);
     }
   }
@@ -249,7 +252,7 @@ function run(cmd: Command): Promise<number> {
   if (cmd.kind === "help") { process.stdout.write(HELP); return Promise.resolve(0); }
   if (cmd.kind === "version") { console.log(`sarhad ${version()}`); return Promise.resolve(0); }
   if (cmd.kind === "start") return start(cmd.repo);
-  if (cmd.kind === "scopes") return Promise.resolve(scopes(cmd.repo, cmd.json));
+  if (cmd.kind === "scopes") return Promise.resolve(scopes(cmd));
   return check(cmd.repo, cmd.json);
 }
 
