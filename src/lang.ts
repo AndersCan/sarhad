@@ -17,7 +17,11 @@ export type LangSpec = {
   // Is this top-level-or-member definition part of the public surface? `outer` is the
   // definition including its wrappers; `parentExported` is the containing entity's answer.
   exported(outer: Node, name: string, parentExported: boolean | null): boolean;
+  // Comments that silence a checker. They count as code, so adding one is never a cosmetic edit.
+  suppression?: RegExp;
 };
+
+const TS_SUPPRESSION = /@ts-ignore\b|@ts-expect-error\b|@ts-nocheck\b|\beslint-disable/;
 
 export const LANGS: LangSpec[] = [
   {
@@ -27,6 +31,7 @@ export const LANGS: LangSpec[] = [
     query: queryText("typescript"),
     wrappers: new Set(["export_statement", "ambient_declaration", "lexical_declaration", "variable_declaration"]),
     exported: (outer, _n, parent) => parent ?? outer.type === "export_statement",
+    suppression: TS_SUPPRESSION,
   },
   {
     id: "tsx",
@@ -35,6 +40,7 @@ export const LANGS: LangSpec[] = [
     query: queryText("typescript"),
     wrappers: new Set(["export_statement", "ambient_declaration", "lexical_declaration", "variable_declaration"]),
     exported: (outer, _n, parent) => parent ?? outer.type === "export_statement",
+    suppression: TS_SUPPRESSION,
   },
   {
     id: "python",
@@ -43,6 +49,7 @@ export const LANGS: LangSpec[] = [
     query: queryText("python"),
     wrappers: new Set(["decorated_definition", "expression_statement"]),
     exported: (_o, name, parent) => (parent ?? true) && (!name.startsWith("_") || /^__\w+__$/.test(name)),
+    suppression: /\btype:\s*ignore\b|\bnoqa\b|\bpyright:\s*ignore\b/,
   },
   {
     id: "zig",
@@ -53,6 +60,7 @@ export const LANGS: LangSpec[] = [
     // Fields of a pub container are public; declarations need their own `pub`.
     exported: (outer, _n, parent) =>
       outer.type === "container_field" ? !!parent : outer.children.some((c) => c?.type === "pub"),
+    // No suppression comment syntax yet.
   },
 ];
 

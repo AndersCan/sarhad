@@ -10,17 +10,30 @@ export type Change = {
   exported: boolean; headerChanged: boolean; line: number;
   before?: Entity; after?: Entity;
   fileCreated: boolean;
+  newSuppressions: string[]; // suppression comments in `after` that `before` did not have
 };
 
 const WHOLE = (file: string, text: string): Entity => ({
   path: "<file>", name: "<file>", kind: "file", parent: null, exported: false, text,
-  startLine: 1, endLine: text.split("\n").length, tokens: text, shape: text, header: "",
+  startLine: 1, endLine: text.split("\n").length, tokens: text, shape: text, header: "", suppressions: [],
 });
 
 async function entities(file: string, text: string | null) {
   if (text === null) return new Map<string, Entity>();
   const es = (await extract(file, text)) ?? [WHOLE(file, text)];
   return new Map(es.map((e) => [e.path, e]));
+}
+
+/** Suppression comments in `change.after` that `change.before` lacks, counting repeats: a second `// @ts-ignore` is new. */
+function newSuppressionsOf(change: Change): string[] {
+  const unmatched = [...(change.before?.suppressions ?? [])];
+  const fresh: string[] = [];
+  for (const comment of change.after?.suppressions ?? []) {
+    const at = unmatched.indexOf(comment);
+    if (at < 0) fresh.push(comment);
+    else unmatched.splice(at, 1);
+  }
+  return fresh;
 }
 
 export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
@@ -34,7 +47,7 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
         file: fc.file, path, name: e.name, top: path.split("::")[0], kind: e.kind, type,
         exported: !!(ae?.exported || be?.exported),
         headerChanged: !!(be && ae && be.header !== ae.header),
-        line: e.startLine, before: be, after: ae, fileCreated: fc.before === null,
+        line: e.startLine, before: be, after: ae, fileCreated: fc.before === null, newSuppressions: [],
         ...(fc.oldFile && be ? { oldFile: fc.oldFile } : {}),
       };
     };
@@ -55,6 +68,7 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
       oldFile: del.file, oldPath: del.path, exported: add.exported || del.exported });
   }
   out.push(...dels);
+  for (const change of out) change.newSuppressions = newSuppressionsOf(change);
   // Members of an added/deleted entity are reported once, by their container.
   const whole = new Set(out.filter((c) => c.type === "added" || c.type === "deleted").map((c) => `${c.file}|${c.path}`));
   const ancestors = (p: string) => p.split("::").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("::"));
