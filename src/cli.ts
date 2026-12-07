@@ -106,12 +106,19 @@ async function start(input: string): Promise<number> {
   const baseFile = join(state, "base");
   if (existsSync(baseFile)) {
     const previous = readFileSync(baseFile, "utf8").trim();
-    const previousHead = git(repo, ["log", "-1", "--format=%s", previous]) === SNAPSHOT_MESSAGE ? git(repo, ["rev-parse", `${previous}^`]) : previous;
+    const previousShort = previous.slice(0, 12);
+    let previousHead: string;
+    try {
+      previousHead = git(repo, ["log", "-1", "--format=%s", previous]) === SNAPSHOT_MESSAGE ? git(repo, ["rev-parse", `${previous}^`]) : previous;
+    } catch {
+      // Pruned or missing: without it, HEAD cannot be compared, so refuse rather than re-baseline over edits that may be hidden.
+      console.error(`recorded base ${previousShort} cannot be read; commit or discard the changes, then delete ${baseFile} and run 'sarhad start ${repo}' again`);
+      return 2;
+    }
     const head = git(repo, ["rev-parse", "HEAD"]);
     const headUnmoved = previousHead === head;
     const editsPending = base !== head && base !== previous;
     if (headUnmoved && editsPending) {
-      const previousShort = previous.slice(0, 12);
       console.error(`working tree changed since base ${previousShort}; run 'sarhad check ${repo}', then commit or discard the changes before 'sarhad start' again`);
       return 2;
     }
