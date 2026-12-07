@@ -12,7 +12,8 @@ export type Entity = {
   text: string;       // definition including wrappers (export, decorators)
   startLine: number;  // 1-based
   endLine: number;
-  tokens: string;     // hash of leaf tokens without comments: equal means cosmetic-only edit
+  tokens: string;     // hash of leaf tokens without ordinary comments: equal means cosmetic-only edit
+  suppressions: string[]; // suppression comments inside it (`// @ts-ignore`), trimmed
   shape: string;      // hash of tokens with this entity's own name blanked: finds renames/moves
   header: string;     // text before the body, whitespace-collapsed: a syntactic signature
 };
@@ -31,11 +32,33 @@ async function load(spec: LangSpec) {
 }
 
 const h = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 16);
-function leaves(n: Node, out: Node[]) {
-  if (n.type === "comment" || n.type.endsWith("_comment")) return out;
-  if (n.childCount === 0) out.push(n);
-  else for (const c of n.children) if (c) leaves(c, out);
+function isComment(node: Node): boolean {
+  return node.type === "comment" || node.type.endsWith("_comment");
+}
+
+interface LeafOptions {
+  keep?: RegExp; // comments matching it are tokens: a suppression is code, not commentary
+}
+
+/** Leaf tokens under `root`; comments are dropped unless they match `options.keep`. */
+function leaves(root: Node, options: LeafOptions): Node[] {
+  const out: Node[] = [];
+  function walk(node: Node): void {
+    if (isComment(node)) {
+      if (options.keep?.test(node.text)) out.push(node);
+      return;
+    }
+    if (node.childCount === 0) out.push(node);
+    for (const child of node.children) if (child) walk(child);
+  }
+  walk(root);
   return out;
+}
+
+function suppressionsOf(tokens: Node[]): string[] {
+  const found: string[] = [];
+  for (const token of tokens) if (isComment(token)) found.push(token.text.trim());
+  return found;
 }
 
 /** Entities of one file, or null when no grammar covers it (the caller treats the file as one unit). */
@@ -68,7 +91,7 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
     let path = parent ? `${parent.path}::${name}` : name;
     const n = (seen.get(path) ?? 0) + 1; seen.set(path, n);
     if (n > 1) path += `#${n}`; // overloads, duplicate tests
-    const toks = leaves(d.outer, []);
+    const toks = leaves(d.outer, { keep: spec.suppression });
     const body = d.def.childForFieldName("body");
     const e: Entity = {
       path, name, kind: d.kind, parent: parent?.path ?? null,
@@ -76,6 +99,7 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
       text: d.outer.text,
       startLine: d.outer.startPosition.row + 1, endLine: d.outer.endPosition.row + 1,
       tokens: h(toks.map((t) => t.text).join("\u0001")),
+      suppressions: suppressionsOf(toks),
       shape: h(toks.map((t) => (t.startIndex === d.name.startIndex ? "<name>" : t.text)).join("\u0001")),
       header: (body ? text.slice(d.outer.startIndex, body.startIndex) : d.outer.text).replace(/\s+/g, " ").trim(),
     };
@@ -85,13 +109,13 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
   // Code outside every definition (imports, top-level statements) is one pseudo-entity per file,
   // so a changed import or side effect is never invisible.
   const tops = out.filter((e) => !e.parent).map((e) => defs.find((d) => d.outer.startPosition.row + 1 === e.startLine)!.outer);
-  const rest = leaves(tree.rootNode, []).filter((t) => !tops.some((o) => t.startIndex >= o.startIndex && t.endIndex <= o.endIndex));
+  const rest = leaves(tree.rootNode, { keep: spec.suppression }).filter((t) => !tops.some((o) => t.startIndex >= o.startIndex && t.endIndex <= o.endIndex));
   if (rest.length) {
     const toks = rest.map((t) => t.text).join("\u0001");
     const lines = [...new Set(rest.map((t) => t.startPosition.row))];
     out.push({ path: "<top-level>", name: "<top-level>", kind: "module", parent: null, exported: false,
       text: lines.map((r) => text.split("\n")[r]).join("\n"), startLine: lines[0] + 1, endLine: lines.at(-1)! + 1,
-      tokens: h(toks), shape: h(toks), header: "" });
+      tokens: h(toks), shape: h(toks), header: "", suppressions: suppressionsOf(rest) });
   }
   return out;
 }

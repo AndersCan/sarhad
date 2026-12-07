@@ -14,3 +14,8 @@
   `src/**/util.ts` matches `src/util.ts` and `src/a/util.ts`, not `src/my-util.ts`.
   Scopes written against the old behaviour report such files as CREEP; widen the
   glob (`src/**/*util.ts`) to keep them.
+- Suppression comments (`// @ts-ignore`, `@ts-expect-error`, `@ts-nocheck`,
+  `eslint-disable`; Python `type: ignore`, `noqa`, `pyright: ignore`) are no
+  longer cosmetic. An edit that only adds one is `modified`, so it is CREEP out
+  of scope (exit 1) and in scope adds a `new suppression` warning. `--json` rows
+  gain `newSuppressions`. Ordinary comment edits stay cosmetic.

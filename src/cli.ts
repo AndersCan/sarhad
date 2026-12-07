@@ -140,6 +140,13 @@ async function check(input: string, asJson: boolean): Promise<number> {
     const outside = hits.filter((f) => f !== r.file && !f.startsWith(".scopes/") && !inAnyScope(f, scopes));
     if (outside.length) warns.push(`${r.top} sig changed; mentioned outside every scope in ${outside.join(", ")}`);
   }
+  for (const row of rows) {
+    // A suppression inside a member also shows in its container: name it once, at the innermost entity.
+    const own = row.newSuppressions.filter((comment) => !rows.some((other) =>
+      other.file === row.file && other.path.startsWith(`${row.path}::`) && other.newSuppressions.includes(comment)));
+    const comments = own.join(", ");
+    if (own.length > 0) warns.push(`new suppression in ${row.file}::${row.path}: ${comments}`);
+  }
   for (const e of errors.filter((e) => !inAnyScope(e.file, scopes))) warns.push(`new ${e.plugin} error outside every scope: ${e.file}:${e.line} ${e.code}`);
   const cosmetic = changes.filter((c) => c.type === "cosmetic").map((c) => `${c.file}::${c.path}`);
   const creep = rows.filter((r) => r.creep).length;

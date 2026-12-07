@@ -13,7 +13,7 @@ type Row = {
   file: string; path: string; type: string; oldFile?: string; oldPath?: string;
   agents: string[]; why: string; creep: boolean; overlap: boolean; sig: boolean; api?: unknown;
 };
-type Report = { changes: Row[]; cosmetic: string[]; newErrors: unknown[]; exit: number };
+type Report = { changes: Row[]; cosmetic: string[]; newErrors: unknown[]; warnings: string[]; exit: number };
 type Checked = { report: Report; code: number; row: (key: string) => Row; exitIs: (exit: number) => void };
 interface Edit { file: string; before: string; after: string }
 
@@ -447,4 +447,89 @@ test("repo given as a subdirectory absent at base, base cache missing: the base 
   const api = report.apiChanges.find((a) => a.file === "pkg/app/src/a.ts" && a.path === "foo");
   assert.ok(api, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
   assert.equal(api.before, undefined);
+});
+
+test("@ts-ignore added in an out-of-scope file: modified, not cosmetic, CREEP", () => {
+  const dir = repo({ f: "src/b.ts: any\n" });
+  edit(dir, { file: "src/a.ts", before: "  return n + x;", after: "  // @ts-ignore\n  return n + x;" });
+  const checked = check(dir);
+  assert.deepEqual(checked.report.cosmetic, []);
+  const foo = checked.row("src/a.ts::foo");
+  assert.equal(foo.type, "modified");
+  assert.equal(foo.creep, true);
+  checked.exitIs(1);
+});
+
+test("@ts-ignore added in scope: modified, one WARN naming it, exit 0", () => {
+  const dir = repo({ f: "src/a.ts:\n  edit: [foo]\n" });
+  edit(dir, { file: "src/a.ts", before: "  return n + x;", after: "  // @ts-ignore\n  return n + x;" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/a.ts::foo").type, "modified");
+  assert.deepEqual(checked.report.warnings, ["new suppression in src/a.ts::foo: // @ts-ignore"]);
+  checked.exitIs(0);
+});
+
+test("suppression added inside a member: one WARN, at the member, not also its container", () => {
+  const dir = repo({ f: "src/a.ts:\n  edit: [Box]\n" });
+  edit(dir, { file: "src/a.ts", before: "    this.size++;", after: "    // eslint-disable-next-line\n    this.size++;" });
+  const checked = check(dir);
+  assert.deepEqual(checked.report.warnings, ["new suppression in src/a.ts::Box::grow: // eslint-disable-next-line"]);
+  checked.exitIs(0);
+});
+
+test("edit with no suppression: no suppression WARN", () => {
+  const dir = repo({ f: "src/a.ts:\n  edit: [Box]\n" });
+  edit(dir, { file: "src/a.ts", before: "    this.size++;", after: "    this.size += 2;" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/a.ts::Box::grow").type, "modified");
+  assert.deepEqual(checked.report.warnings, []);
+  checked.exitIs(0);
+});
+
+test("ordinary comment added: still cosmetic, no WARN", () => {
+  const dir = repo({});
+  edit(dir, { file: "src/a.ts", before: "  return n + x;", after: "  // adds the offset\n  return n + x;" });
+  const checked = check(dir);
+  assert.deepEqual(checked.report.cosmetic, ["src/a.ts::foo"]);
+  assert.deepEqual(checked.report.changes, []);
+  assert.deepEqual(checked.report.warnings, []);
+  checked.exitIs(0);
+});
+
+test("Python `# type: ignore` added: modified, not cosmetic", () => {
+  const dir = init({ f: "py/m.py: any\n" });
+  write(dir, { "py/m.py": "def f(n):\n    return n + 1\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "py"]]) assert.equal(spawnSync("git", args, { cwd: dir }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  edit(dir, { file: "py/m.py", before: "n + 1\n", after: "n + 1  # type: ignore\n" });
+  const checked = check(dir);
+  assert.deepEqual(checked.report.cosmetic, []);
+  assert.equal(checked.row("py/m.py::f").type, "modified");
+  assert.deepEqual(checked.report.warnings, ["new suppression in py/m.py::f: # type: ignore"]);
+  checked.exitIs(0);
+});
+
+for (const comment of ["# NOQA: E501", "# pylint: disable=no-member"]) {
+  test(`Python \`${comment}\` added: modified, with a WARN`, () => {
+    const dir = init({ f: "py/m.py: any\n" });
+    write(dir, { "py/m.py": "def f(n):\n    return n + 1\n" });
+    for (const args of [["add", "-A"], ["commit", "-qm", "py"]]) assert.equal(spawnSync("git", args, { cwd: dir }).status, 0);
+    assert.equal(cli(["start", dir]).status, 0);
+    edit(dir, { file: "py/m.py", before: "n + 1\n", after: `n + 1  ${comment}\n` });
+    const checked = check(dir);
+    assert.equal(checked.row("py/m.py::f").type, "modified");
+    assert.deepEqual(checked.report.warnings, [`new suppression in py/m.py::f: ${comment}`]);
+  });
+}
+
+test("@ts-nocheck added at the top of an out-of-scope file: <top-level> modified, CREEP", () => {
+  const dir = repo({ f: "src/b.ts: any\n" });
+  edit(dir, { file: "src/a.ts", before: 'import { x }', after: '// @ts-nocheck\nimport { x }' });
+  const checked = check(dir);
+  assert.deepEqual(checked.report.cosmetic, []);
+  const top = checked.row("src/a.ts::<top-level>");
+  assert.equal(top.type, "modified");
+  assert.equal(top.creep, true);
+  assert.deepEqual(checked.report.warnings, ["new suppression in src/a.ts::<top-level>: // @ts-nocheck"]);
+  checked.exitIs(1);
 });
