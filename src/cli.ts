@@ -6,12 +6,13 @@
 import { claims, inAnyScope, parseScopes, readScopeFiles } from "./scopes.ts";
 import { type Command, HELP, parseArgs } from "./args.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { fileChanges, git, SNAPSHOT_MESSAGE, snapshotCommit, stateDir } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
+import { countRepeats } from "./lines.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { typescript } from "./plugins/typescript.ts";
@@ -159,6 +160,22 @@ async function start(input: string): Promise<number> {
   return 0;
 }
 
+interface Checkouts {
+  repo: string;     // the working tree, at any subdirectory
+  worktree: string; // a checkout of the base at its root
+}
+
+/** The root's node_modules, and every package's (a workspace has one per package), linked into the same place in the base worktree. */
+function linkNodeModules(checkouts: Checkouts): void {
+  const root = git(checkouts.repo, ["rev-parse", "--show-toplevel"]);
+  const manifests = git(root, ["ls-files", "-z", "--", "**/package.json"]).split("\0").filter(Boolean);
+  for (const dir of new Set([".", ...manifests.map((manifest) => dirname(manifest))])) {
+    const installed = join(root, dir, "node_modules");
+    const target = join(checkouts.worktree, dir, "node_modules");
+    if (existsSync(installed) && existsSync(dirname(target))) symlinkSync(installed, target);
+  }
+}
+
 async function check(input: string, asJson: boolean): Promise<number> {
   const repo = preflight(input);
   const state = stateDir(repo);
@@ -198,11 +215,12 @@ async function check(input: string, asJson: boolean): Promise<number> {
   for (const snap of cached) if (snap) baseSnaps.push(rootRel(snap));
   const nowSnaps = (await snapshotAll(repo, plugins)).map(rootRel);
   if (missing.length) {
+    console.error(`WARN no cached base for ${baseShort}; rebuilding it from git, without untracked or ignored files. Run 'sarhad start' before the edits for an exact base`);
     const wt = mkdtempSync(join(tmpdir(), "swarm-base-"));
     try {
       git(repo, ["worktree", "add", "--detach", "-q", wt, base]);
       try {
-        if (existsSync(join(repo, "node_modules"))) symlinkSync(join(repo, "node_modules"), join(wt, "node_modules"));
+        linkNodeModules({ repo, worktree: wt });
         // Snapshot the same subdirectory of the base tree that `repo` is, so paths line up; absent there means an empty base.
         const missingSnaps = existsSync(join(wt, prefix))
           ? await snapshotAll(join(wt, prefix), missing)
@@ -274,12 +292,14 @@ async function check(input: string, asJson: boolean): Promise<number> {
     if (own.length > 0) warns.push(`new suppression in ${row.file}::${row.path}: ${comments}`);
   }
   for (const e of errors.filter((e) => !inAnyScope(e.file, scopes))) warns.push(`new ${e.plugin} error outside every scope: ${e.file}:${e.line} ${e.code}`);
+  // One line emitting the same diagnostic many times is one warning.
+  const warnings = countRepeats(warns);
   const cosmetic = changes.filter((c) => c.type === "cosmetic").map((c) => `${c.file}::${c.path}`);
   const creep = rows.filter((r) => r.creep).length;
   const exit = creep || errors.length ? 1 : 0;
 
   if (asJson) {
-    console.log(JSON.stringify({ base, changes: reported, cosmetic, apiChanges, newErrors: errors, warnings: warns,
+    console.log(JSON.stringify({ base, changes: reported, cosmetic, apiChanges, newErrors: errors, warnings,
       timings: Object.fromEntries(nowSnaps.map((s) => [s.plugin, s.ms])), exit }, null, 2));
     return exit;
   }
@@ -313,7 +333,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
     const es = errors.filter((e) => e.plugin === s.plugin);
     console.log(`${s.plugin}: +${es.length} errors${es.length ? "  " + es.map((e) => `${e.file}:${e.line} ${e.code}`).join(", ") : ""}  (${s.ms} ms)`);
   }
-  for (const w of warns) console.log(`WARN ${w}`);
+  for (const warning of warnings) console.log(`WARN ${warning}`);
   const short = base.slice(0, 12);
   const errorWord = errors.length === 1 ? "error" : "errors";
   const changeWord = rows.length === 1 ? "change" : "changes";

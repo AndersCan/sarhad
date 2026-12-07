@@ -86,7 +86,7 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
   for (const d of defs) {
     while (stack.length && stack.at(-1)!.end <= d.outer.startIndex) stack.pop();
     const parent = stack.at(-1)?.e ?? null;
-    const raw = d.name.text.replace(/^"|"$/g, "");
+    const raw = d.name.text.replace(/^["'`]|["'`]$/g, "");
     const name = d.kind === "test" ? `test ${raw}` : raw; // Zig `test "add"` must not collide with `fn add`
     let path = parent ? `${parent.path}::${name}` : name;
     const n = (seen.get(path) ?? 0) + 1; seen.set(path, n);
