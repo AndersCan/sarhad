@@ -166,12 +166,13 @@ async function check(input: string, asJson: boolean): Promise<number> {
   // A member's CREEP is already its container's CREEP: report it once.
   const creepTops = new Set(rows.filter((r) => r.creep && !r.path.includes("::")).map((r) => `${r.file}|${r.top}`));
   for (const r of rows) if (r.creep && r.path.includes("::") && creepTops.has(`${r.file}|${r.top}`)) { r.creep = false; r.why = "see container"; }
-  // A guess, not attribution: when exactly one agent was scoped to a CREEP's file, it most likely strayed there.
+  /** A guess, not attribution: when exactly one agent was scoped to a CREEP's file, or to either end of a move, it most likely strayed there. */
   const suspects = new Map<string, string>();
   for (const row of rows) {
     if (!row.creep) continue;
+    const files = [row.file, row.oldFile ?? row.file];
     const scoped = new Set<string>();
-    for (const scope of scopes) if (scope.re.test(row.file)) scoped.add(scope.agent);
+    for (const scope of scopes) if (files.some((file) => scope.re.test(file))) scoped.add(scope.agent);
     if (scoped.size === 1) suspects.set(`${row.file}|${row.path}`, [...scoped][0]);
   }
   const reported = rows.map((row) => {

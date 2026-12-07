@@ -223,6 +223,7 @@ test("OVERLAP: two agents may edit the same entity, flagged but not a failure", 
   assert.equal(foo.type, "modified");
   assert.deepEqual([...foo.agents].sort(), ["p", "q"]);
   assert.equal(foo.overlap, true);
+  assert.match(cli(["check", dir]).stdout, /foo .* OVERLAP \(p, q\)\n/);
   assert.equal(foo.creep, false);
   checked.exitIs(0);
 });
@@ -602,7 +603,9 @@ test("CREEP in a file exactly one agent is scoped to names that agent as suspect
   const checked = check(dir);
   assert.equal(checked.row("src/a.ts::Box").suspect, "f");
   assert.equal(checked.row("src/a.ts::Box::grow").suspect, undefined);
-  assert.match(cli(["check", dir]).stdout, /CREEP \(Box not in f's edit list\) suspect: f\n/);
+  const text = cli(["check", dir]).stdout;
+  assert.match(text, /CREEP \(Box not in f's edit list\) suspect: f\n/);
+  assert.match(text, /Box::grow .* \(container CREEP\)\n/);
 });
 
 test("CREEP with no suspect when no agent, or two agents, are scoped to the file", () => {
@@ -614,4 +617,14 @@ test("CREEP with no suspect when no agent, or two agents, are scoped to the file
   assert.equal("suspect" in checked.row("src/a.ts::Box"), false);
   assert.equal(checked.row("src/b.ts::x").creep, true);
   assert.equal("suspect" in checked.row("src/b.ts::x"), false);
+});
+
+test("CREEP move: the one agent scoped to the source file is the suspect", () => {
+  const dir = repo({ m: "src/a.ts:\n  edit: [Box]\n" });
+  edit(dir, { file: "src/a.ts", before: FOO + "\n", after: "" });
+  edit(dir, { file: "src/b.ts", before: "export const x = 1;\n", after: "export const x = 1;\n\n" + FOO });
+  const moved = check(dir).row("src/b.ts::foo");
+  assert.equal(moved.type, "moved");
+  assert.equal(moved.creep, true);
+  assert.equal(moved.suspect, "m");
 });
