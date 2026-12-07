@@ -20,8 +20,12 @@ export function snapshotCommit(repo: string): string {
     git(repo, ["add", "-A", "--", ".", ":!.scopes"], { env });
     const tree = git(repo, ["write-tree"], { env });
     if (tree === git(repo, ["rev-parse", "HEAD^{tree}"])) return git(repo, ["rev-parse", "HEAD"]);
-    // Fixed dates: the same tree on the same HEAD always gets the same sha, so a repeated start keeps its base.
-    const pinned = { ...process.env, GIT_AUTHOR_DATE: "@0 +0000", GIT_COMMITTER_DATE: "@0 +0000" };
+    // Fixed dates and identity: the same tree on the same HEAD always gets the same sha, whoever runs start, so a repeated start keeps its base.
+    const pinned = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "sarhad", GIT_AUTHOR_EMAIL: "sarhad@localhost", GIT_AUTHOR_DATE: "@0 +0000",
+      GIT_COMMITTER_NAME: "sarhad", GIT_COMMITTER_EMAIL: "sarhad@localhost", GIT_COMMITTER_DATE: "@0 +0000",
+    };
     return git(repo, ["commit-tree", tree, "-p", "HEAD", "-m", SNAPSHOT_MESSAGE], { env: pinned });
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }

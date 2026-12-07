@@ -380,6 +380,40 @@ test("start run again on an unchanged tree exits 0 and keeps the base", () => {
   check(dir).exitIs(0);
 });
 
+interface GitCall { dir: string; args: string[] }
+
+/** Runs git in dir and returns its trimmed stdout. */
+function git(options: GitCall): string {
+  const result = spawnSync("git", options.args, { cwd: options.dir, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+test("same dirty tree under another author: the second start records the same base", () => {
+  const dir = init({ g: "src/a.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  assert.equal(cli(["start", dir]).status, 0);
+  const gitDir = git({ dir, args: ["rev-parse", "--absolute-git-dir"] });
+  const first = readFileSync(join(gitDir, "sarhad", "base"), "utf8").trim();
+  rmSync(join(gitDir, "sarhad"), { recursive: true, force: true });
+  git({ dir, args: ["config", "user.name", "someone else"] });
+  git({ dir, args: ["config", "user.email", "else@x"] });
+  assert.equal(cli(["start", dir]).status, 0);
+  assert.equal(readFileSync(join(gitDir, "sarhad", "base"), "utf8").trim(), first);
+});
+
+test("dirty tree with no user.name or user.email anywhere: start still succeeds", () => {
+  const dir = init({ g: "src/a.ts: any\n" });
+  git({ dir, args: ["config", "--unset", "user.name"] });
+  git({ dir, args: ["config", "--unset", "user.email"] });
+  const home = mkdtempSync(join(tmpdir(), "sarhad-home-"));
+  dirs.push(home);
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  const started = spawnSync(process.execPath, [CLI, "start", dir], { encoding: "utf8", timeout: 60_000, env: { ...process.env, HOME: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(started.status, 0, started.stderr);
+  assert.match(started.stdout, /base [0-9a-f]{12} recorded/);
+});
+
 test("start run again after a commit re-baselines: the committed edit is no longer a change", () => {
   const dir = repo({ g: "src/a.ts: any\n" });
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
