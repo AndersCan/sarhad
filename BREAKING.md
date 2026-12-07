@@ -14,6 +14,10 @@
   `src/**/util.ts` matches `src/util.ts` and `src/a/util.ts`, not `src/my-util.ts`.
   Scopes written against the old behaviour report such files as CREEP; widen the
   glob (`src/**/*util.ts`) to keep them.
+- In `.scopes` globs, `**` must be a whole path segment. A glob such as
+  `src/a**/util.ts`, `a**` or `**a/b.ts` is refused: `check` exits 2 and names the
+  glob and file. `start` still records the base and prints a `WARN`, so the
+  refusal shows on the next `check`. Use `*` inside a name (`src/a*/util.ts`).
 - Suppression comments (`// @ts-ignore`, `@ts-expect-error`, `@ts-nocheck`,
   `eslint-disable`; Python `type: ignore`, `noqa`, `pyright: ignore`) are no
   longer cosmetic. An edit that only adds one is `modified`, so it is CREEP out
@@ -29,4 +33,5 @@
   `<state>/base`, then `sarhad start` again. A re-run after a new commit
   re-baselines and records the `.scopes` files as they are then. A base recorded
   by an older sarhad has no scopes record, so `check` exits 2 until `sarhad start`
-  runs again.
+  runs again. A base recorded with a glued glob keeps that record on a re-run at
+  the same HEAD: fix the glob, commit, then `sarhad start` again.

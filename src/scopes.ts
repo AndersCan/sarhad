@@ -7,14 +7,26 @@ import type { Change } from "./diff.ts";
 type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean };
 export type Scope = { agent: string; glob: string; re: RegExp; rule: Rule };
 
+type GlobOptions = { glob: string; fileName: string };
+type CompiledGlob = { ok: true; re: RegExp } | { ok: false; message: string };
+
 /**
  * `**\/` is zero or more directories (so src/**\/util.ts matches src/util.ts, not src/my-util.ts); `**` is anything,
- * and a trailing `**\/` (src/**\/) is anything too, as it was before.
+ * and a trailing `**\/` (src/**\/) is anything too, as it was before. `**` glued to other characters (src/a**) is refused:
+ * it would quietly claim src/abc/util.ts.
  */
-function globRe(glob: string): RegExp {
+function globRe(options: GlobOptions): CompiledGlob {
+  const { glob, fileName } = options;
+  const glued = [...glob.matchAll(/\*\*/g)].some((match) => {
+    const index = match.index ?? 0;
+    const wholeStart = index === 0 || glob[index - 1] === "/";
+    const wholeEnd = index + 2 === glob.length || glob[index + 2] === "/";
+    return !(wholeStart && wholeEnd);
+  });
+  if (glued) return { ok: false, message: `scope glob "${glob}" in .scopes/${fileName}: ** must be a whole path segment (use * inside a name)` };
   const body = glob.replace(/\*\*\/$/, "**").replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*\*\/|\*\*|\*|\?/g, (m) => m === "**/" ? "(?:.*/)?" : m === "**" ? ".*" : m === "*" ? "[^/]*" : "[^/]");
-  return new RegExp("^" + body + "$");
+    .replace(/\*\*\/|\*\*|\*|\?/g, (token) => token === "**/" ? "(?:.*/)?" : token === "**" ? ".*" : token === "*" ? "[^/]*" : "[^/]");
+  return { ok: true, re: new RegExp("^" + body + "$") };
 }
 
 /** File name → text of each `.scopes/*.yaml|*.yml`, sorted by name. Empty when there is no `.scopes/`. */
@@ -28,17 +40,21 @@ export function readScopeFiles(repo: string): Record<string, string> {
   return files;
 }
 
-export function parseScopes(files: Record<string, string>): Scope[] {
+export type ParsedScopes = { ok: true; scopes: Scope[] } | { ok: false; message: string };
+
+export function parseScopes(files: Record<string, string>): ParsedScopes {
   const scopes: Scope[] = [];
   for (const [fileName, text] of Object.entries(files)) {
     const doc = (parse(text) ?? {}) as Record<string, unknown>;
     for (const [glob, value] of Object.entries(doc)) {
       const options = (value && typeof value === "object" ? value : {}) as { edit?: string[]; add?: boolean };
-      scopes.push({ agent: fileName.replace(/\.ya?ml$/, ""), glob, re: globRe(glob),
+      const compiled = globRe({ glob, fileName });
+      if (!compiled.ok) return compiled;
+      scopes.push({ agent: fileName.replace(/\.ya?ml$/, ""), glob, re: compiled.re,
         rule: { edit: options.edit ?? [], add: !!options.add, any: value === "any", append: value === "append" } });
     }
   }
-  return scopes;
+  return { ok: true, scopes };
 }
 
 export type Verdict = { agents: string[]; why: string };

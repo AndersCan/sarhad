@@ -39,10 +39,14 @@ function preflight(input: string): string {
   return abs;
 }
 
-function findingsOf(repo: string): Finding[] {
+type FindingsOutcome = { ok: true; findings: Finding[] } | { ok: false; message: string };
+
+function findingsOf(repo: string): FindingsOutcome {
+  const parsed = parseScopes(readScopeFiles(repo));
+  if (!parsed.ok) return parsed;
   // Globs match repo-root paths, so list from the root (`:/`) even when repo is a subdirectory.
   const files = git(repo, ["ls-files", "--full-name", "-z", "--", ":/"]).split("\0").filter(Boolean);
-  return scopeFindings({ scopes: parseScopes(readScopeFiles(repo)), files });
+  return { ok: true, findings: scopeFindings({ scopes: parsed.scopes, files }) };
 }
 
 function printFindings(findings: Finding[]): void {
@@ -54,7 +58,12 @@ function printFindings(findings: Finding[]): void {
 
 function scopesCommand(cmd: Extract<Command, { kind: "scopes" }>): number {
   const repo = preflight(cmd.repo);
-  const findings = findingsOf(repo);
+  const outcome = findingsOf(repo);
+  if (!outcome.ok) {
+    console.error(`sarhad: ${outcome.message}`);
+    return 2;
+  }
+  const findings = outcome.findings;
   const errors = findings.filter((finding) => finding.level === "ERROR").length;
   const exit = errors ? 1 : 0;
   if (cmd.json) {
@@ -95,7 +104,9 @@ async function start(input: string): Promise<number> {
   const repo = preflight(input);
   /** A planning bug is cheapest to fix now; start still records the base, so it fails on neither one nor an unreadable scope file. */
   try {
-    printFindings(findingsOf(repo));
+    const outcome = findingsOf(repo);
+    if (outcome.ok) printFindings(outcome.findings);
+    else console.error(`WARN scopes not checked: ${outcome.message}`);
   } catch (error: unknown) {
     const reason = error instanceof Error ? error.message : String(error);
     console.error(`WARN scopes not checked: ${reason}`);
@@ -152,7 +163,13 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const baseShort = base.slice(0, 12);
   if (!existsSync(scopesFile)) throw new Error(`no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again`);
   const recorded: { files: Record<string, string> } = JSON.parse(readFileSync(scopesFile, "utf8"));
-  const scopes = parseScopes(recorded.files);
+  const parsed = parseScopes(recorded.files);
+  if (!parsed.ok) {
+    // The base's record is kept on re-runs at the same HEAD, so only a new commit clears it.
+    console.error(`sarhad: ${parsed.message}; commit to move HEAD, then run 'sarhad start ${repo}' again`);
+    return 2;
+  }
+  const scopes = parsed.scopes;
   // Change paths are repo-root relative; plugins report paths relative to `repo`. Prefix them so both match.
   const prefix = git(repo, ["rev-parse", "--show-prefix"]);
   function rootRel(snapshot: Snapshot): Snapshot {

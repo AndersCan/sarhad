@@ -185,6 +185,45 @@ test("scope glob src/** ending in **/ claims every file under src, including src
   checked.exitIs(0);
 });
 
+// ** glued to a name would claim src/abc/util.ts; the glob is refused, named, and check exits 2. start still records the base.
+const GLUED_GLOBS: [yamlKey: string, glob: string][] = [
+  ["'src/a**/util.ts'", "src/a**/util.ts"],
+  ["'a**'", "a**"],
+  ["'**a/b.ts'", "**a/b.ts"],
+  ["'src/**/a**'", "src/**/a**"],
+];
+for (const [yamlKey, glob] of GLUED_GLOBS) {
+  const message = `scope glob "${glob}" in .scopes/g.yaml: ** must be a whole path segment (use * inside a name)`;
+  test(`scope glob ${glob} with ** glued to a name: start warns, scopes and check exit 2 naming it`, () => {
+    const dir = init({ g: `${yamlKey}: any\n` });
+    const started = cli(["start", dir]);
+    assert.equal(started.status, 0, started.stderr);
+    assert.ok(started.stderr.includes(`WARN scopes not checked: ${message}`), started.stderr);
+    const listed = cli(["scopes", dir]);
+    assert.equal(listed.status, 2, listed.stdout);
+    assert.ok(listed.stderr.includes(`sarhad: ${message}`), listed.stderr);
+    write(dir, { "src/b.ts": "export const x = 2;\n" });
+    const result = cli(["check", dir]);
+    assert.equal(result.status, 2, result.stdout);
+    assert.ok(result.stderr.includes(`sarhad: ${message}`), result.stderr);
+  });
+}
+
+test("glued glob recorded, then fixed and committed: start again re-baselines and check passes", () => {
+  const dir = init({ g: "'src/a**/util.ts': any\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  const stale = cli(["check", dir]);
+  assert.equal(stale.status, 2, stale.stdout);
+  assert.ok(stale.stderr.includes("; commit to move HEAD, then run 'sarhad start"), stale.stderr);
+  // A re-run at the same HEAD keeps the first record, so the fix must be committed before start runs again.
+  write(dir, { ".scopes/g.yaml": "'src/a*/util.ts': any\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "fix scope"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 0, restarted.stderr);
+  const checked = cli(["check", dir]);
+  assert.equal(checked.status, 0, checked.stderr);
+});
+
 test("rename in scope: one change, renamed, not CREEP", () => {
   const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
   edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });

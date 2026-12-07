@@ -72,6 +72,8 @@ src/new-feature/**: any          # anything goes
 - Globs: `**/` matches zero or more directories, so `src/**/util.ts` matches `src/util.ts` and
   `src/a/util.ts`, not `src/my-util.ts`. Scopes written against the old behaviour now report
   such files as CREEP; widen the glob (`src/**/*util.ts`) to keep them.
+  `**` must be a whole path segment: `src/a**/util.ts` is refused (exit 2), since `**` glued to a name
+  would also claim `src/abc/util.ts`. Use `src/a*/util.ts` instead.
 - A change two agents may make is flagged OVERLAP by `check`, after the fact.
 - `sarhad scopes` finds the same planning bug before any agent runs. It expands each glob
   against `git ls-files` and, per file, reports ERROR when two agents' `edit` lists share a
