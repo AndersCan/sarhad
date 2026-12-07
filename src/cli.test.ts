@@ -2,6 +2,7 @@
 import { after, test } from "node:test";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { git, snapshotCommit } from "./git.ts";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -795,7 +796,21 @@ test("start and check run when .scopes/ is git-ignored and untracked, as a swarm
   const started = cli(["start", dir]);
   assert.equal(started.status, 0, started.stderr);
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  edit(dir, { file: "src/a.ts", before: "n + x;", after: "n + x + 1;" });
   const checked = check(dir);
+  assert.deepEqual(checked.row("src/a.ts::foo").agents, ["g"]);
+  assert.equal(checked.row("src/a.ts::foo").creep, false);
   assert.equal(checked.row("src/b.ts::x").creep, true);
   checked.exitIs(1);
+});
+
+test("a snapshot keeps the base's .scopes entries when .scopes files change or move into src/", () => {
+  const dir = init({ g: "src/a.ts: any\n", h: "src/b.ts: any\n" });
+  write(dir, { ".scopes/g.yaml": "src/b.ts: any\nsrc/a.ts: any\n" });
+  renameSync(join(dir, ".scopes", "h.yaml"), join(dir, "src", "h.yaml"));
+  const snapshot = snapshotCommit(dir);
+  assert.notEqual(snapshot, git(dir, ["rev-parse", "HEAD"]));
+  assert.equal(git(dir, ["ls-tree", "-r", snapshot, "--", ".scopes"]), git(dir, ["ls-tree", "-r", "HEAD", "--", ".scopes"]));
+  assert.equal(git(dir, ["show", `${snapshot}:.scopes/g.yaml`]), "src/a.ts: any");
+  assert.equal(git(dir, ["show", `${snapshot}:src/h.yaml`]), "src/b.ts: any");
 });
