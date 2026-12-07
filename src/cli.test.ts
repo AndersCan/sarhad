@@ -185,6 +185,30 @@ test("scope glob src/** ending in **/ claims every file under src, including src
   checked.exitIs(0);
 });
 
+// ** glued to a name would claim src/abc/util.ts; the glob is refused, named, and check exits 2. start still records the base.
+const GLUED_GLOBS: [yamlKey: string, glob: string][] = [
+  ["'src/a**/util.ts'", "src/a**/util.ts"],
+  ["'a**'", "a**"],
+  ["'**a/b.ts'", "**a/b.ts"],
+  ["'src/**/a**'", "src/**/a**"],
+];
+for (const [yamlKey, glob] of GLUED_GLOBS) {
+  const message = `scope glob "${glob}" in .scopes/g.yaml: ** must be a whole path segment (use * inside a name)`;
+  test(`scope glob ${glob} with ** glued to a name: start warns, scopes and check exit 2 naming it`, () => {
+    const dir = init({ g: `${yamlKey}: any\n` });
+    const started = cli(["start", dir]);
+    assert.equal(started.status, 0, started.stderr);
+    assert.ok(started.stderr.includes(`WARN scopes not checked: ${message}`), started.stderr);
+    const listed = cli(["scopes", dir]);
+    assert.equal(listed.status, 2, listed.stdout);
+    assert.ok(listed.stderr.includes(`sarhad: ${message}`), listed.stderr);
+    write(dir, { "src/b.ts": "export const x = 2;\n" });
+    const result = cli(["check", dir]);
+    assert.equal(result.status, 2, result.stdout);
+    assert.ok(result.stderr.includes(`sarhad: ${message}`), result.stderr);
+  });
+}
+
 test("rename in scope: one change, renamed, not CREEP", () => {
   const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
   edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });
