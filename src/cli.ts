@@ -142,9 +142,10 @@ async function check(input: string, asJson: boolean): Promise<number> {
   }
   for (const row of rows) {
     // A suppression inside a member also shows in its container: name it once, at the innermost entity.
-    const inner = rows.some((other) => other.file === row.file && other.path.startsWith(`${row.path}::`) && other.newSuppressions.length > 0);
-    const comments = row.newSuppressions.join(", ");
-    if (row.newSuppressions.length > 0 && !inner) warns.push(`new suppression in ${row.file}::${row.path}: ${comments}`);
+    const own = row.newSuppressions.filter((comment) => !rows.some((other) =>
+      other.file === row.file && other.path.startsWith(`${row.path}::`) && other.newSuppressions.includes(comment)));
+    const comments = own.join(", ");
+    if (own.length > 0) warns.push(`new suppression in ${row.file}::${row.path}: ${comments}`);
   }
   for (const e of errors.filter((e) => !inAnyScope(e.file, scopes))) warns.push(`new ${e.plugin} error outside every scope: ${e.file}:${e.line} ${e.code}`);
   const cosmetic = changes.filter((c) => c.type === "cosmetic").map((c) => `${c.file}::${c.path}`);

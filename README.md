@@ -78,9 +78,10 @@ src/new-feature/**: any          # anything goes
 Edits that change only whitespace, formatting or comments are listed as cosmetic and
 never flagged. Suppression comments are the exception: they count as code, so an added
 `// @ts-ignore`, `@ts-expect-error`, `@ts-nocheck` or `eslint-disable` (Python: `type: ignore`,
-`noqa`, `pyright: ignore`) is a modification, CREEP when out of scope, and always a
-`WARN new suppression in <file>::<entity>`, in scope too (the WARN does not change the exit code).
-The patterns live per language in `src/lang.ts`.
+`noqa`, `pyright: ignore`, `pylint: disable`) is a modification, CREEP when out of scope, and always a `WARN new suppression in
+<file>::<entity>`, in scope too (the WARN does not change the exit code). The patterns live
+per language in `src/lang.ts`, so only TypeScript and Python files get the WARN; other files
+are compared as one unit.
 
 ## How it works
 

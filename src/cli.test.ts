@@ -477,6 +477,15 @@ test("suppression added inside a member: one WARN, at the member, not also its c
   checked.exitIs(0);
 });
 
+test("edit with no suppression: no suppression WARN", () => {
+  const dir = repo({ f: "src/a.ts:\n  edit: [Box]\n" });
+  edit(dir, { file: "src/a.ts", before: "    this.size++;", after: "    this.size += 2;" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/a.ts::Box::grow").type, "modified");
+  assert.deepEqual(checked.report.warnings, []);
+  checked.exitIs(0);
+});
+
 test("ordinary comment added: still cosmetic, no WARN", () => {
   const dir = repo({});
   edit(dir, { file: "src/a.ts", before: "  return n + x;", after: "  // adds the offset\n  return n + x;" });
@@ -499,6 +508,19 @@ test("Python `# type: ignore` added: modified, not cosmetic", () => {
   assert.deepEqual(checked.report.warnings, ["new suppression in py/m.py::f: # type: ignore"]);
   checked.exitIs(0);
 });
+
+for (const comment of ["# NOQA: E501", "# pylint: disable=no-member"]) {
+  test(`Python \`${comment}\` added: modified, with a WARN`, () => {
+    const dir = init({ f: "py/m.py: any\n" });
+    write(dir, { "py/m.py": "def f(n):\n    return n + 1\n" });
+    for (const args of [["add", "-A"], ["commit", "-qm", "py"]]) assert.equal(spawnSync("git", args, { cwd: dir }).status, 0);
+    assert.equal(cli(["start", dir]).status, 0);
+    edit(dir, { file: "py/m.py", before: "n + 1\n", after: `n + 1  ${comment}\n` });
+    const checked = check(dir);
+    assert.equal(checked.row("py/m.py::f").type, "modified");
+    assert.deepEqual(checked.report.warnings, [`new suppression in py/m.py::f: ${comment}`]);
+  });
+}
 
 test("@ts-nocheck added at the top of an out-of-scope file: <top-level> modified, CREEP", () => {
   const dir = repo({ f: "src/b.ts: any\n" });

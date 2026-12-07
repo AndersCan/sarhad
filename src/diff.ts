@@ -13,15 +13,17 @@ export type Change = {
   newSuppressions: string[]; // suppression comments in `after` that `before` did not have
 };
 
-const WHOLE = (file: string, text: string): Entity => ({
-  path: "<file>", name: "<file>", kind: "file", parent: null, exported: false, text,
-  startLine: 1, endLine: text.split("\n").length, tokens: text, shape: text, header: "", suppressions: [],
-});
+function wholeFile(text: string): Entity {
+  return {
+    path: "<file>", name: "<file>", kind: "file", parent: null, exported: false, text,
+    startLine: 1, endLine: text.split("\n").length, tokens: text, shape: text, header: "", suppressions: [],
+  };
+}
 
 async function entities(file: string, text: string | null) {
   if (text === null) return new Map<string, Entity>();
-  const es = (await extract(file, text)) ?? [WHOLE(file, text)];
-  return new Map(es.map((e) => [e.path, e]));
+  const found = (await extract(file, text)) ?? [wholeFile(text)];
+  return new Map(found.map((e) => [e.path, e]));
 }
 
 /** Suppression comments in `change.after` that `change.before` lacks, counting repeats: a second `// @ts-ignore` is new. */

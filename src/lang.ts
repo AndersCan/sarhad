@@ -49,7 +49,8 @@ export const LANGS: LangSpec[] = [
     query: queryText("python"),
     wrappers: new Set(["decorated_definition", "expression_statement"]),
     exported: (_o, name, parent) => (parent ?? true) && (!name.startsWith("_") || /^__\w+__$/.test(name)),
-    suppression: /\btype:\s*ignore\b|\bnoqa\b|\bpyright:\s*ignore\b/,
+    // flake8 reads `# NOQA` in any case, so the pattern does too.
+    suppression: /\btype:\s*ignore\b|\bnoqa\b|\bpyright:\s*ignore\b|\bpylint:\s*disable\b/i,
   },
   {
     id: "zig",

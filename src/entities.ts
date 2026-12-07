@@ -98,7 +98,8 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
       exported: spec.exported(d.outer, name, parent ? parent.exported : null),
       text: d.outer.text,
       startLine: d.outer.startPosition.row + 1, endLine: d.outer.endPosition.row + 1,
-      tokens: h(toks.map((t) => t.text).join("\u0001")), suppressions: suppressionsOf(toks),
+      tokens: h(toks.map((t) => t.text).join("\u0001")),
+      suppressions: suppressionsOf(toks),
       shape: h(toks.map((t) => (t.startIndex === d.name.startIndex ? "<name>" : t.text)).join("\u0001")),
       header: (body ? text.slice(d.outer.startIndex, body.startIndex) : d.outer.text).replace(/\s+/g, " ").trim(),
     };
