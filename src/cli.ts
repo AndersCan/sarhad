@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // sarhad start [repo]          record the base, snapshot its API and errors
 // sarhad check [repo] [--json] report changes since base; exit 1 on CREEP or new errors
+// sarhad scopes [repo] [--json] check scopes against each other; exit 1 on an ERROR
 // sarhad --help | --version
 import { type Command, HELP, parseArgs } from "./args.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { git, snapshotCommit, stateDir, fileChanges } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { loadScopes, claims, inAnyScope } from "./scopes.ts";
+import { type Finding, scopeFindings } from "./overlap.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { typescript } from "./plugins/typescript.ts";
 
@@ -37,8 +39,43 @@ function preflight(input: string): string {
   return abs;
 }
 
+function findingsOf(repo: string): Finding[] {
+  // Globs match repo-root paths, so list from the root (`:/`) even when repo is a subdirectory.
+  const files = git(repo, ["ls-files", "--full-name", "-z", "--", ":/"]).split("\0").filter(Boolean);
+  return scopeFindings({ scopes: loadScopes(repo), files });
+}
+
+function printFindings(findings: Finding[]): void {
+  for (const finding of findings) {
+    const where = finding.file ?? finding.glob;
+    console.log(`${finding.level} ${where}: ${finding.message}`);
+  }
+}
+
+function scopes(input: string, asJson: boolean): number {
+  const repo = preflight(input);
+  const findings = findingsOf(repo);
+  const errors = findings.filter((finding) => finding.level === "ERROR").length;
+  const exit = errors ? 1 : 0;
+  if (asJson) {
+    console.log(JSON.stringify({ findings, exit }, null, 2));
+    return exit;
+  }
+  printFindings(findings);
+  const warnings = findings.length - errors;
+  console.log(findings.length ? `result: ${errors} ERROR, ${warnings} WARN` : "result: clean");
+  return exit;
+}
+
 async function start(input: string): Promise<number> {
   const repo = preflight(input);
+  /** A planning bug is cheapest to fix now; start still records the base, so it fails on neither one nor an unreadable scope file. */
+  try {
+    printFindings(findingsOf(repo));
+  } catch (error: unknown) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`WARN scopes not checked: ${reason}`);
+  }
   const state = stateDir(repo);
   const base = snapshotCommit(repo);
   const cacheDir = join(state, "cache", base);
@@ -197,6 +234,7 @@ function run(cmd: Command): Promise<number> {
   if (cmd.kind === "help") { process.stdout.write(HELP); return Promise.resolve(0); }
   if (cmd.kind === "version") { console.log(`sarhad ${version()}`); return Promise.resolve(0); }
   if (cmd.kind === "start") return start(cmd.repo);
+  if (cmd.kind === "scopes") return Promise.resolve(scopes(cmd.repo, cmd.json));
   return check(cmd.repo, cmd.json);
 }
 

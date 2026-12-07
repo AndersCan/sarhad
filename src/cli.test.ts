@@ -533,3 +533,64 @@ test("@ts-nocheck added at the top of an out-of-scope file: <top-level> modified
   assert.deepEqual(checked.report.warnings, ["new suppression in src/a.ts::<top-level>: // @ts-nocheck"]);
   checked.exitIs(1);
 });
+
+type ScopesReport = { findings: { level: string; file?: string; glob?: string; agents: string[]; message: string }[]; exit: number };
+function scopesOf(dir: string): { code: number; report: ScopesReport } {
+  const result = cli(["scopes", dir, "--json"]);
+  return { code: result.status ?? -1, report: JSON.parse(result.stdout) };
+}
+
+test("scopes: two agents' edit lists share a name: ERROR on that file, exit 1", () => {
+  const dir = init({ p: "src/a.ts:\n  edit: [foo, Box]\n", q: "src/*.ts:\n  edit: [foo]\n" });
+  const { code, report } = scopesOf(dir);
+  assert.deepEqual(report.findings, [{ level: "ERROR", file: "src/a.ts", agents: ["p", "q"], message: "p and q both edit foo" }]);
+  assert.equal(code, 1);
+  assert.equal(report.exit, 1);
+});
+
+test("scopes: an any scope overlapping another agent's scope is an ERROR", () => {
+  const dir = init({ p: "src/**: any\n", q: "src/b.ts:\n  edit: [x]\n" });
+  const { code, report } = scopesOf(dir);
+  assert.deepEqual(report.findings, [{ level: "ERROR", file: "src/b.ts", agents: ["p", "q"], message: "p's any scope overlaps q's" }]);
+  assert.equal(code, 1);
+});
+
+test("scopes: two agents who may add or append to one file: WARN, exit 0", () => {
+  const dir = init({ p: "src/a.ts:\n  edit: [foo]\n  add: true\n", q: "src/a.ts: append\n" });
+  const { code, report } = scopesOf(dir);
+  assert.deepEqual(report.findings, [{ level: "WARN", file: "src/a.ts", agents: ["p", "q"], message: "p and q may both add here; new names may collide" }]);
+  assert.equal(code, 0);
+});
+
+test("scopes: a glob matching no tracked file is a WARN; disjoint edit lists are clean", () => {
+  const dir = init({ p: "src/a.ts:\n  edit: [foo]\nsrc/nwe/**: any\n", q: "src/a.ts:\n  edit: [Box]\n" });
+  const { code, report } = scopesOf(dir);
+  assert.deepEqual(report.findings, [{ level: "WARN", glob: "src/nwe/**", agents: ["p"], message: "p's glob src/nwe/** matches no tracked file" }]);
+  assert.equal(code, 0);
+});
+
+test("scopes in text, and start prints the same findings without failing", () => {
+  const dir = init({ p: "src/a.ts:\n  edit: [foo]\n", q: "src/a.ts:\n  edit: [foo]\n" });
+  const text = cli(["scopes", dir]);
+  assert.equal(text.status, 1);
+  assert.equal(text.stdout, "ERROR src/a.ts: p and q both edit foo\nresult: 1 ERROR, 0 WARN\n");
+  const started = cli(["start", dir]);
+  assert.equal(started.status, 0);
+  assert.match(started.stdout, /^ERROR src\/a\.ts: p and q both edit foo\n/);
+});
+
+test("scopes in a repo given as a subdirectory: globs match repo-root paths", () => {
+  const dir = init({});
+  write(dir, { "pkg/app/.scopes/p.yaml": "src/a.ts:\n  edit: [foo]\n", "pkg/app/.scopes/q.yaml": "src/a.ts:\n  edit: [foo]\n" });
+  const { report } = scopesOf(join(dir, "pkg", "app"));
+  assert.deepEqual(report.findings[0], { level: "ERROR", file: "src/a.ts", agents: ["p", "q"], message: "p and q both edit foo" });
+});
+
+test("start records the base even when a scope file does not parse", () => {
+  const dir = init({ p: "src/a.ts:\n  edit: [foo\n" });
+  const started = cli(["start", dir]);
+  assert.equal(started.status, 0);
+  assert.match(started.stderr, /^WARN scopes not checked: /);
+  assert.doesNotMatch(started.stderr, /not checked: \w*Error:/); // the reason, not the error's class name
+  assert.match(started.stdout, /base [0-9a-f]{12} recorded/);
+});
