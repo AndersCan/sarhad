@@ -19,3 +19,9 @@
   longer cosmetic. An edit that only adds one is `modified`, so it is CREEP out
   of scope (exit 1) and in scope adds a `new suppression` warning. `--json` rows
   gain `newSuppressions`. Ordinary comment edits stay cosmetic.
+- `check` reads the scopes recorded by `start`, not the `.scopes` files in the
+  working tree. `start` records them once per base: a re-run on the same base
+  keeps the first record (and warns if `.scopes` changed since), unless that
+  record was empty, while a re-run after the tree changed records the `.scopes`
+  files as they are then. A base recorded by an older sarhad has no
+  scopes record, so `check` exits 2 until `sarhad start` runs again.

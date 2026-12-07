@@ -3,15 +3,15 @@
 // sarhad check [repo] [--json] report changes since base; exit 1 on CREEP or new errors
 // sarhad scopes [repo] [--json] check scopes against each other; exit 1 on an ERROR
 // sarhad --help | --version
+import { claims, inAnyScope, parseScopes, readScopeFiles } from "./scopes.ts";
 import { type Command, HELP, parseArgs } from "./args.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { git, snapshotCommit, stateDir, fileChanges } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
-import { loadScopes, claims, inAnyScope } from "./scopes.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { typescript } from "./plugins/typescript.ts";
@@ -42,7 +42,7 @@ function preflight(input: string): string {
 function findingsOf(repo: string): Finding[] {
   // Globs match repo-root paths, so list from the root (`:/`) even when repo is a subdirectory.
   const files = git(repo, ["ls-files", "--full-name", "-z", "--", ":/"]).split("\0").filter(Boolean);
-  return scopeFindings({ scopes: loadScopes(repo), files });
+  return scopeFindings({ scopes: parseScopes(readScopeFiles(repo)), files });
 }
 
 function printFindings(findings: Finding[]): void {
@@ -52,7 +52,7 @@ function printFindings(findings: Finding[]): void {
   }
 }
 
-function scopes(cmd: Extract<Command, { kind: "scopes" }>): number {
+function scopesCommand(cmd: Extract<Command, { kind: "scopes" }>): number {
   const repo = preflight(cmd.repo);
   const findings = findingsOf(repo);
   const errors = findings.filter((finding) => finding.level === "ERROR").length;
@@ -65,6 +65,30 @@ function scopes(cmd: Extract<Command, { kind: "scopes" }>): number {
   const warnings = findings.length - errors;
   console.log(findings.length ? `result: ${errors} ERROR, ${warnings} WARN` : "result: clean");
   return exit;
+}
+
+/**
+ * Scopes are recorded once per base, so re-running start after an edit to .scopes/ cannot widen an agent's claim.
+ * An empty record is the one exception: scopes written after a first start are the plan, not a widening.
+ */
+interface ScopeRecord {
+  repo: string;
+  scopesFile: string;
+}
+
+function recordScopes(options: ScopeRecord): void {
+  const { repo, scopesFile } = options;
+  const current = readScopeFiles(repo);
+  const recorded: Record<string, string> = existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, "utf8")).files : {};
+  if (Object.keys(recorded).length > 0) {
+    const changed = JSON.stringify(recorded) !== JSON.stringify(current);
+    if (changed) console.error("WARN .scopes changed since this base was recorded; check keeps the first record");
+    return;
+  }
+  // Written to a temporary file and renamed, so an interrupted start never leaves a truncated record.
+  const temporary = `${scopesFile}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify({ version: 1, files: current }));
+  renameSync(temporary, scopesFile);
 }
 
 async function start(input: string): Promise<number> {
@@ -86,7 +110,8 @@ async function start(input: string): Promise<number> {
     writeFileSync(cacheFile(cacheDir, PLUGINS.find((p) => p.id === s.plugin)!), JSON.stringify(s));
     console.log(`${s.plugin}: base has ${s.diags.length} errors, ${s.api.length} public declarations (${s.ms} ms)`);
   }
-  // The base moves only once every snapshot exists: a failed start keeps the previous base.
+  recordScopes({ repo, scopesFile: join(cacheDir, "scopes.json") });
+  // The base moves only once every snapshot and the scopes exist: a failed start keeps the previous base.
   writeFileSync(join(state, "base"), base + "\n");
   const short = base.slice(0, 12);
   console.log(`base ${short} recorded for ${repo}; run 'sarhad check ${repo}' after the agents' edits`);
@@ -102,7 +127,11 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const cacheDir = join(state, "cache", base);
 
   const changes = await diffChanges(fileChanges(repo, base));
-  const scopes = loadScopes(repo);
+  const scopesFile = join(cacheDir, "scopes.json");
+  const baseShort = base.slice(0, 12);
+  if (!existsSync(scopesFile)) throw new Error(`no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again`);
+  const recorded: { files: Record<string, string> } = JSON.parse(readFileSync(scopesFile, "utf8"));
+  const scopes = parseScopes(recorded.files);
   // Change paths are repo-root relative; plugins report paths relative to `repo`. Prefix them so both match.
   const prefix = git(repo, ["rev-parse", "--show-prefix"]);
   function rootRel(snapshot: Snapshot): Snapshot {
@@ -252,7 +281,7 @@ function run(cmd: Command): Promise<number> {
   if (cmd.kind === "help") { process.stdout.write(HELP); return Promise.resolve(0); }
   if (cmd.kind === "version") { console.log(`sarhad ${version()}`); return Promise.resolve(0); }
   if (cmd.kind === "start") return start(cmd.repo);
-  if (cmd.kind === "scopes") return Promise.resolve(scopes(cmd));
+  if (cmd.kind === "scopes") return Promise.resolve(scopesCommand(cmd));
   return check(cmd.repo, cmd.json);
 }
 
