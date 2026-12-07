@@ -34,7 +34,15 @@ function preflight(input: string): string {
   const abs = resolve(input);
   if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new Error(`no such directory: ${input}`);
   const gitOk = (args: string[]) => spawnSync("git", ["-C", abs, ...args], { encoding: "utf8" }).status === 0;
-  if (!gitOk(["rev-parse", "--is-inside-work-tree"])) throw new Error(`${abs} is not inside a git repository`);
+  const inside = spawnSync("git", ["-C", abs, "rev-parse", "--is-inside-work-tree"], { encoding: "utf8" });
+  if (inside.error) throw new Error(`git: ${inside.error.message}`);
+  if (inside.status !== 0) {
+    // Only git's "not a repository" message names the folder; any other git failure shows git's own first line.
+    if (/^fatal: not a git repository \(or any /.test(inside.stderr)) throw new Error(`${abs} is not inside a git repository`);
+    const firstLine = inside.stderr.split("\n")[0];
+    const detail = firstLine || `exit ${inside.status}`;
+    throw new Error(`git: ${detail}`);
+  }
   if (!gitOk(["rev-parse", "--verify", "-q", "HEAD"])) throw new Error(`${abs} has no commits; make the first commit, then run sarhad start`);
   return abs;
 }

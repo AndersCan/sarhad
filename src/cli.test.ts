@@ -21,6 +21,18 @@ interface Edit { file: string; before: string; after: string }
 const dirs: string[] = [];
 after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
 
+// The folder check passes git's own first line through; a missing git binary gets its message too.
+test("a git failure in preflight prints git's own line, a missing git prints its error, exit 2", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-git-"));
+  dirs.push(dir);
+  const gitDirRun = spawnSync(process.execPath, [CLI, "check", dir], { encoding: "utf8", timeout: 60_000, env: { ...process.env, GIT_DIR: "/nonexistent/x" } });
+  assert.equal(gitDirRun.status, 2);
+  assert.equal(gitDirRun.stderr.split("\n")[0], "sarhad: git: fatal: not a git repository: '/nonexistent/x'");
+  const noGit = spawnSync(process.execPath, [CLI, "check", dir], { encoding: "utf8", timeout: 60_000, env: { ...process.env, PATH: "/nonexistent" } });
+  assert.equal(noGit.status, 2);
+  assert.match(noGit.stderr, /^sarhad: git: /);
+});
+
 const BASE: Record<string, string> = {
   "tsconfig.json": `{ "compilerOptions": { "strict": true, "target": "es2022", "module": "nodenext", "declaration": true, "skipLibCheck": true }, "include": ["src"] }\n`,
   "src/a.ts": `import { x } from "./b.js";
