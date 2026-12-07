@@ -22,6 +22,11 @@
 - `check` reads the scopes recorded by `start`, not the `.scopes` files in the
   working tree. `start` records them once per base: a re-run on the same base
   keeps the first record (and warns if `.scopes` changed since), unless that
-  record was empty, while a re-run after the tree changed records the `.scopes`
-  files as they are then. A base recorded by an older sarhad has no
-  scopes record, so `check` exits 2 until `sarhad start` runs again.
+  record was empty. A re-run while HEAD has not moved but the working tree has
+  changes exits 2 and records nothing: run `sarhad check`, then commit or discard
+  the changes, then `sarhad start` again. If the recorded base object is gone
+  (pruned), that re-run also exits 2: commit or discard the changes, delete
+  `<state>/base`, then `sarhad start` again. A re-run after a new commit
+  re-baselines and records the `.scopes` files as they are then. A base recorded
+  by an older sarhad has no scopes record, so `check` exits 2 until `sarhad start`
+  runs again.

@@ -9,6 +9,8 @@ export const git = (repo: string, args: string[], opts: { env?: NodeJS.ProcessEn
 
 export const stateDir = (repo: string) => join(git(repo, ["rev-parse", "--absolute-git-dir"]), "sarhad");
 
+export const SNAPSHOT_MESSAGE = "sarhad base snapshot";
+
 /** Commit of the working tree as it is, tracked and untracked (not ignored), without touching HEAD, index or stash. */
 export function snapshotCommit(repo: string): string {
   const tmp = mkdtempSync(join(tmpdir(), "swarm-idx-"));
@@ -20,7 +22,7 @@ export function snapshotCommit(repo: string): string {
     if (tree === git(repo, ["rev-parse", "HEAD^{tree}"])) return git(repo, ["rev-parse", "HEAD"]);
     // Fixed dates: the same tree on the same HEAD always gets the same sha, so a repeated start keeps its base.
     const pinned = { ...process.env, GIT_AUTHOR_DATE: "@0 +0000", GIT_COMMITTER_DATE: "@0 +0000" };
-    return git(repo, ["commit-tree", tree, "-p", "HEAD", "-m", "sarhad base snapshot"], { env: pinned });
+    return git(repo, ["commit-tree", tree, "-p", "HEAD", "-m", SNAPSHOT_MESSAGE], { env: pinned });
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 

@@ -287,8 +287,12 @@ test("a failed start keeps the recorded base: check still reports the edits sinc
   git(repo, ["commit", "-q", "-m", "init"]);
   assert.equal(sarhad(["start", repo]).status, 0);
   writeFileSync(join(repo, "src/a.ts"), "export const a = 1;\nexport const g = 2;\n");
+  // Commit first: with HEAD unmoved, start would refuse before tsc runs.
+  git(repo, ["add", "."]);
+  git(repo, ["commit", "-q", "-m", "edit a"]);
   // tsc is missing, so the start's snapshot fails with exit 2.
   const broken = spawnSync(process.execPath, [CLI, "start", repo], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SWARM_TSC: "/nonexistent/tsc" } });
+  assert.doesNotMatch(broken.stderr, /working tree changed/, "the tsc path is reached, not the HEAD-unmoved refusal");
   assert.equal(broken.status, 2);
   const run = sarhad(["check", repo, "--json"]);
   assert.equal(run.status, 1);
@@ -307,7 +311,10 @@ test("a start after a failed start, with tsc restored, records the new base and 
   git(repo, ["commit", "-q", "-m", "init"]);
   assert.equal(sarhad(["start", repo]).status, 0);
   writeFileSync(join(repo, "src/a.ts"), "export const a = 1;\nexport const g = 2;\n");
+  git(repo, ["add", "."]);
+  git(repo, ["commit", "-q", "-m", "edit a"]);
   const broken = spawnSync(process.execPath, [CLI, "start", repo], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SWARM_TSC: "/nonexistent/tsc" } });
+  assert.doesNotMatch(broken.stderr, /working tree changed/, "the tsc path is reached, not the HEAD-unmoved refusal");
   assert.equal(broken.status, 2);
   assert.equal(sarhad(["start", repo]).status, 0);
   const run = sarhad(["check", repo, "--json"]);
@@ -329,7 +336,10 @@ test("a start whose tsc hangs is stopped at the timeout, fails, and keeps the re
   git(repo, ["commit", "-q", "-m", "init"]);
   assert.equal(sarhad(["start", repo]).status, 0);
   writeFileSync(join(repo, "src/a.ts"), "export const a = 1;\nexport const g = 2;\n");
+  git(repo, ["add", "."]);
+  git(repo, ["commit", "-q", "-m", "edit a"]);
   const hung = spawnSync(process.execPath, [CLI, "start", repo], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SWARM_TSC: fake, SWARM_TSC_TIMEOUT_MS: "500" } });
+  assert.doesNotMatch(hung.stderr, /working tree changed/, "the timeout path is reached, not the HEAD-unmoved refusal");
   assert.equal(hung.status, 2);
   const run = sarhad(["check", repo, "--json"]);
   assert.equal(run.status, 1);
@@ -356,7 +366,10 @@ for (const [name, script] of [
     git(repo, ["commit", "-q", "-m", "init"]);
     assert.equal(sarhad(["start", repo]).status, 0);
     writeFileSync(join(repo, "src/a.ts"), "export const a = 1;\nexport const g = 2;\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "edit a"]);
     const broken = spawnSync(process.execPath, [CLI, "start", repo], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SWARM_TSC: fake } });
+    assert.doesNotMatch(broken.stderr, /working tree changed/, "the tsc path is reached, not the HEAD-unmoved refusal");
     assert.equal(broken.status, 2);
     const run = sarhad(["check", repo, "--json"]);
     assert.equal(run.status, 1);

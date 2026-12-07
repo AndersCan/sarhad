@@ -287,13 +287,78 @@ test("check before start exits 2 and says to run start", () => {
   assert.match(result.stderr, /no base/);
 });
 
-test("start run again re-baselines to the working tree: an earlier edit is no longer a change", () => {
-  const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
-  edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });
+test("start run again over pending edits, with HEAD unmoved, exits 2 and the edit stays CREEP", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2);
+  assert.match(restarted.stderr, /^working tree changed since base [0-9a-f]{12}; run 'sarhad check .+', then commit or discard the changes before 'sarhad start' again$/m);
+  const checked = check(dir);
+  assert.equal(checked.row("src/b.ts::x").creep, true);
+  checked.exitIs(1);
+});
+
+test("start run again over pending edits, when the recorded base is itself a snapshot, exits 2", () => {
+  const dir = init({ g: "src/a.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  assert.equal(cli(["start", dir]).status, 0);
+  edit(dir, { file: "src/b.ts", before: "= 2", after: "= 3" });
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2);
+  assert.match(restarted.stderr, /^working tree changed since base [0-9a-f]{12}/m);
+});
+
+test("start run again with the recorded base pruned exits 2 and keeps the base file", () => {
+  const dir = init({ g: "src/a.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  assert.equal(cli(["start", dir]).status, 0);
+  const gitDir = spawnSync("git", ["-C", dir, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).stdout.trim();
+  const baseFile = join(gitDir, "sarhad", "base");
+  const before = readFileSync(baseFile, "utf8");
+  assert.equal(spawnSync("git", ["-C", dir, "prune", "--expire=now"], { encoding: "utf8" }).status, 0);
+  assert.equal(spawnSync("git", ["-C", dir, "cat-file", "-e", before.trim()], { encoding: "utf8" }).status !== 0, true);
+  // Same tree would rebuild the same snapshot sha, so the tree must differ for the base to stay unreadable.
+  edit(dir, { file: "src/b.ts", before: "= 2", after: "= 3" });
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2);
+  assert.match(restarted.stderr, /cannot be read; commit or discard the changes, then delete .+ and run 'sarhad start/);
+  assert.equal(readFileSync(baseFile, "utf8"), before);
+});
+
+test("start run again after the pending edits are discarded exits 0: the recorded base is a snapshot, not the tree", () => {
+  const dir = init({ g: "src/a.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  assert.equal(cli(["start", dir]).status, 0);
+  edit(dir, { file: "src/b.ts", before: "= 2", after: "= 1" });
+  assert.equal(cli(["start", dir]).status, 0);
+  check(dir).exitIs(0);
+});
+
+test("start run again on an unchanged tree exits 0 and keeps the base", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  check(dir).exitIs(0);
+});
+
+test("start run again after a commit re-baselines: the committed edit is no longer a change", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "edit b"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
   assert.equal(cli(["start", dir]).status, 0);
   const checked = check(dir);
   assert.equal(checked.report.changes.length, 0);
   checked.exitIs(0);
+});
+
+test("start run again after a commit, with other edits still pending, re-baselines and exits 0", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  write(dir, { "NOTES.md": "moved\n" });
+  for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  check(dir).exitIs(0);
 });
 
 test("repo given as a subdirectory: start and check read its files by repo-root path, not doubled", () => {
