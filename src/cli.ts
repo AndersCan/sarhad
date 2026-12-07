@@ -69,8 +69,13 @@ function scopes(input: string, asJson: boolean): number {
 
 async function start(input: string): Promise<number> {
   const repo = preflight(input);
-  // A planning bug is cheapest to fix now; start still records the base, so it does not fail on one.
-  printFindings(findingsOf(repo));
+  /** A planning bug is cheapest to fix now; start still records the base, so it fails on neither one nor an unreadable scope file. */
+  try {
+    printFindings(findingsOf(repo));
+  } catch (error: unknown) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`WARN scopes not checked: ${reason}`);
+  }
   const state = stateDir(repo);
   const base = snapshotCommit(repo);
   const cacheDir = join(state, "cache", base);

@@ -585,3 +585,12 @@ test("scopes in a repo given as a subdirectory: globs match repo-root paths", ()
   const { report } = scopesOf(join(dir, "pkg", "app"));
   assert.deepEqual(report.findings[0], { level: "ERROR", file: "src/a.ts", agents: ["p", "q"], message: "p and q both edit foo" });
 });
+
+test("start records the base even when a scope file does not parse", () => {
+  const dir = init({ p: "src/a.ts:\n  edit: [foo\n" });
+  const started = cli(["start", dir]);
+  assert.equal(started.status, 0);
+  assert.match(started.stderr, /^WARN scopes not checked: /);
+  assert.doesNotMatch(started.stderr, /not checked: \w*Error:/); // the reason, not the error's class name
+  assert.match(started.stdout, /base [0-9a-f]{12} recorded/);
+});
