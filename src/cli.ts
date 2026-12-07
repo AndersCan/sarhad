@@ -10,7 +10,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { git, snapshotCommit, stateDir, fileChanges } from "./git.ts";
+import { fileChanges, git, SNAPSHOT_MESSAGE, snapshotCommit, stateDir } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
@@ -102,6 +102,20 @@ async function start(input: string): Promise<number> {
   }
   const state = stateDir(repo);
   const base = snapshotCommit(repo);
+  // A base taken with edits pending is a snapshot on top of its HEAD; refuse to re-baseline over them while HEAD has not moved.
+  const baseFile = join(state, "base");
+  if (existsSync(baseFile)) {
+    const previous = readFileSync(baseFile, "utf8").trim();
+    const previousHead = git(repo, ["log", "-1", "--format=%s", previous]) === SNAPSHOT_MESSAGE ? git(repo, ["rev-parse", `${previous}^`]) : previous;
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    const headUnmoved = previousHead === head;
+    const editsPending = base !== head && base !== previous;
+    if (headUnmoved && editsPending) {
+      const previousShort = previous.slice(0, 12);
+      console.error(`working tree changed since base ${previousShort}; run 'sarhad check ${repo}', then commit or discard the changes before 'sarhad start' again`);
+      return 2;
+    }
+  }
   const cacheDir = join(state, "cache", base);
   mkdirSync(cacheDir, { recursive: true });
   // The working tree is the base right now, so check it in place: no worktree, warm caches.
@@ -112,7 +126,7 @@ async function start(input: string): Promise<number> {
   }
   recordScopes({ repo, scopesFile: join(cacheDir, "scopes.json") });
   // The base moves only once every snapshot and the scopes exist: a failed start keeps the previous base.
-  writeFileSync(join(state, "base"), base + "\n");
+  writeFileSync(baseFile, base + "\n");
   const short = base.slice(0, 12);
   console.log(`base ${short} recorded for ${repo}; run 'sarhad check ${repo}' after the agents' edits`);
   return 0;

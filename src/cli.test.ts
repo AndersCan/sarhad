@@ -287,9 +287,28 @@ test("check before start exits 2 and says to run start", () => {
   assert.match(result.stderr, /no base/);
 });
 
-test("start run again re-baselines to the working tree: an earlier edit is no longer a change", () => {
-  const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
-  edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });
+test("start run again over pending edits, with HEAD unmoved, exits 2 and the edit stays CREEP", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2);
+  assert.match(restarted.stderr, /^working tree changed since base [0-9a-f]{12}; run 'sarhad check .+', then commit or discard the changes before 'sarhad start' again$/m);
+  const checked = check(dir);
+  assert.equal(checked.row("src/b.ts::x").creep, true);
+  checked.exitIs(1);
+});
+
+test("start run again on an unchanged tree exits 0 and keeps the base", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  check(dir).exitIs(0);
+});
+
+test("start run again after a commit re-baselines: the committed edit is no longer a change", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "edit b"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
   assert.equal(cli(["start", dir]).status, 0);
   const checked = check(dir);
   assert.equal(checked.report.changes.length, 0);

@@ -309,6 +309,8 @@ test("a start after a failed start, with tsc restored, records the new base and 
   writeFileSync(join(repo, "src/a.ts"), "export const a = 1;\nexport const g = 2;\n");
   const broken = spawnSync(process.execPath, [CLI, "start", repo], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SWARM_TSC: "/nonexistent/tsc" } });
   assert.equal(broken.status, 2);
+  git(repo, ["add", "."]);
+  git(repo, ["commit", "-q", "-m", "edit a"]);
   assert.equal(sarhad(["start", repo]).status, 0);
   const run = sarhad(["check", repo, "--json"]);
   assert.equal(run.status, 0);
