@@ -165,7 +165,8 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const recorded: { files: Record<string, string> } = JSON.parse(readFileSync(scopesFile, "utf8"));
   const parsed = parseScopes(recorded.files);
   if (!parsed.ok) {
-    console.error(`sarhad: ${parsed.message}`);
+    // The base's record is kept on re-runs at the same HEAD, so only a new commit clears it.
+    console.error(`sarhad: ${parsed.message}; commit to move HEAD, then run 'sarhad start ${repo}' again`);
     return 2;
   }
   const scopes = parsed.scopes;

@@ -209,6 +209,21 @@ for (const [yamlKey, glob] of GLUED_GLOBS) {
   });
 }
 
+test("glued glob recorded, then fixed and committed: start again re-baselines and check passes", () => {
+  const dir = init({ g: "'src/a**/util.ts': any\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  const stale = cli(["check", dir]);
+  assert.equal(stale.status, 2, stale.stdout);
+  assert.ok(stale.stderr.includes("; commit to move HEAD, then run 'sarhad start"), stale.stderr);
+  // A re-run at the same HEAD keeps the first record, so the fix must be committed before start runs again.
+  write(dir, { ".scopes/g.yaml": "'src/a*/util.ts': any\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "fix scope"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 0, restarted.stderr);
+  const checked = cli(["check", dir]);
+  assert.equal(checked.status, 0, checked.stderr);
+});
+
 test("rename in scope: one change, renamed, not CREEP", () => {
   const dir = repo({ r: "src/a.ts:\n  edit: [foo, bar]\n" });
   edit(dir, { file: "src/a.ts", before: "function foo", after: "function bar" });

@@ -33,4 +33,5 @@
   `<state>/base`, then `sarhad start` again. A re-run after a new commit
   re-baselines and records the `.scopes` files as they are then. A base recorded
   by an older sarhad has no scopes record, so `check` exits 2 until `sarhad start`
-  runs again.
+  runs again. A base recorded with a glued glob keeps that record on a re-run at
+  the same HEAD: fix the glob, commit, then `sarhad start` again.
