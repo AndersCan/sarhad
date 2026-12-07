@@ -59,7 +59,11 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
     for (const [p, ae] of a) {
       const be = b.get(p);
       if (!be) adds.push(mk(p, "added", undefined, ae));
-      else if (be.text === ae.text) continue;
+      else if (be.text === ae.text) {
+        // Same text in another file: the file was moved, so the entity moved with it.
+        if (fc.oldFile && fc.oldFile !== fc.file) out.push({ ...mk(p, "moved", be, ae), oldPath: p });
+        continue;
+      }
       else out.push(mk(p, be.tokens === ae.tokens ? "cosmetic" : "modified", be, ae));
     }
     for (const [p, be] of b) if (!a.has(p)) dels.push(mk(p, "deleted", be));
