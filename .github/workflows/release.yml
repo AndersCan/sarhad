@@ -1,5 +1,6 @@
 # Publishes release v<version> with sarhad.tgz when main carries a version that has no release yet.
 # A version bump merged to main is the whole release step. A push without a new version does nothing.
+# A release that exists without sarhad.tgz (an earlier run died before the upload) is completed, not skipped.
 # The package is compiled JavaScript, so `npm install -g <release url>` needs no build tools.
 name: release
 on:
@@ -20,14 +21,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Check whether this version already has a release
+      - name: Check whether this version already has sarhad.tgz
         id: v
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           V="v$(node -p 'require("./package.json").version')"
           echo "tag=$V" >> "$GITHUB_OUTPUT"
-          if gh release view "$V" >/dev/null 2>&1; then
+          if ASSETS=$(gh release view "$V" --json assets -q '.assets[].name' 2>/dev/null); then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            ASSETS=""
+          fi
+          if printf '%s\n' "$ASSETS" | grep -qx sarhad.tgz; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -46,4 +53,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.v.outputs.tag }}
-        run: gh release create "$TAG" sarhad.tgz --target "$GITHUB_SHA" --generate-notes
+          EXISTS: ${{ steps.v.outputs.exists }}
+        run: |
+          if [ "$EXISTS" = true ]; then
+            gh release upload "$TAG" sarhad.tgz --clobber
+          else
+            gh release create "$TAG" sarhad.tgz --target "$GITHUB_SHA" --generate-notes
+          fi
