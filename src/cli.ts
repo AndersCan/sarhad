@@ -52,13 +52,13 @@ function printFindings(findings: Finding[]): void {
   }
 }
 
-function scopes(input: string, asJson: boolean): number {
-  const repo = preflight(input);
+function scopes(cmd: Extract<Command, { kind: "scopes" }>): number {
+  const repo = preflight(cmd.repo);
   const findings = findingsOf(repo);
   const errors = findings.filter((finding) => finding.level === "ERROR").length;
   const exit = errors ? 1 : 0;
-  if (asJson) {
-    console.log(JSON.stringify({ findings, exit }, null, 2));
+  if (cmd.json) {
+    console.log(JSON.stringify({ findings, exit }, undefined, 2));
     return exit;
   }
   printFindings(findings);
@@ -252,7 +252,7 @@ function run(cmd: Command): Promise<number> {
   if (cmd.kind === "help") { process.stdout.write(HELP); return Promise.resolve(0); }
   if (cmd.kind === "version") { console.log(`sarhad ${version()}`); return Promise.resolve(0); }
   if (cmd.kind === "start") return start(cmd.repo);
-  if (cmd.kind === "scopes") return Promise.resolve(scopes(cmd.repo, cmd.json));
+  if (cmd.kind === "scopes") return Promise.resolve(scopes(cmd));
   return check(cmd.repo, cmd.json);
 }
 
