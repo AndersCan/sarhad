@@ -13,9 +13,9 @@ src/parse.ts
       api: …ng; value: string; }… → …ng; value: string; } | null…
   + helperX            new, unexported
 tests/parse.test.ts
-  ~ parsesEmpty        body               CREEP (scope is append-only)
+  ~ parsesEmpty        body +1/-1         CREEP (scope is append-only) suspect: tests
 src/app.ts
-  ~ main               body               CREEP (no scope claims it)
+  ~ main               body +1/-1         CREEP (no scope claims it)
 cosmetic only, ignored: src/format.ts::pad
 tsc: +3 errors  src/app.ts:5 TS2345, tests/parse.test.ts:5 TS18047, tests/parse.test.ts:10 TS18047
 WARN parseHeader sig changed; mentioned outside every scope in src/app.ts
@@ -78,7 +78,7 @@ src/new-feature/**: any          # anything goes
 |---|---|
 | `+` | added |
 | `-` | deleted |
-| `~` | body changed |
+| `~` | body changed, with its line delta (`+3/-1`) |
 | `!` | exported, and its signature or inferred API changed |
 | `>` | renamed or moved |
 
@@ -104,6 +104,9 @@ are compared as one unit.
   inferred types (a body edit that turns `Header` into `Header | null` is an API change),
   and `.d.ts.map` maps each declaration back to its source. Errors are matched by file,
   code and message, not line, since edits shift lines.
+- **Size**: each `--json` change row has `linesAdded` and `linesRemoved`, a line diff of
+  the entity's text (all lines for an added or deleted one). sarhad enforces no budget;
+  it is there for whoever planned the task sizes.
 - **Warnings**: new compiler errors in files outside every scope (evidence), and files
   outside every scope that mention a changed signature's name (a textual hint).
 

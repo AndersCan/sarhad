@@ -221,10 +221,13 @@ async function check(input: string, asJson: boolean): Promise<number> {
       const what = r.type === "added" ? `new${r.exported ? "" : ", unexported"}`
         : r.type === "renamed" || r.type === "moved" ? `${r.type} from ${r.type === "moved" ? r.oldFile + "::" : ""}${r.oldPath}`
         : r.type === "deleted" ? "deleted" : r.path === "<top-level>" ? "imports/statements" : r.sig ? "sig" : "body";
+      const size = mark === "~" ? `${what} +${r.linesAdded}/-${r.linesRemoved}` : what;
       const suspect = "suspect" in r ? ` suspect: ${r.suspect}` : "";
       const overlapping = r.agents.join(", ");
       const flag = r.creep ? `CREEP (${r.why})${suspect}` : r.why === "see container" ? "(container CREEP)" : r.overlap ? `OVERLAP (${overlapping})` : "";
-      console.log(`  ${mark} ${r.path.padEnd(18)} ${what.padEnd(18)} ${flag}`);
+      const name = r.path.padEnd(18);
+      const detail = size.padEnd(18);
+      console.log(`  ${mark} ${name} ${detail} ${flag}`);
       if (r.api && r.type !== "added") console.log(`      api: ${delta(r.api.before, r.api.after)}`);
     }
   }

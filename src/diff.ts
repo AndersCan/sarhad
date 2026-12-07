@@ -1,6 +1,7 @@
 // Entity diff of a set of file changes. Matches by qualified path, then pairs leftover
 // deletes and adds with the same shape as renames (same file) or moves (other file).
 import { extract, type Entity } from "./entities.ts";
+import { lineDelta } from "./lines.ts";
 
 export type FileChange = { file: string; oldFile?: string; before: string | null; after: string | null };
 export type ChangeType = "added" | "modified" | "deleted" | "renamed" | "moved" | "cosmetic";
@@ -11,6 +12,8 @@ export type Change = {
   before?: Entity; after?: Entity;
   fileCreated: boolean;
   newSuppressions: string[]; // suppression comments in `after` that `before` did not have
+  linesAdded: number;        // line diff of the entity's text, before to after
+  linesRemoved: number;
 };
 
 function wholeFile(text: string): Entity {
@@ -49,7 +52,7 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
         file: fc.file, path, name: e.name, top: path.split("::")[0], kind: e.kind, type,
         exported: !!(ae?.exported || be?.exported),
         headerChanged: !!(be && ae && be.header !== ae.header),
-        line: e.startLine, before: be, after: ae, fileCreated: fc.before === null, newSuppressions: [],
+        line: e.startLine, before: be, after: ae, fileCreated: fc.before === null, newSuppressions: [], linesAdded: 0, linesRemoved: 0,
         ...(fc.oldFile && be ? { oldFile: fc.oldFile } : {}),
       };
     };
@@ -70,7 +73,12 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
       oldFile: del.file, oldPath: del.path, exported: add.exported || del.exported });
   }
   out.push(...dels);
-  for (const change of out) change.newSuppressions = newSuppressionsOf(change);
+  for (const change of out) {
+    change.newSuppressions = newSuppressionsOf(change);
+    const delta = lineDelta({ before: change.before?.text, after: change.after?.text });
+    change.linesAdded = delta.added;
+    change.linesRemoved = delta.removed;
+  }
   // Members of an added/deleted entity are reported once, by their container.
   const whole = new Set(out.filter((c) => c.type === "added" || c.type === "deleted").map((c) => `${c.file}|${c.path}`));
   const ancestors = (p: string) => p.split("::").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("::"));
