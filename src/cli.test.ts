@@ -814,3 +814,11 @@ test("a snapshot keeps the base's .scopes entries when .scopes files change or m
   assert.equal(git(dir, ["show", `${snapshot}:.scopes/g.yaml`]), "src/a.ts: any");
   assert.equal(git(dir, ["show", `${snapshot}:src/h.yaml`]), "src/b.ts: any");
 });
+
+test("a tracked src/ file moved into .scopes/ still reports its deletion", () => {
+  const dir = repo({ g: "src/a.ts: any\nsrc/b.ts: any\n" });
+  renameSync(join(dir, "src", "b.ts"), join(dir, ".scopes", "b.ts"));
+  const report: Report = JSON.parse(cli(["check", dir, "--json"]).stdout);
+  const deleted = report.changes.filter((c) => c.file === "src/b.ts" && c.type === "deleted");
+  assert.ok(deleted.length > 0, `changes: ${JSON.stringify(report.changes.map((c) => [c.file, c.path, c.type]))}`);
+});
