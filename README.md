@@ -79,7 +79,9 @@ src/new-feature/**: any          # anything goes
   against `git ls-files` and, per file, reports ERROR when two agents' `edit` lists share a
   name or an `any` scope overlaps another agent's scope, and WARN when two agents may both
   `add`/`append` there (their new names may collide) or a glob matches no tracked file (a
-  typo, or a file still to be created). `start` prints the same findings but does not fail.
+  typo). An exact path with no `*` or `?`, in a folder that holds tracked files, is a file
+  still to be created and gets no WARN; one in a folder that does not exist is a WARN. `start`
+  prints the same findings but does not fail.
 
 ## Report marks
 

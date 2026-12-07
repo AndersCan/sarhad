@@ -50,6 +50,22 @@ function pairFinding(file: string, pair: Pair): Finding | undefined {
   return undefined;
 }
 
+interface IsPlannedFileOptions {
+  files: string[];
+}
+
+/**
+ * An exact path (no `*` or `?`) whose folder holds tracked files is a file still to be created, as a plan names it.
+ * Its folder missing, or a glob that matches nothing, is more likely a typo.
+ */
+function isPlannedFile(glob: string, options: IsPlannedFileOptions): boolean {
+  if (/[*?]/.test(glob) || glob.endsWith("/")) return false;
+  const slash = glob.lastIndexOf("/");
+  if (slash < 0) return true;
+  const folder = glob.slice(0, slash) + "/";
+  return options.files.some((file) => file.startsWith(folder));
+}
+
 /** Findings for every tracked file two agents' scopes share, then for every glob that matches no tracked file. */
 export function scopeFindings(check: ScopeCheck): Finding[] {
   const { scopes, files } = check;
@@ -66,7 +82,7 @@ export function scopeFindings(check: ScopeCheck): Finding[] {
     }
   }
   for (const scope of scopes) {
-    if (matched.has(scope)) continue;
+    if (matched.has(scope) || isPlannedFile(scope.glob, { files })) continue;
     findings.push({ level: "WARN", glob: scope.glob, agents: [scope.agent], message: `${scope.agent}'s glob ${scope.glob} matches no tracked file` });
   }
   return findings;

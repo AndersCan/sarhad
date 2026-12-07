@@ -26,7 +26,8 @@ commands:
   scopes   check the scopes against each other before the agents work:
            ERROR when two agents may edit the same entity or an any scope
            overlaps another; WARN when two may add to one file, or a glob
-           matches no tracked file
+           matches no tracked file (an exact path in an existing folder
+           is taken as a file still to be created, so no WARN)
   start    record the base commit and check it once; run before the agents
            work (prints the scopes findings too, without failing)
   check    report what changed since the base; run after each batch of edits

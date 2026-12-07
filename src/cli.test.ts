@@ -2,7 +2,7 @@
 import { after, test } from "node:test";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { git, snapshotCommit } from "./git.ts";
+import { git as gitIn, snapshotCommit } from "./git.ts";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -738,6 +738,26 @@ test("scopes: a glob matching no tracked file is a WARN; disjoint edit lists are
   assert.equal(code, 0);
 });
 
+test("scopes: an exact path to a file not yet created, in an existing folder, is not a WARN", () => {
+  const dir = init({ p: "src/new.test.ts:\n  edit: [foo]\n", q: "src/a.ts:\n  edit: [Box]\n" });
+  const { code, report } = scopesOf(dir);
+  assert.deepEqual(report.findings, []);
+  assert.equal(code, 0);
+});
+
+test("scopes: an exact path whose folder does not exist is a WARN, as a likely typo", () => {
+  const dir = init({ p: "src/nwe/new.ts:\n  edit: [foo]\n", q: "src/a.ts:\n  edit: [Box]\n" });
+  const { code, report } = scopesOf(dir);
+  assert.deepEqual(report.findings, [{ level: "WARN", glob: "src/nwe/new.ts", agents: ["p"], message: "p's glob src/nwe/new.ts matches no tracked file" }]);
+  assert.equal(code, 0);
+});
+
+test("scopes: a glob in an existing folder that matches nothing is still a WARN", () => {
+  const dir = init({ p: "src/*.tsx:\n  edit: [foo]\n", q: "src/a.ts:\n  edit: [Box]\n" });
+  const { report } = scopesOf(dir);
+  assert.deepEqual(report.findings, [{ level: "WARN", glob: "src/*.tsx", agents: ["p"], message: "p's glob src/*.tsx matches no tracked file" }]);
+});
+
 test("scopes in text, and start prints the same findings without failing", () => {
   const dir = init({ p: "src/a.ts:\n  edit: [foo]\n", q: "src/a.ts:\n  edit: [foo]\n" });
   const text = cli(["scopes", dir]);
@@ -910,10 +930,10 @@ test("a snapshot keeps the base's .scopes entries when .scopes files change or m
   write(dir, { ".scopes/g.yaml": "src/b.ts: any\nsrc/a.ts: any\n" });
   renameSync(join(dir, ".scopes", "h.yaml"), join(dir, "src", "h.yaml"));
   const snapshot = snapshotCommit(dir);
-  assert.notEqual(snapshot, git(dir, ["rev-parse", "HEAD"]));
-  assert.equal(git(dir, ["ls-tree", "-r", snapshot, "--", ".scopes"]), git(dir, ["ls-tree", "-r", "HEAD", "--", ".scopes"]));
-  assert.equal(git(dir, ["show", `${snapshot}:.scopes/g.yaml`]), "src/a.ts: any");
-  assert.equal(git(dir, ["show", `${snapshot}:src/h.yaml`]), "src/b.ts: any");
+  assert.notEqual(snapshot, gitIn(dir, ["rev-parse", "HEAD"]));
+  assert.equal(gitIn(dir, ["ls-tree", "-r", snapshot, "--", ".scopes"]), gitIn(dir, ["ls-tree", "-r", "HEAD", "--", ".scopes"]));
+  assert.equal(gitIn(dir, ["show", `${snapshot}:.scopes/g.yaml`]), "src/a.ts: any");
+  assert.equal(gitIn(dir, ["show", `${snapshot}:src/h.yaml`]), "src/b.ts: any");
 });
 
 test("a tracked src/ file moved into .scopes/ still reports its deletion", () => {
