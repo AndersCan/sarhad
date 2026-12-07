@@ -351,6 +351,16 @@ test("start run again after a commit re-baselines: the committed edit is no long
   checked.exitIs(0);
 });
 
+test("start run again after a commit, with other edits still pending, re-baselines and exits 0", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  write(dir, { "NOTES.md": "moved\n" });
+  for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  check(dir).exitIs(0);
+});
+
 test("repo given as a subdirectory: start and check read its files by repo-root path, not doubled", () => {
   const dir = init({});
   const sub = join(dir, "pkg", "app");
