@@ -122,5 +122,9 @@ Not yet:
   entity diffs and scope checks, but no API or error checks.
 - `tsc -b` for project references; `--incremental`.
 - Timing on a real-size repo.
-- Attributing creep to a specific agent (needs a per-agent edit log).
+- Attributing creep to a specific agent (needs a per-agent edit log). Until then a CREEP
+  in a file that exactly one agent's scope matches names that agent as `suspect`
+  (`suspect: <agent>` in the text line and the `--json` row). It is a heuristic, not
+  attribution: any agent could have made the edit, and with zero or several agents
+  scoped to the file no suspect is named.
 - The worktree fallback (base cache missing) links only the top-level `node_modules`.

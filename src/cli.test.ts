@@ -12,6 +12,7 @@ const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 type Row = {
   file: string; path: string; type: string; oldFile?: string; oldPath?: string;
   agents: string[]; why: string; creep: boolean; overlap: boolean; sig: boolean; api?: unknown;
+  suspect?: string;
 };
 type Report = { changes: Row[]; cosmetic: string[]; newErrors: unknown[]; warnings: string[]; exit: number };
 type Checked = { report: Report; code: number; row: (key: string) => Row; exitIs: (exit: number) => void };
@@ -222,6 +223,7 @@ test("OVERLAP: two agents may edit the same entity, flagged but not a failure", 
   assert.equal(foo.type, "modified");
   assert.deepEqual([...foo.agents].sort(), ["p", "q"]);
   assert.equal(foo.overlap, true);
+  assert.match(cli(["check", dir]).stdout, /foo .* OVERLAP \(p, q\)\n/);
   assert.equal(foo.creep, false);
   checked.exitIs(0);
 });
@@ -593,4 +595,36 @@ test("start records the base even when a scope file does not parse", () => {
   assert.match(started.stderr, /^WARN scopes not checked: /);
   assert.doesNotMatch(started.stderr, /not checked: \w*Error:/); // the reason, not the error's class name
   assert.match(started.stdout, /base [0-9a-f]{12} recorded/);
+});
+
+test("CREEP in a file exactly one agent is scoped to names that agent as suspect, in JSON and text", () => {
+  const dir = repo({ f: "src/a.ts:\n  edit: [foo]\n" });
+  edit(dir, { file: "src/a.ts", before: "this.size++", after: "this.size += 2" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/a.ts::Box").suspect, "f");
+  assert.equal(checked.row("src/a.ts::Box::grow").suspect, undefined);
+  const text = cli(["check", dir]).stdout;
+  assert.match(text, /CREEP \(Box not in f's edit list\) suspect: f\n/);
+  assert.match(text, /Box::grow .* \(container CREEP\)\n/);
+});
+
+test("CREEP with no suspect when no agent, or two agents, are scoped to the file", () => {
+  const dir = repo({ p: "src/a.ts:\n  edit: [foo]\n", q: "src/a.ts:\n  edit: [foo]\n" });
+  edit(dir, { file: "src/a.ts", before: "this.size++", after: "this.size += 2" });
+  edit(dir, { file: "src/b.ts", before: "x = 1", after: "x = 2" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/a.ts::Box").creep, true);
+  assert.equal("suspect" in checked.row("src/a.ts::Box"), false);
+  assert.equal(checked.row("src/b.ts::x").creep, true);
+  assert.equal("suspect" in checked.row("src/b.ts::x"), false);
+});
+
+test("CREEP move: the one agent scoped to the source file is the suspect", () => {
+  const dir = repo({ m: "src/a.ts:\n  edit: [Box]\n" });
+  edit(dir, { file: "src/a.ts", before: FOO + "\n", after: "" });
+  edit(dir, { file: "src/b.ts", before: "export const x = 1;\n", after: "export const x = 1;\n\n" + FOO });
+  const moved = check(dir).row("src/b.ts::foo");
+  assert.equal(moved.type, "moved");
+  assert.equal(moved.creep, true);
+  assert.equal(moved.suspect, "m");
 });
