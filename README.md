@@ -144,3 +144,9 @@ Not yet:
   attribution: any agent could have made the edit, and with zero or several agents
   scoped to the file no suspect is named.
 - The worktree fallback (base cache missing) links only the top-level `node_modules`.
+
+## Releasing
+
+Bump `version` in `package.json` in a pull request. When that change merges to `main`,
+the release workflow publishes `v<version>` with `sarhad.tgz` attached, after the typecheck
+and tests pass. A merge that does not change the version publishes nothing.
