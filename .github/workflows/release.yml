@@ -1,24 +1,49 @@
-# A tag v<version> builds the package and attaches it to a GitHub release as sarhad.tgz,
-# so `npm install -g <release url>` installs plain JavaScript with no build step.
+# Publishes release v<version> with sarhad.tgz when main carries a version that has no release yet.
+# A version bump merged to main is the whole release step. A push without a new version does nothing.
+# The package is compiled JavaScript, so `npm install -g <release url>` needs no build tools.
 name: release
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci
-      - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
-      - run: npm run typecheck
-      - run: npm run build
-      - run: mv "$(npm pack --silent)" sarhad.tgz
-      - run: gh release create "$GITHUB_REF_NAME" sarhad.tgz --generate-notes
+      - name: Check whether this version already has a release
+        id: v
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          V="v$(node -p 'require("./package.json").version')"
+          echo "tag=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "$V" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.v.outputs.skip != 'true'
+        run: npm ci
+      - if: steps.v.outputs.skip != 'true'
+        run: npm run typecheck
+      - if: steps.v.outputs.skip != 'true'
+        run: npm test
+      - if: steps.v.outputs.skip != 'true'
+        run: npm run build
+      - if: steps.v.outputs.skip != 'true'
+        run: mv "$(npm pack --silent)" sarhad.tgz
+      - if: steps.v.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: gh release create "$TAG" sarhad.tgz --target "$GITHUB_SHA" --generate-notes
