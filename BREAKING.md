@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A file moved with `mv` outside every scope is now CREEP: `check` exits 1
+  (it used to report clean). A pure rename with no edits is a `moved` row.
 - With `diff.relative=true` in git config, a repo given as a subdirectory now
   reports changed files by their repo-root path (`pkg/app/a.ts`), not relative
   to that subdirectory (`a.ts`). Scope globs in `.scopes` that matched the old

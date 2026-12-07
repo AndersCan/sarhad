@@ -59,7 +59,11 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
     for (const [p, ae] of a) {
       const be = b.get(p);
       if (!be) adds.push(mk(p, "added", undefined, ae));
-      else if (be.text === ae.text) continue;
+      else if (be.text === ae.text) {
+        // Same text in another file: the file was moved, so the entity moved with it.
+        if (fc.oldFile && fc.oldFile !== fc.file) out.push({ ...mk(p, "moved", be, ae), oldPath: p });
+        continue;
+      }
       else out.push(mk(p, be.tokens === ae.tokens ? "cosmetic" : "modified", be, ae));
     }
     for (const [p, be] of b) if (!a.has(p)) dels.push(mk(p, "deleted", be));
@@ -79,8 +83,9 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
     change.linesAdded = delta.added;
     change.linesRemoved = delta.removed;
   }
-  // Members of an added/deleted entity are reported once, by their container.
-  const whole = new Set(out.filter((c) => c.type === "added" || c.type === "deleted").map((c) => `${c.file}|${c.path}`));
+  // Members of an added, deleted or moved entity are reported once, by their container.
+  const wholeChanges = out.filter((c) => c.type === "added" || c.type === "deleted" || c.type === "moved");
+  const whole = new Set(wholeChanges.map((c) => `${c.file}|${c.path}`));
   const ancestors = (p: string) => p.split("::").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("::"));
   return out
     .filter((c) => !ancestors(c.path).some((a) => whole.has(`${c.file}|${a}`)))
