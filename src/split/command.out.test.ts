@@ -162,3 +162,22 @@ test("out: a chunk file tracked by the repository that holds --out is kept", () 
   assert.equal(outside.status, 0, outside.stderr);
   assert.equal(existsSync(join(loose, "chunk-01.md")), true, "a folder in no repository is written");
 });
+
+test("out: a chunk-1.md that no run writes is kept", () => {
+  const repo = repoWith({
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  write(repo, {
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+    "docs/chunk-1.md": "# my notes\n",
+    "docs/chunk-07.md": "# left by an earlier run\n",
+    "docs/chunk-123.yaml": "scopes: {}\n",
+  });
+
+  const run = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "docs"] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(readFileSync(join(repo, "docs/chunk-1.md"), "utf8"), "# my notes\n");
+  assert.equal(existsSync(join(repo, "docs/chunk-07.md")), false, "an untracked two-digit chunk file is removed");
+  assert.equal(existsSync(join(repo, "docs/chunk-123.yaml")), false, "an untracked three-digit chunk file is removed");
+  assert.equal(existsSync(join(repo, "docs/chunk-01.md")), true, "the run's chunk is written");
+});
