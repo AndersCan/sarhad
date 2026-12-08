@@ -967,7 +967,7 @@ test("append-only test file: editing an existing it case is CREEP", () => {
   commitAndStart({ dir, files: { "src/cart.test.ts": CART } });
   edit(dir, { file: "src/cart.test.ts", before: "1 > 2", after: "1 > 3" });
   const checked = check(dir);
-  assert.equal(checked.row("src/cart.test.ts::test rejects empty checkout").creep, true);
+  assert.equal(checked.row("src/cart.test.ts::describe Cart > test rejects empty checkout").creep, true);
   checked.exitIs(1);
 });
 
@@ -976,7 +976,7 @@ test("append-only test file: a new it case inside an existing describe passes", 
   commitAndStart({ dir, files: { "src/cart.test.ts": CART } });
   edit(dir, { file: "src/cart.test.ts", before: "  });\n});", after: "  });\n  it(\"adds an item\", () => {});\n});" });
   const checked = check(dir);
-  assert.equal(checked.row("src/cart.test.ts::test adds an item").type, "added");
+  assert.equal(checked.row("src/cart.test.ts::describe Cart > test adds an item").type, "added");
   checked.exitIs(0);
 });
 
