@@ -62,6 +62,12 @@ test("split review: a change to a multi-line declaration's second line is a decl
   assert.deepEqual(await reviewed(repo), [["g.ts", ["g"], "high", "g: exported, declaration changed"]]);
 });
 
+test("split review: a line added inside a multi-line declaration is a declaration change", async () => {
+  const repo = repoWith({ "p.ts": "export function p(\n  a: number,\n): number {\n  return a;\n}\n" });
+  write(repo, { "p.ts": "export function p(\n  a: number,\n  b: number,\n): number {\n  return a;\n}\n" });
+  assert.deepEqual(await reviewed(repo), [["p.ts", ["p"], "high", "p: exported, declaration changed"]]);
+});
+
 test("split review: a change to only a function's first or last line names it", async () => {
   const repo = repoWith({ "h.ts": "function a() {\n  return 1;\n}\n\nfunction b() {\n  return 2;\n}\n" });
   write(repo, { "h.ts": "function a() {\n  return 1;\n}\n\nfunction b(): number {\n  return 2;\n} // end\n" });
