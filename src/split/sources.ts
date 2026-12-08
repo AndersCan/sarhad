@@ -199,10 +199,14 @@ async function fileConflictUnits(top: string, options: FileConflictUnitsOptions)
       end: Math.min(lines.length, region.end + CONFLICT_CONTEXT, nextStart - 1),
     };
     const rows = rowsOf(lines, range);
-    const names = tops.filter((entity) => entity.startLine <= region.end && region.start <= entity.endLine)
-      // Both sides of a block parse as definitions, so `b` shows twice (`b`, `b#2`): name it once.
-      .map((entity) => entity.path.replace(/#\d+$/, ""));
-    return unitOf({ file, rows, entities: uniqueNames(names) });
+    // Both sides of a block parse as definitions, so `b` shows twice (`b`, `b#2`): name it once, over the lines of both.
+    const spans = new Map<string, { start: number; end: number }>();
+    for (const found of tops.filter((entity) => entity.startLine <= region.end && region.start <= entity.endLine)) {
+      const name = found.path.replace(/#\d+$/, "");
+      const previous = spans.get(name) ?? { start: found.startLine, end: found.endLine };
+      spans.set(name, { start: Math.min(previous.start, found.startLine), end: Math.max(previous.end, found.endLine) });
+    }
+    return unitOf({ file, rows, entities: [...spans.keys()], spans: Object.fromEntries(spans) });
   });
 }
 
