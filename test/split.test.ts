@@ -241,3 +241,10 @@ test("split review: trailing blank context lines stay in the hunk, and diff.nopr
     git(repo, ["config", "--unset", setting.split("=")[0]]);
   }
 });
+
+test("split review: a changed file whose name ends in a space keeps the name", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n", "z.ts ": "export const z = 1;\n" });
+  write(repo, { "a.ts": "export const a = 2;\n", "z.ts ": "export const z = 2;\n" });
+  const files = report(sarhad(["split", "review", ".", "--max-tokens", "4000", "--json"], repo)).chunks.flatMap((chunk) => chunk.units.map((unit) => unit.file));
+  assert.deepEqual(files.sort(), ["a.ts", "z.ts "]);
+});
