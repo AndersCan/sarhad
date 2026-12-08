@@ -41,3 +41,21 @@ test("review: a subdirectory as repo still covers the whole repository", async (
   const units = await reviewUnits(join(repo, "sub"), { patterns: [], policy: EMPTY_POLICY, base: "HEAD~1" });
   assert.deepEqual([...new Set(units.map((unit) => unit.file))].sort(), ["b.ts", "c.ts", "sub/a.ts"]);
 });
+
+test("review: a hunk inside a function between top-level lines is not named <top-level>", async () => {
+  const repo = repoWith({ "a.ts": 'import { x } from "./x";\n\n\n\n\n\n\n\nfunction f() {\n  return 1;\n}\n\n\n\n\n\n\n\nconsole.log(x);\n' });
+  write(repo, { "a.ts": '// @ts-nocheck\nimport { x } from "./x";\n\n\n\n\n\n\n\nfunction f() {\n  // just a comment\n  return 1;\n}\n\n\n\n\n\n\n\nconsole.log(x);\n' });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ entities: unit.entities, tier: unit.tier, why: unit.why })), [
+    { entities: ["<top-level>"], tier: "high", why: "<top-level>: new suppression" },
+    { entities: ["f"], tier: "low", why: "formatting or comments only" },
+  ]);
+});
+
+test("review: a hunk is not named by a deleted entity it does not touch", async () => {
+  const middle = "const keep = [\n" + "  0,\n".repeat(10) + "];\n";
+  const repo = repoWith({ "a.ts": "function f() {\n  return 1;\n}\n" + middle + "function gone() {\n  return 2;\n}\n" });
+  write(repo, { "a.ts": "function f() {\n  return 3;\n}\n" + middle });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => unit.entities), [["f"], ["gone"]]);
+});
