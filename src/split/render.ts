@@ -36,28 +36,69 @@ function totalTokens(chunks: Chunk[]): number {
  * the file's first line; a file with no entities is `any` for that chunk alone.
  */
 export function chunkScope(chunk: Chunk, options: { chunks: Chunk[] }): Record<string, ScopeRule> {
+  const index = scopeIndexOf(options.chunks);
   const scope: Record<string, ScopeRule> = {};
   for (const file of new Set(chunk.units.map((unit) => unit.file))) {
-    const held: { id: number; unit: Unit }[] = [];
-    for (const other of options.chunks) {
-      for (const unit of other.units) if (unit.file === file) held.push({ id: other.id, unit });
-    }
-    // A file's later run can fill an earlier chunk, so order its units by line, not by chunk.
-    held.sort((left, right) => (lineRange(left.unit)?.start ?? 0) - (lineRange(right.unit)?.start ?? 0));
-    if (held.every((entry) => entry.id === chunk.id)) {
+    const entry = index.get(file);
+    const onlyThisChunk = entry !== undefined && entry.owners.size === 1 && entry.owners.has(chunk.id);
+    if (!entry || onlyThisChunk) {
       scope[file] = "any";
       continue;
     }
-    const first = held[0].id === chunk.id;
-    const names = new Set(held.flatMap((entry) => entry.unit.entities));
-    if (names.size === 0) {
+    const first = entry.first === chunk.id;
+    if (!entry.named) {
       if (first) scope[file] = "any";
       continue;
     }
-    const edit = [...names].filter((name) => held.find((entry) => entry.unit.entities.includes(name))?.id === chunk.id);
+    const edit = [...(entry.edits.get(chunk.id) ?? [])];
     if (edit.length > 0 || first) scope[file] = first ? { edit, add: true } : { edit };
   }
   return scope;
+}
+
+interface FileScope {
+  /** Ids of the chunks holding any unit of the file. */
+  owners: Set<number>;
+  /** Id of the chunk holding the file's first unit by line. */
+  first: number;
+  /** Whether any unit of the file names an entity. */
+  named: boolean;
+  /** Chunk id to the entities it is the first chunk to show, in the order the file names them. */
+  edits: Map<number, string[]>;
+}
+
+// chunkScope is asked once per chunk with the same array, so index each array's files once.
+const scopeIndexes = new WeakMap<Chunk[], Map<string, FileScope>>();
+
+function scopeIndexOf(chunks: Chunk[]): Map<string, FileScope> {
+  const cached = scopeIndexes.get(chunks);
+  if (cached) return cached;
+  const heldByFile = new Map<string, { id: number; unit: Unit }[]>();
+  for (const other of chunks) {
+    for (const unit of other.units) {
+      const held = heldByFile.get(unit.file) ?? [];
+      held.push({ id: other.id, unit });
+      heldByFile.set(unit.file, held);
+    }
+  }
+  const index = new Map<string, FileScope>();
+  for (const [file, held] of heldByFile) {
+    // A file's later run can fill an earlier chunk, so order its units by line, not by chunk.
+    held.sort((left, right) => (lineRange(left.unit)?.start ?? 0) - (lineRange(right.unit)?.start ?? 0));
+    const owner = new Map<string, number>();
+    for (const entry of held) {
+      for (const name of entry.unit.entities) if (!owner.has(name)) owner.set(name, entry.id);
+    }
+    const edits = new Map<number, string[]>();
+    for (const [name, id] of owner) {
+      const names = edits.get(id) ?? [];
+      names.push(name);
+      edits.set(id, names);
+    }
+    index.set(file, { owners: new Set(held.map((entry) => entry.id)), first: held[0].id, named: owner.size > 0, edits });
+  }
+  scopeIndexes.set(chunks, index);
+  return index;
 }
 
 /** Plain only when YAML reads it back as the same string: `null`, `true`, `~` or `1.5` plain would not be. */
@@ -79,32 +120,37 @@ export function scopeYaml(scope: Record<string, ScopeRule>): string {
   return lines.length > 0 ? `${lines.join("\n")}\n` : "{}\n";
 }
 
+interface Holding {
+  /** An entity's name in its file, or the whole unit a part was cut from when that unit names no entity. */
+  key: string | Unit;
+  what: string;
+}
+
+function holdingsOf(unit: Unit): Holding[] {
+  if (unit.whole && unit.whole.entities.length === 0) return [{ key: unit.whole, what: `${where(unit.whole)} is larger than the budget and` }];
+  return unit.entities.map((name) => ({ key: `${unit.file}\0${name}`, what: `${name} in ${unit.file} is` }));
+}
+
 /**
- * Each entity of a unit cut into parts whose parts sit in more than one chunk, with every chunk that shows it: no one
- * chunk can own its whole text. A unit that names no entity is warned about by its lines.
+ * Each entity named by units in more than one chunk, with every chunk that shows it: no one chunk can own its whole
+ * text. A part that names no entity is warned about by its lines.
  */
 export function splitEntityWarnings(chunks: Chunk[]): string[] {
-  const holders = new Map<Unit, Map<string, Set<number>>>();
+  const holders = new Map<string | Unit, { what: string; ids: Set<number> }>();
   for (const chunk of chunks) {
     for (const unit of chunk.units) {
-      if (!unit.whole) continue;
-      const byName = holders.get(unit.whole) ?? new Map<string, Set<number>>();
-      for (const name of unit.whole.entities.length > 0 ? unit.entities : [""]) {
-        const ids = byName.get(name) ?? new Set<number>();
-        ids.add(chunk.id);
-        byName.set(name, ids);
+      for (const { key, what } of holdingsOf(unit)) {
+        const holder = holders.get(key) ?? { what, ids: new Set<number>() };
+        holder.ids.add(chunk.id);
+        holders.set(key, holder);
       }
-      holders.set(unit.whole, byName);
     }
   }
   const warnings: string[] = [];
-  for (const [whole, byName] of holders) {
-    for (const [name, ids] of byName) {
-      if (ids.size < 2) continue;
-      const what = name === "" ? `${where(whole)} is larger than the budget and` : `${name} in ${whole.file} is`;
-      const holding = [...ids].sort((left, right) => left - right).join(", ");
-      warnings.push(`${what} spread over chunks ${holding}`);
-    }
+  for (const { what, ids } of holders.values()) {
+    if (ids.size < 2) continue;
+    const holding = [...ids].sort((left, right) => left - right).join(", ");
+    warnings.push(`${what} spread over chunks ${holding}`);
   }
   return warnings;
 }

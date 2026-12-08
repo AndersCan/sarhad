@@ -99,7 +99,9 @@ export async function reviewUnits(repo: string, options: ReviewOptions): Promise
       // An entity moved to another file left from this one: its removal here is named by its old path.
       for (const change of movedAway) if (hits(change.before, { lines: hunk.removed })) touched.push({ ...change, path: change.oldPath ?? change.path });
       const tiered = tierOf({ file: patch.file, changes: touched }, options);
-      units.push(unitOf({ file: patch.file, rows: hunk.rows, entities: entityNames(touched), spans: spansOf(here), ...tiered }));
+      // Moved-away entities stay in the new file too, so only their removal from this one counts.
+      const removedHere = touched.filter((change) => !change.after || change.file !== patch.file);
+      units.push(unitOf({ file: patch.file, rows: hunk.rows, entities: entityNames(touched), spans: spansOf(here), removedRows: removedRowsOf(removedHere, hunk), ...tiered }));
     }
   }
   return units;
@@ -119,6 +121,33 @@ function spansOf(changes: Change[]): Record<string, { start: number; end: number
   const spans: Record<string, { start: number; end: number }> = {};
   for (const change of changes) if (change.after) spans[change.path] = { start: change.after.startLine, end: change.after.endLine };
   return spans;
+}
+
+/**
+ * Where each entity the hunk removes from this file sits among the hunk's rows: the first and last index of the rows whose
+ * old-file line lies in its old span. Added rows and the hunk header have no old line.
+ */
+function removedRowsOf(changes: Change[], hunk: Hunk): Record<string, { start: number; end: number }> {
+  const oldLines: (number | undefined)[] = [];
+  let oldLine = hunk.oldStart;
+  for (const row of hunk.rows) {
+    const kind = row.text[0];
+    if (kind === " " || kind === "-") {
+      oldLines.push(oldLine);
+      oldLine += 1;
+    } else oldLines.push(undefined);
+  }
+  const removed: Record<string, { start: number; end: number }> = {};
+  for (const change of changes) {
+    if (!change.before) continue;
+    for (const [index, line] of oldLines.entries()) {
+      const outside = line === undefined || line < change.before.startLine || line > change.before.endLine;
+      if (outside) continue;
+      const range = removed[change.path] ?? { start: index, end: index };
+      removed[change.path] = { start: range.start, end: index };
+    }
+  }
+  return removed;
 }
 
 function entityNames(changes: Change[]): string[] {
@@ -288,10 +317,11 @@ async function fileUnits(file: string, text: string): Promise<Unit[]> {
   for (const entity of tops) {
     const previous = spans.at(-1);
     const at = { start: entity.startLine, end: entity.endLine };
-    // Two declarations on one line (`const a = 1, b = 2`) share a unit.
-    if (previous && entity.endLine <= previous.end) {
+    // An entity that starts on the previous unit's last line (`} export function second() {`) shares its unit.
+    if (previous && entity.startLine <= previous.end) {
       previous.names.push(entity.path);
       previous.at[entity.path] = at;
+      previous.end = Math.max(previous.end, entity.endLine);
     } else spans.push({ start: previous ? previous.end + 1 : 1, end: entity.endLine, names: [entity.path], at: { [entity.path]: at } });
   }
   spans[spans.length - 1].end = lines.length;

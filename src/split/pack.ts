@@ -19,6 +19,8 @@ export interface Unit {
   part?: { index: number; count: number };
   /** File lines of each named entity, so a part can name only the ones it shows; an entity with none stays on every part. */
   spans?: Record<string, { start: number; end: number }>;
+  /** For an entity the unit only removes, the 0-based indexes of the rows that remove it, so a part names it only where those rows sit. */
+  removedRows?: Record<string, { start: number; end: number }>;
   /** For a part, the unit it was cut from. */
   whole?: Unit;
 }
@@ -130,11 +132,16 @@ export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
   // Cost the caller added on top of rows and heading (an implement unit's scope line) carries to every part.
   const extra = Math.max(0, unit.tokens - unitOf(unit).tokens);
   const places = placesOf(unit.rows);
-  const { spans } = unit;
-  // With no spans, or no row with a line, every part names every entity.
-  const named = spans && places[0] !== undefined ? namesAt(unit, { places: places.map((place) => place ?? 0) }) : undefined;
+  const { spans, removedRows } = unit;
+  // With no row with a line, every part names every entity.
+  const named = places[0] !== undefined ? namesAt(unit, { places: places.map((place) => place ?? 0) }) : undefined;
+  // The rows each removed entity's lines sit in, so a part names it only there.
+  const removedAt = new Map<number, string[]>();
+  for (const [name, range] of Object.entries(removedRows ?? {})) {
+    for (let index = range.start; index <= range.end; index++) removedAt.set(index, [...(removedAt.get(index) ?? []), name]);
+  }
   function always(name: string): boolean {
-    return named === undefined || spans?.[name] === undefined;
+    return removedRows?.[name] === undefined && (named === undefined || spans?.[name] === undefined);
   }
   // A part's fence is never wider than the whole unit's.
   const fixed = frameTokens(unit.file, { text: unit.rows.map((row) => row.text).join("\n") }) + sumNames(unit.entities.filter(always)) + extra;
@@ -144,7 +151,7 @@ export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
   for (const [index, row] of unit.rows.entries()) {
     // Summing rows one by one never undercounts the joined text, so no part runs over.
     const cost = estimateTokens(`${row.text}\n`);
-    const names = named?.get(places[index] ?? 0) ?? [];
+    const names = [...(named?.get(places[index] ?? 0) ?? []), ...(removedAt.get(index) ?? [])];
     const headerOnly = index - current.start === 1 && isHunkHeader(unit.rows[current.start]);
     const full = running + cost + newNameTokens(names, { shown: current.shown }) > options.budget;
     const cut = index > current.start && !headerOnly && full;
