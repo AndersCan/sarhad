@@ -79,32 +79,37 @@ export function scopeYaml(scope: Record<string, ScopeRule>): string {
   return lines.length > 0 ? `${lines.join("\n")}\n` : "{}\n";
 }
 
+interface Holding {
+  /** An entity's name in its file, or the whole unit a part was cut from when that unit names no entity. */
+  key: string | Unit;
+  what: string;
+}
+
+function holdingsOf(unit: Unit): Holding[] {
+  if (unit.whole && unit.whole.entities.length === 0) return [{ key: unit.whole, what: `${where(unit.whole)} is larger than the budget and` }];
+  return unit.entities.map((name) => ({ key: `${unit.file}\0${name}`, what: `${name} in ${unit.file} is` }));
+}
+
 /**
- * Each entity of a unit cut into parts whose parts sit in more than one chunk, with every chunk that shows it: no one
- * chunk can own its whole text. A unit that names no entity is warned about by its lines.
+ * Each entity named by units in more than one chunk, with every chunk that shows it: no one chunk can own its whole
+ * text. A part that names no entity is warned about by its lines.
  */
 export function splitEntityWarnings(chunks: Chunk[]): string[] {
-  const holders = new Map<Unit, Map<string, Set<number>>>();
+  const holders = new Map<string | Unit, { what: string; ids: Set<number> }>();
   for (const chunk of chunks) {
     for (const unit of chunk.units) {
-      if (!unit.whole) continue;
-      const byName = holders.get(unit.whole) ?? new Map<string, Set<number>>();
-      for (const name of unit.whole.entities.length > 0 ? unit.entities : [""]) {
-        const ids = byName.get(name) ?? new Set<number>();
-        ids.add(chunk.id);
-        byName.set(name, ids);
+      for (const { key, what } of holdingsOf(unit)) {
+        const holder = holders.get(key) ?? { what, ids: new Set<number>() };
+        holder.ids.add(chunk.id);
+        holders.set(key, holder);
       }
-      holders.set(unit.whole, byName);
     }
   }
   const warnings: string[] = [];
-  for (const [whole, byName] of holders) {
-    for (const [name, ids] of byName) {
-      if (ids.size < 2) continue;
-      const what = name === "" ? `${where(whole)} is larger than the budget and` : `${name} in ${whole.file} is`;
-      const holding = [...ids].sort((left, right) => left - right).join(", ");
-      warnings.push(`${what} spread over chunks ${holding}`);
-    }
+  for (const { what, ids } of holders.values()) {
+    if (ids.size < 2) continue;
+    const holding = [...ids].sort((left, right) => left - right).join(", ");
+    warnings.push(`${what} spread over chunks ${holding}`);
   }
   return warnings;
 }
