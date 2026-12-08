@@ -123,8 +123,9 @@ result: 2 chunks, ~6401 tokens in 3 units, at most 8000 per chunk
     note: Skim for typos and broken links only.
   ```
 
-- **conflict**: each `<<<<<<<` … `>>>>>>>` block in the unmerged files, with three lines
-  around it, named by the definitions it sits in.
+- **conflict**: each `<<<<<<<` … `>>>>>>>` block in the unmerged files (markers as long
+  as the file's `conflict-marker-size` attribute), with three lines around it, named by
+  the definitions it sits in.
 - **implement**: the files to work in (with no `--path`, every file in a language sarhad
   parses, untracked ones too), tiled by top-level entity; the lines before an entity
   (imports, comments) go with it. Each chunk also gets a scope, and `--out` writes it as

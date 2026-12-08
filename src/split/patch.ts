@@ -124,22 +124,35 @@ function metadata(patch: FilePatch, line: string): void {
 }
 
 export interface ConflictRegion {
-  start: number; // line of `<<<<<<<`, 1-based
-  end: number;   // line of `>>>>>>>`
+  start: number;     // line of `<<<<<<<`, 1-based
+  end: number;       // line of `>>>>>>>`
+  markers: number[]; // every marker line of the block: `<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`
 }
 
-/** Each `<<<<<<<` … `>>>>>>>` block in a file. A block left open runs to the end of the file. */
-export function conflictRegions(text: string): ConflictRegion[] {
+export interface RegionOptions {
+  markerSize?: number; // git's `conflict-marker-size` for the file; 7 when unset
+}
+
+/** A marker line: `size` of one character, then a space and a label or nothing, as git writes it. */
+function markerRe(char: string, size: number): RegExp {
+  return new RegExp(`^\\${char}{${size}}(?:[ \\t\\r]|$)`);
+}
+
+/** Each `<<<<<<<` … `>>>>>>>` block in a file, its markers `markerSize` characters long. A block left open runs to the end of the file. */
+export function conflictRegions(text: string, options: RegionOptions = {}): ConflictRegion[] {
+  const size = options.markerSize ?? 7;
+  const [opening, base, middle, closing] = ["<", "|", "=", ">"].map((char) => markerRe(char, size));
   const regions: ConflictRegion[] = [];
   const lines = text.split("\n");
-  let open: number | undefined;
+  let open: ConflictRegion | undefined;
   for (const [index, line] of lines.entries()) {
-    if (open === undefined && line.startsWith("<<<<<<<")) open = index + 1;
-    else if (open !== undefined && line.startsWith(">>>>>>>")) {
-      regions.push({ start: open, end: index + 1 });
+    if (open === undefined) {
+      if (opening.test(line)) open = { start: index + 1, end: index + 1, markers: [index + 1] };
+    } else if (closing.test(line)) {
+      regions.push({ ...open, end: index + 1, markers: [...open.markers, index + 1] });
       open = undefined;
-    }
+    } else if (base.test(line) || middle.test(line)) open.markers.push(index + 1);
   }
-  if (open !== undefined) regions.push({ start: open, end: lines.length });
+  if (open !== undefined) regions.push({ ...open, end: lines.length });
   return regions;
 }
