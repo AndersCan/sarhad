@@ -124,6 +124,13 @@ test("cutUnit: a unit with no rows over the budget is kept, not dropped", () => 
   assert.deepEqual(cutUnit(unit, { budget: 10 }), [unit]);
 });
 
+test("cutUnit: one row over the budget is kept as the whole unit, with no part field", () => {
+  const unit: Unit = { file: "long.ts", rows: [{ text: "+".repeat(400), line: 1 }], tokens: 200, entities: ["f"] };
+  const [only] = cutUnit(unit, { budget: 20 });
+  assert.deepEqual(only, unit);
+  assert.equal("part" in only, false);
+});
+
 test("cutUnit: cost added on top of rows and heading carries to every part", () => {
   const rows = Array.from({ length: 40 }, (_, index) => ({ text: `line ${index + 1} with some words in it`, line: index + 1 }));
   const plain = unitOf({ file: "a.ts", rows, entities: ["a"] });
@@ -133,4 +140,113 @@ test("cutUnit: cost added on top of rows and heading carries to every part", () 
     assert.equal(part.tokens, unitOf(part).tokens + 50);
     assert.ok(part.tokens <= Math.ceil(plain.tokens / 2) + 60);
   }
+});
+
+test("cutUnit: a part costs only the entities it names, so a hunk naming many is not cut row by row", () => {
+  const lines = Array.from({ length: 400 }, (_, index) => index + 1);
+  const rows = lines.map((line) => ({ text: `+  method${line}(): number { return ${line}; }`, line }));
+  const entities = lines.map((line) => `Klass::method${line}`);
+  const spans = Object.fromEntries(entities.map((name, index) => [name, { start: index + 1, end: index + 1 }]));
+  const parts = cutUnit(unitOf({ file: "klass.ts", rows, entities, spans }), { budget: 800 });
+  assert.ok(parts.length < 40, `${parts.length} parts`);
+  for (const part of parts) assert.ok(part.tokens <= 800, `${part.tokens} tokens`);
+  assert.deepEqual(parts.flatMap((part) => part.entities), entities);
+});
+
+test("cutUnit: a hunk header is never a part on its own", () => {
+  const long = "a".repeat(4000);
+  const rows: Row[] = [{ text: "@@ -1 +1 @@" }, { text: `-var m=${long}` }, { text: `+var n=${long}`, line: 1 }];
+  const parts = cutUnit(unitOf({ file: "min.js", rows, entities: [] }), { budget: 200 });
+  assert.deepEqual(parts.map((part) => part.rows.map((row) => row.text.slice(0, 6))), [["@@ -1 ", "-var m"], ["+var n"]]);
+});
+
+test("cutUnit: a removed line is named by the entity its replacement sits in", () => {
+  const ones = "1 + ".repeat(20);
+  const twos = "2 + ".repeat(20);
+  const rows: Row[] = [
+    { text: "@@ -1,4 +1,4 @@" },
+    ...["a", "b", "c", "d"].map((name) => ({ text: `-function ${name}() { return ${ones}1; }` })),
+    ...["a", "b", "c", "d"].map((name, index) => ({ text: `+function ${name}() { return ${twos}2; }`, line: index + 1 })),
+  ];
+  const spans = { a: { start: 1, end: 1 }, b: { start: 2, end: 2 }, c: { start: 3, end: 3 }, d: { start: 4, end: 4 } };
+  const unit = unitOf({ file: "a.ts", rows, entities: ["a", "b", "c", "d"], spans });
+  const parts = cutUnit(unit, { budget: Math.ceil(unit.tokens / 2) });
+  assert.ok(parts.length >= 2);
+  assert.deepEqual(parts[0].entities, ["a", "b", "c", "d"].filter((name) => parts[0].rows.some((row) => row.text.startsWith(`-function ${name}`) || row.text.startsWith(`+function ${name}`))));
+  for (const part of parts) assert.equal(part.whole, unit);
+});
+
+test("cutUnit: removed lines with no added line after them are named by the line the run sits at", () => {
+  const rows: Row[] = [{ text: "+x = 1;", line: 1 }, { text: "-a = 2;" }, { text: "-b = 3;" }, { text: " ctx", line: 2 }];
+  const spans = { f: { start: 1, end: 1 }, g: { start: 2, end: 2 } };
+  const unit = unitOf({ file: "p.ts", rows, entities: ["f", "g"], spans });
+  const parts = cutUnit(unit, { budget: 1 });
+  assert.deepEqual(parts.map((part) => part.entities), [["f"], ["g"], ["g"], ["g"]]);
+});
+
+test("cutUnit: a part that exactly fills the budget is not cut", () => {
+  const rows: Row[] = Array.from({ length: 6 }, (_, index) => ({ text: "x = 1;", line: index + 1 }));
+  const unit = unitOf({ file: "e.ts", rows, entities: [] });
+  // Two rows cost exactly 36 tokens with this file's frame, so a 36-token budget holds two rows per part.
+  assert.deepEqual(cutUnit(unit, { budget: 36 }).map((part) => part.rows.length), [2, 2, 2]);
+});
+
+test("pack: a file's later run never goes to a chunk before its earlier one", () => {
+  const units: Unit[] = [["a.ts", 250], ["z.ts", 165], ["z.ts", 165], ["z.ts", 165]].map(([file, tokens]) => ({ file: String(file), rows: [], tokens: Number(tokens), entities: [] }));
+  const chunks = pack(units, { budget: 437 });
+  const holders = units.slice(1).map((unit) => chunks.find((chunk) => chunk.units.includes(unit))?.id ?? 0);
+  assert.deepEqual(holders, [...holders].sort((left, right) => left - right));
+});
+
+test("pack: a tier's note narrows only its own chunks", () => {
+  const units = ["h1", "h2", "m1", "m2"].map((file) => makeUnit(`${file}.ts`, 4, { tier: file.startsWith("h") ? "high" : "mid" }));
+  const budget = units[0].tokens * 2;
+  const chunks = pack(units, { budget, notes: { high: 10 } });
+  assert.deepEqual(chunks.map((chunk) => [chunk.tier, chunk.units.length]), [["high", 1], ["high", 1], ["mid", 2]]);
+});
+
+test("cutUnit: a run of rows with no line at the unit's end is cut without reading past it", () => {
+  const rows: Row[] = [{ text: "+a", line: 1 }, { text: "-b" }, { text: "-c" }];
+  const unit = unitOf({ file: "end.ts", rows, entities: ["f"], spans: { f: { start: 1, end: 1 } } });
+  assert.doesNotThrow(() => cutUnit(unit, { budget: 1 }));
+});
+
+test("cutUnit: with no row that has a line, every part names every entity, spanned or not", () => {
+  const rows: Row[] = Array.from({ length: 30 }, (_, index) => ({ text: `-old line ${index} with words in it` }));
+  const parts = cutUnit(unitOf({ file: "gone.ts", rows, entities: ["a", "b"], spans: { a: { start: 1, end: 1 }, b: { start: 2, end: 2 } } }), { budget: 80 });
+  assert.ok(parts.length >= 2);
+  for (const part of parts) assert.deepEqual(part.entities, ["a", "b"]);
+});
+
+test("cutUnit: every part's tokens, counting each entity it names, are within the budget", () => {
+  const lines = Array.from({ length: 40 }, (_, index) => index + 1);
+  const rows = lines.map((line) => ({ text: `+  method${line}(): number { return ${line}; }`, line }));
+  const entities = lines.map((line) => `K::method${line}`);
+  const spans = Object.fromEntries(entities.map((name, index) => [name, { start: index + 1, end: index + 1 }]));
+  const unit = unitOf({ file: "k.ts", rows, entities, spans });
+  for (let budget = 60; budget <= 300; budget += 7) {
+    for (const part of cutUnit(unit, { budget })) assert.ok(part.tokens <= budget, `${part.tokens} tokens at budget ${budget}`);
+  }
+});
+interface TokenUnit {
+  file: string;
+  tokens: number;
+}
+
+function tokenUnit(options: TokenUnit): Unit {
+  return { file: options.file, rows: [], tokens: options.tokens, entities: [options.file] };
+}
+
+test("pack: a file's later run goes to the chunk its earlier run went to when that chunk has room", () => {
+  const units = [
+    { file: "c.ts", tokens: 32 }, { file: "f.ts", tokens: 38 }, { file: "d.ts", tokens: 21 }, { file: "f.ts", tokens: 23 },
+    { file: "f.ts", tokens: 40 }, { file: "d.ts", tokens: 27 }, { file: "d.ts", tokens: 39 }, { file: "f.ts", tokens: 46 },
+  ].map(tokenUnit);
+  const chunks = pack(units, { budget: 82 });
+  assert.deepEqual(chunks.map((chunk) => chunk.units.map((unit) => `${unit.file}:${unit.tokens}`)), [
+    ["c.ts:32", "d.ts:21", "d.ts:27"],
+    ["f.ts:38", "f.ts:23"],
+    ["f.ts:40", "d.ts:39"],
+    ["f.ts:46"],
+  ]);
 });

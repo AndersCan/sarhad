@@ -45,10 +45,9 @@ function loadPolicy(file: string | undefined): { ok: true; policy: TierPolicy } 
   return parseTierPolicy(text, { fileName: file });
 }
 
-/** The units' share of the budget: what is left after the chunk's title, instructions and longest tier note. */
-function unitBudget(command: SplitCommand, options: { policy: TierPolicy }): number {
-  const notes = TIERS.map((tier) => estimateTokens(options.policy[tier].note ?? ""));
-  return command.maxTokens - CHUNK_OVERHEAD - estimateTokens(INTRO[command.mode]) - Math.max(...notes);
+/** The units' share of the budget: what is left after the chunk's title and instructions, before any tier note. */
+function unitBudget(command: SplitCommand): number {
+  return command.maxTokens - CHUNK_OVERHEAD - estimateTokens(INTRO[command.mode]);
 }
 
 /** An implement unit also costs its line in the chunk's scope, quotes included. */
@@ -113,8 +112,11 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const loaded = loadPolicy(command.tiers);
   if (!loaded.ok) return { exit: 2, stderr: loaded.message };
   const { policy } = loaded;
-  const budget = unitBudget(command, { policy });
-  if (budget < 50) return { exit: 2, stderr: `--max-tokens ${command.maxTokens} leaves no room for code after the chunk's instructions; use at least ${command.maxTokens - budget + 50}` };
+  const budget = unitBudget(command);
+  const noteTokens = Object.fromEntries(TIERS.map((tier) => [tier, estimateTokens(policy[tier].note ?? "")]));
+  const tightest = budget - Math.max(...Object.values(noteTokens));
+  const least = command.maxTokens - tightest + 50;
+  if (tightest < 50) return { exit: 2, stderr: `--max-tokens ${command.maxTokens} leaves no room for code after the chunk's instructions; use at least ${least}` };
   const reviewed = command.mode === "review" ? reviewBase(repo, { base: command.base }) : undefined;
   if (reviewed && !reviewed.ok) return { exit: 2, stderr: reviewed.message };
   const base = reviewed?.sha;
@@ -125,14 +127,25 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const units = await found(paths.patterns);
   // implement with --path reads every file, so finding nothing means --path matched no file it could split.
   const pathMatchedNone = units.length === 0 && paths.patterns.length > 0 && (command.mode === "implement" || (await found([])).length > 0);
-  const chunks = pack(units, { budget });
+  const chunks = pack(units, { budget, notes: noteTokens });
   const notes = Object.fromEntries(TIERS.flatMap((tier) => (policy[tier].note ? [[tier, policy[tier].note]] : [])));
   const draft: SplitResult = { mode: command.mode, maxTokens: command.maxTokens, ...(base ? { base } : {}), notes, chunks, warnings: [] };
   if (pathMatchedNone) draft.pathMatchedNone = pathMatchedNone;
-  const measured = chunks.map((chunk) => ({ ...chunk, tokens: estimateTokens(renderChunk(chunk, { result: draft })) }));
+  const measured = chunks.map((chunk) => measure(chunk, { result: draft }));
   const result: SplitResult = { ...draft, chunks: measured, warnings: warningsOf(measured, { maxTokens: command.maxTokens }) };
   const files = command.out === undefined ? undefined : writeChunks(result, { repo, out: command.out });
   return { exit: 0, stdout: command.json ? renderJson(result, { files }) : renderText(result) + listFiles(files) };
+}
+
+/** A chunk with the tokens of its file as written, title included: the count it states can change the count. */
+function measure(chunk: Chunk, options: { result: SplitResult }): Chunk {
+  let tokens = chunk.tokens;
+  // A larger count costs as much or more to write, so the steps all run one way and settle within one or two.
+  for (;;) {
+    const written = estimateTokens(renderChunk({ ...chunk, tokens }, options));
+    if (written === tokens) return { ...chunk, tokens };
+    tokens = written;
+  }
 }
 
 function warningsOf(chunks: Chunk[], options: { maxTokens: number }): string[] {
