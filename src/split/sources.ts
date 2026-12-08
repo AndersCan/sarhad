@@ -2,7 +2,7 @@
 import { type Change, diffChanges } from "../diff.ts";
 import { type ConflictRegion, conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
 import { type Entity, extract, supported } from "../entities.ts";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { fileChanges, git, ignored, workingPatch } from "../git.ts";
 import { type Row, type Unit, unitOf } from "./pack.ts";
 import { type TierPolicy, tierOf } from "./tiers.ts";
@@ -178,7 +178,10 @@ interface FileConflictUnitsOptions {
 async function fileConflictUnits(top: string, options: FileConflictUnitsOptions): Promise<Unit[]> {
   const { file, markerSize } = options;
   const absolute = join(top, file);
-  if (!existsSync(absolute)) return [noteUnit(file, "deleted in the working tree on one side: keep it (git add) or remove it (git rm)")];
+  const stat = lstatSync(absolute, { throwIfNoEntry: false });
+  if (!stat) return [noteUnit(file, "deleted in the working tree on one side: keep it (git add) or remove it (git rm)")];
+  // A link is not read through: a link to a file would repeat that file's markers, and a link to a folder or a submodule cannot be read.
+  if (!stat.isFile()) return [noteUnit(file, "unmerged symlink or submodule, no conflict markers: keep one side's target, then git add")];
   const text = readFileSync(absolute, "utf8");
   const regions = conflictRegions(text, { markerSize });
   if (regions.length === 0) return [noteUnit(file, "unmerged, no conflict markers: a delete/modify, mode or binary conflict")];
