@@ -312,3 +312,25 @@ test("conflict: a block names the definitions it touches at its edges", () => {
   // f ends inside the block and g starts inside it; before and after are wholly outside, one above the block and one below.
   assert.deepEqual(names.sort(), ["f", "g"]);
 });
+
+test("conflict: markers sized by an untracked .gitattributes are still found", () => {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-conflict-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  mkdirSync(join(repo, "sub dir"));
+  writeFileSync(join(repo, "sub dir", "a.ts"), "export function a() {\n  return 1;\n}\n");
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  git(repo, { args: ["checkout", "-qb", "side"] });
+  writeFileSync(join(repo, "sub dir", "a.ts"), "export function a() {\n  return 3;\n}\n");
+  git(repo, { args: ["commit", "-qam", "side"] });
+  git(repo, { args: ["checkout", "-q", "main"] });
+  writeFileSync(join(repo, "sub dir", "a.ts"), "export function a() {\n  return 2;\n}\n");
+  git(repo, { args: ["commit", "-qam", "main"] });
+  // Not committed, so HEAD does not have it, but the merge's markers take its size.
+  writeFileSync(join(repo, "sub dir", ".gitattributes"), "*.ts conflict-marker-size=10\n");
+  git(repo, { args: ["merge", "-q", "side"] });
+
+  const units = conflictUnits(repo).filter((unit) => unit.file === "sub dir/a.ts");
+  assert.equal(units.length, 1);
+  assert.notEqual(units[0].lines, undefined);
+});
