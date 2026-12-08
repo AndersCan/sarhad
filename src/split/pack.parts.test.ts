@@ -137,3 +137,18 @@ test("parts: implement on a file with thousands of entities finishes quickly", {
   const middleNames = chunks[49].units.flatMap((unit) => unit.entities);
   assert.deepEqual(chunkScope(chunks[49], { chunks }), { "many.ts": { edit: middleNames } });
 });
+
+test("parts: an entity that starts on the previous entity's last line shares its unit", () => {
+  const spanning = repoWith({ "a.ts": "export function first() {\n  return 1;\n} export function second(input: string, other: number): string {\n  const doubled = input + input;\n  const tripled = doubled + input;\n  return tripled + String(other);\n}\n" });
+  const spanRun = sarhad(["split", "implement", ".", "--max-tokens", "300", "--json"], { cwd: spanning });
+  assert.equal(spanRun.status, 0, spanRun.stderr);
+  const spanResult: JsonReport = JSON.parse(spanRun.stdout);
+  const spanUnits = spanResult.chunks.flatMap((chunk) => chunk.units);
+  assert.deepEqual(spanUnits.map((unit) => unit.entities), [["first", "second"]]);
+  const declared = repoWith({ "a.ts": "export const a = 1; export const b = () => {\n  return a;\n};\n" });
+  const declaredRun = sarhad(["split", "implement", ".", "--max-tokens", "300", "--json"], { cwd: declared });
+  assert.equal(declaredRun.status, 0, declaredRun.stderr);
+  const declaredResult: JsonReport = JSON.parse(declaredRun.stdout);
+  const declaredUnits = declaredResult.chunks.flatMap((chunk) => chunk.units);
+  assert.deepEqual(declaredUnits.map((unit) => unit.entities), [["a", "b"]]);
+});
