@@ -326,3 +326,17 @@ test("cli: a reader that closes the pipe early gets no stack trace", { timeout: 
   assert.doesNotMatch(stderr, /EPIPE|Error/);
   assert.equal(code, 0, stderr);
 });
+
+test("cli: a bare repository or a .git folder is refused with what to give instead", () => {
+  const root = mkdtempSync(join(tmpdir(), "sarhad-bare-"));
+  const repo = repoWith({ "a.ts": "export const a = 1;\n" });
+  git(root, { args: ["clone", "-q", "--bare", repo, join(root, "bare.git")] });
+  git(root, { args: ["init", "-q", "--bare", join(root, "empty.git")] });
+
+  const refused = [join(root, "bare.git"), join(repo, ".git"), join(root, "empty.git")];
+  for (const path of refused) {
+    const run = sarhad(root, { args: ["split", "conflict", path, "--max-tokens", "2000"] });
+    assert.equal(run.status, 2, run.stderr);
+    assert.match(run.stderr, /is a bare repository or a \.git folder, not a work tree/);
+  }
+});
