@@ -59,3 +59,44 @@ test("review: a hunk is not named by a deleted entity it does not touch", async 
   const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
   assert.deepEqual(units.map((unit) => unit.entities), [["f"], ["gone"]]);
 });
+
+test("review: a declaration exported by an export list or a shared export const is exported", async () => {
+  const repo = repoWith({
+    "a.ts": "function listed(a: number): number {\n  return a;\n}\nexport { listed };\n",
+    "b.ts": "export const p: number = 1, q: number = 2;\n",
+    "c.ts": "function unlisted(a: number): number {\n  return a;\n}\nexport { other as listed };\n",
+    "d.ts": "function reexported(a: number): number {\n  return a;\n}\nexport { reexported } from \"./other\";\n",
+  });
+  write(repo, {
+    "a.ts": 'function listed(a: string): number {\n  return 0;\n}\nexport { listed };\n',
+    "b.ts": 'export const p: string = "1", q: number = 2;\n',
+    "c.ts": "function unlisted(a: string): number {\n  return 0;\n}\nexport { other as listed };\n",
+    "d.ts": 'function reexported(a: string): number {\n  return 0;\n}\nexport { reexported } from "./other";\n',
+  });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ file: unit.file, tier: unit.tier, why: unit.why })), [
+    { file: "a.ts", tier: "high", why: "listed: exported, declaration changed" },
+    { file: "b.ts", tier: "high", why: "p: exported, declaration changed" },
+    { file: "c.ts", tier: "mid", why: "code changed" },
+    { file: "d.ts", tier: "mid", why: "code changed" },
+  ]);
+});
+
+test("review: an exported class member, a plain export, and undeclared-export declarators are tiered by export", async () => {
+  const repo = repoWith({
+    "e.ts": "export function e(a: number): number {\n  return a;\n}\n",
+    "k.ts": "export class K {\n  m(a: number): number {\n    return a;\n  }\n}\n",
+    "r.ts": "const r: number = 1, s: number = 2;\n",
+  });
+  write(repo, {
+    "e.ts": "export function e(a: string): number {\n  return 0;\n}\n",
+    "k.ts": "export class K {\n  m(a: string): number {\n    return 0;\n  }\n}\n",
+    "r.ts": 'const r: string = "1", s: number = 2;\n',
+  });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ file: unit.file, tier: unit.tier, why: unit.why })), [
+    { file: "e.ts", tier: "high", why: "e: exported, declaration changed" },
+    { file: "k.ts", tier: "high", why: "K::m: exported, declaration changed" },
+    { file: "r.ts", tier: "mid", why: "code changed" },
+  ]);
+});
