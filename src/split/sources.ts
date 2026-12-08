@@ -131,7 +131,10 @@ function unmergedFiles(repo: string): string[] {
   return uniqueNames(entries.map((entry) => entry.slice(entry.indexOf("\t") + 1)));
 }
 
-/** Each file's `conflict-marker-size` attribute, the length git gives its conflict markers; a file left out has the default. */
+/**
+ * Each file's `conflict-marker-size` attribute in HEAD, the length git gives its conflict markers; a file left out has the default.
+ * HEAD and not the working tree: a merge may have changed the attribute there, but the markers keep the old one.
+ */
 interface MarkerSizesOptions {
   files: string[];
 }
@@ -141,7 +144,7 @@ function markerSizes(top: string, options: MarkerSizesOptions): Map<string, numb
   const sizes = new Map<string, number>();
   if (files.length === 0) return sizes;
   const paths = files.join("\0");
-  const fields = git(top, ["check-attr", "-z", "--stdin", "conflict-marker-size"], { input: `${paths}\0` }).split("\0");
+  const fields = git(top, ["check-attr", "--source=HEAD", "-z", "--stdin", "conflict-marker-size"], { input: `${paths}\0` }).split("\0");
   for (let index = 0; index + 2 < fields.length; index += 3) {
     const size = Number.parseInt(fields[index + 2], 10);
     // Like git, a value that is not a positive number (`unspecified`, `set`, `0`) keeps the default.
