@@ -1,4 +1,5 @@
-import { cutUnit, unitOf } from "./pack.ts";
+import { type Chunk, cutUnit, type Unit, unitOf } from "./pack.ts";
+import { chunkScope } from "./render.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { EMPTY_POLICY } from "./tiers.ts";
@@ -108,4 +109,31 @@ test("parts: an entity whose separate hunks land in different chunks gets a WARN
   assert.equal(count, 2, `${count} chunks`);
   const warnings = result.warnings.join("; ");
   assert.ok(result.warnings.includes("a in f.ts is spread over chunks 1, 2"), `warnings: ${warnings}`);
+});
+
+test("parts: implement on a file with thousands of entities finishes quickly", { timeout: 10_000 }, () => {
+  const units: Unit[] = Array.from({ length: 3000 }, (_, index) => {
+    const line = index + 1;
+    const name = `f${line}`;
+    return { file: "many.ts", rows: [{ text: `export function ${name}() {}`, line }], entities: [name], tokens: 10 };
+  });
+  const chunks: Chunk[] = Array.from({ length: 100 }, (_, index) => ({
+    id: index + 1,
+    tokens: 300,
+    units: units.slice(index * 30, index * 30 + 30),
+  }));
+  const start = performance.now();
+  for (let pass = 0; pass < 3; pass++) {
+    for (const chunk of chunks) {
+      chunkScope(chunk, { chunks });
+      // The running total is checked after each call, so a slow version fails at once rather than after minutes.
+      const spent = performance.now() - start;
+      const spentMs = Math.round(spent);
+      assert.ok(spent < 1000, `${spentMs} ms so far`);
+    }
+  }
+  const firstNames = chunks[0].units.flatMap((unit) => unit.entities);
+  assert.deepEqual(chunkScope(chunks[0], { chunks }), { "many.ts": { edit: firstNames, add: true } });
+  const middleNames = chunks[49].units.flatMap((unit) => unit.entities);
+  assert.deepEqual(chunkScope(chunks[49], { chunks }), { "many.ts": { edit: middleNames } });
 });
