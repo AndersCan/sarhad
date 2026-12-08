@@ -31,11 +31,11 @@ test("chunkScope: a file held only by this chunk is any", () => {
 });
 
 test("chunkScope: a file spread over two chunks gives the first add and edit, the second edit only", () => {
-  const first = chunk(1, [unit({ file: "src/a.ts", entities: ["one"], part: { index: 1, count: 2 } })]);
-  const second = chunk(2, [unit({ file: "src/a.ts", entities: ["two"], part: { index: 2, count: 2 } })]);
+  const first = chunk(1, [unit({ file: "src/a.ts", entities: ["one"] })]);
+  const second = chunk(2, [unit({ file: "src/a.ts", entities: ["two"] })]);
   const chunks = [first, second];
   assert.deepEqual(chunkScope(first, { chunks }), { "src/a.ts": { edit: ["one"], add: true } });
-  assert.deepEqual(chunkScope(second, { chunks }), {});
+  assert.deepEqual(chunkScope(second, { chunks }), { "src/a.ts": { edit: ["two"] } });
 });
 
 test("chunkScope: an entity whose part index is 2 is not in an edit list", () => {

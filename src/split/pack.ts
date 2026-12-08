@@ -17,6 +17,8 @@ export interface Unit {
   tier?: Tier;
   why?: string;
   part?: { index: number; count: number };
+  /** File lines of each named entity, so a part can name only the ones it shows; an entity with none stays on every part. */
+  spans?: Record<string, { start: number; end: number }>;
 }
 
 export interface Chunk {
@@ -43,9 +45,13 @@ export function unitOf(parts: Omit<Unit, "tokens">): Unit {
 
 /** First and last file line a unit shows, or undefined when it shows none (a binary file, a pure deletion). */
 export function lineRange(unit: Pick<Unit, "rows">): { start: number; end: number } | undefined {
-  const lines = unit.rows.flatMap((row) => (row.line === undefined ? [] : [row.line]));
-  if (lines.length === 0) return undefined;
-  return { start: Math.min(...lines), end: Math.max(...lines) };
+  // A loop, not Math.min(...lines): spreading a generated file's hundreds of thousands of lines overflows the stack.
+  let range: { start: number; end: number } | undefined;
+  for (const { line } of unit.rows) {
+    if (line === undefined) continue;
+    range = range ? { start: Math.min(range.start, line), end: Math.max(range.end, line) } : { start: line, end: line };
+  }
+  return range;
 }
 
 /** Cuts a unit over the budget into consecutive parts by rows; a single row over the budget stays one part. */
@@ -67,7 +73,21 @@ export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
     running += cost;
   }
   if (current.length > 0) groups.push(current);
-  return groups.map((rows, index) => ({ ...unitOf({ ...unit, rows }), part: { index: index + 1, count: groups.length } }));
+  return groups.map((rows, index) => {
+    const entities = entitiesShown(unit, { rows });
+    return { ...unitOf({ ...unit, rows, entities }), part: { index: index + 1, count: groups.length } };
+  });
+}
+
+/** The unit's entities a part of it shows: each whose span meets the part's lines, and each with no span. */
+function entitiesShown(unit: Unit, options: { rows: Row[] }): string[] {
+  const range = lineRange(options);
+  const { spans } = unit;
+  if (!range || !spans) return unit.entities;
+  return unit.entities.filter((name) => {
+    const span = spans[name];
+    return span === undefined || (span.start <= range.end && range.start <= span.end);
+  });
 }
 
 const TIER_ORDER: (Tier | undefined)[] = ["high", "mid", "low", undefined];

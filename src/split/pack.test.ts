@@ -104,3 +104,17 @@ test("every chunk's tokens is the sum of its units and within budget, and ids ru
     assert.ok(chunk.tokens <= budget, `chunk ${chunk.id} tokens ${chunk.tokens} over ${budget}`);
   });
 });
+
+test("lineRange: a unit of 300k rows does not overflow the stack", () => {
+  const rows = Array.from({ length: 300_000 }, (_, index) => ({ text: "x", line: index + 1 }));
+  assert.deepEqual(lineRange({ rows }), { start: 1, end: 300_000 });
+});
+
+test("cutUnit: a part names only the entities whose lines it shows", () => {
+  const rows = Array.from({ length: 40 }, (_, index) => ({ text: `line ${index + 1} with some words in it`, line: index + 1 }));
+  const unit = unitOf({ file: "a.ts", rows, entities: ["early", "late", "gone"], spans: { early: { start: 1, end: 5 }, late: { start: 36, end: 40 } } });
+  const parts = cutUnit(unit, { budget: Math.ceil(unit.tokens / 2) + 20 });
+  assert.ok(parts.length >= 2);
+  assert.deepEqual(parts[0].entities, ["early", "gone"]);
+  assert.deepEqual(parts.at(-1)!.entities, ["late", "gone"]);
+});

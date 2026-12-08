@@ -186,3 +186,15 @@ test("conflictRegions: unclosed block runs to the last line", () => {
 test("conflictRegions: no markers gives no regions", () => {
   assert.deepEqual(conflictRegions("plain\ntext\n"), []);
 });
+
+test("parsePatch: a path with a space loses the tab git ends its ---/+++ lines with", () => {
+  const text = ["diff --git a/my file.txt b/my file.txt", "index 1..2 100644", "--- a/my file.txt\t", "+++ b/my file.txt\t", "@@ -1 +1 @@", "-a", "+b", ""].join("\n");
+  const [patch] = parsePatch(text);
+  assert.equal(patch.file, "my file.txt");
+  assert.equal(patch.oldFile, undefined);
+});
+
+test("parsePatch: an empty new file has no hunks and status added", () => {
+  const [patch] = parsePatch(["diff --git a/empty.txt b/empty.txt", "new file mode 100644", "index 0000000..e69de29", ""].join("\n"));
+  assert.deepEqual(patch, { file: "empty.txt", binary: false, status: "added", hunks: [] });
+});

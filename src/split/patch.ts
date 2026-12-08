@@ -13,6 +13,7 @@ export interface FilePatch {
   file: string;
   oldFile?: string;
   binary: boolean;
+  status?: "added" | "deleted";
   hunks: Hunk[];
 }
 
@@ -46,6 +47,11 @@ function unquote(path: string): string {
 /** `a/x` or `b/x` as git prints it, without the prefix. */
 function stripPrefix(path: string): string {
   return unquote(path).replace(/^[ab]\//, "");
+}
+
+/** The path of a ---/+++ line: git ends it with a tab when the path holds a space. */
+function markerPath(line: string): string {
+  return stripPrefix(line.slice(4).replace(/\t$/, ""));
 }
 
 /** Both paths of a `diff --git a/x b/y` line; used when no ---/+++ line names them (binary, mode-only, empty). */
@@ -106,9 +112,11 @@ export function parsePatch(text: string): FilePatch[] {
 function metadata(patch: FilePatch, line: string): void {
   if (line.startsWith("rename from ")) patch.oldFile = unquote(line.slice("rename from ".length));
   else if (line.startsWith("rename to ")) patch.file = unquote(line.slice("rename to ".length));
-  else if (line.startsWith("+++ ") && line !== "+++ /dev/null") patch.file = stripPrefix(line.slice(4));
+  else if (line.startsWith("new file mode ")) patch.status = "added";
+  else if (line.startsWith("deleted file mode ")) patch.status = "deleted";
+  else if (line.startsWith("+++ ") && line !== "+++ /dev/null") patch.file = markerPath(line);
   else if (line.startsWith("--- ") && line !== "--- /dev/null") {
-    const old = stripPrefix(line.slice(4));
+    const old = markerPath(line);
     if (old !== patch.file) patch.oldFile = old;
   } else if (line.startsWith("Binary files ") || line === "GIT binary patch") patch.binary = true;
 }

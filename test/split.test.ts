@@ -81,6 +81,7 @@ test("split review: tiers first, every chunk within budget, untracked files incl
     "src/api.ts": "export function parse(text: string, strict: boolean): string {\n  return strict ? text : text.trim();\n}\n\nfunction helper(n: number) {\n  return n + 2;\n}\n",
     "src/many.ts": functions("g", 30),
     "src/new.ts": "export const created = 1;\n",
+    "empty.txt": "",
     "README.md": "# demo\n\nMore words.\n",
   });
   const result = report(sarhad(["split", "review", "--max-tokens", "600", "--json"], repo));
@@ -98,6 +99,12 @@ test("split review: tiers first, every chunk within budget, untracked files incl
   assert.match(parse?.why ?? "", /parse: exported, declaration changed/);
   assert.ok(units.some((unit) => unit.file === "src/new.ts"), "untracked file is reviewed");
   assert.ok(units.some((unit) => unit.file === "README.md"));
+  const text = sarhad(["split", "review", "--max-tokens", "600"], repo).stdout;
+  assert.match(text, /^  empty\.txt  ~\d+  \(/m);
+  const out = mkdtempSync(join(tmpdir(), "sarhad-split-out-"));
+  sarhad(["split", "review", "--max-tokens", "600", "--out", out], repo);
+  const written = readdirSync(out).map((name) => readFileSync(join(out, name), "utf8")).join("\n");
+  assert.match(written, /## empty\.txt\n\n```diff\nnew empty file\n```/);
 });
 
 test("split review --tiers: a path forces the tier, the note travels with the chunk, --out writes files within budget", () => {

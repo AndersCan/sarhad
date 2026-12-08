@@ -5,7 +5,7 @@ import { diffChanges, type Change } from "../diff.ts";
 import { extract, supported } from "../entities.ts";
 import { fileChanges, git, ignored, workingPatch } from "../git.ts";
 import { type Row, type Unit, unitOf } from "./pack.ts";
-import { conflictRegions, type Hunk, parsePatch } from "./patch.ts";
+import { conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
 import { type TierPolicy, tierOf } from "./tiers.ts";
 
 /** Lines shown around a conflict block, so the agent sees what it joins. */
@@ -59,7 +59,7 @@ export async function reviewUnits(repo: string, options: ReviewOptions): Promise
   for (const patch of patches) {
     const ofFile = changes.filter((change) => change.file === patch.file);
     if (patch.binary || patch.hunks.length === 0) {
-      const what = patch.binary ? "binary file changed" : patch.oldFile ? `renamed from ${patch.oldFile}, content unchanged` : "mode changed";
+      const what = noHunkNote(patch);
       const rows = [{ text: what }];
       const tiered = tierOf({ file: patch.file, changes: ofFile }, options);
       units.push(unitOf({ file: patch.file, rows, entities: entityNames(ofFile), ...tiered }));
@@ -68,10 +68,26 @@ export async function reviewUnits(repo: string, options: ReviewOptions): Promise
     for (const hunk of patch.hunks) {
       const touched = ofFile.filter((change) => overlaps(change, hunk));
       const tiered = tierOf({ file: patch.file, changes: touched }, options);
-      units.push(unitOf({ file: patch.file, rows: hunk.rows, entities: entityNames(touched), ...tiered }));
+      units.push(unitOf({ file: patch.file, rows: hunk.rows, entities: entityNames(touched), spans: spansOf(touched), ...tiered }));
     }
   }
   return units;
+}
+
+/** What changed in a file whose diff has no hunks. */
+function noHunkNote(patch: FilePatch): string {
+  if (patch.binary) return "binary file changed";
+  if (patch.status === "added") return "new empty file";
+  if (patch.status === "deleted") return "empty file deleted";
+  if (patch.oldFile) return `renamed from ${patch.oldFile}, content unchanged`;
+  return "mode changed";
+}
+
+/** Where each changed entity sits in the new file; a deleted one has no place there. */
+function spansOf(changes: Change[]): Record<string, { start: number; end: number }> {
+  const spans: Record<string, { start: number; end: number }> = {};
+  for (const change of changes) if (change.after) spans[change.path] = { start: change.after.startLine, end: change.after.endLine };
+  return spans;
 }
 
 function entityNames(changes: Change[]): string[] {
