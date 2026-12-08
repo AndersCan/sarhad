@@ -146,19 +146,21 @@ function unmergedFiles(repo: string): UnmergedFile[] {
 }
 
 /**
- * Each file's `conflict-marker-size` attribute in HEAD, the length git gives its conflict markers; a file left out has the default.
- * HEAD and not the working tree: a merge may have changed the attribute there, but the markers keep the old one.
+ * Each file's `conflict-marker-size` attribute, the length git gives its conflict markers; a file left out has the default.
+ * `source` names the tree to read it from, and the working tree when it is left out.
  */
 interface MarkerSizesOptions {
   files: string[];
+  source?: string;
 }
 
 function markerSizes(top: string, options: MarkerSizesOptions): Map<string, number> {
-  const { files } = options;
+  const { files, source } = options;
   const sizes = new Map<string, number>();
   if (files.length === 0) return sizes;
   const paths = files.join("\0");
-  const fields = git(top, ["check-attr", "--source=HEAD", "-z", "--stdin", "conflict-marker-size"], { input: `${paths}\0` }).split("\0");
+  const from = source === undefined ? [] : [`--source=${source}`];
+  const fields = git(top, ["check-attr", ...from, "-z", "--stdin", "conflict-marker-size"], { input: `${paths}\0` }).split("\0");
   for (let index = 0; index + 2 < fields.length; index += 3) {
     const size = Number.parseInt(fields[index + 2], 10);
     // Like git, a value that is not a positive number (`unspecified`, `set`, `0`) keeps the default.
@@ -182,8 +184,11 @@ function withoutMarkers(text: string, options: WithoutMarkersOptions): string {
 export async function conflictUnits(repo: string, options: Selection): Promise<Unit[]> {
   const top = topOf(repo);
   const unmerged = unmergedFiles(repo).filter((entry) => selected(entry.path, options));
-  const sizes = markerSizes(top, { files: unmerged.map((entry) => entry.path) });
-  const perFile = await Promise.all(unmerged.map((entry) => fileConflictUnits(top, { file: entry.path, stages: entry.stages, markerSize: sizes.get(entry.path) })));
+  const paths = unmerged.map((entry) => entry.path);
+  // Git writes the markers with the attribute HEAD had; the working tree's size is the fallback for a .gitattributes HEAD does not have.
+  const headSizes = markerSizes(top, { files: paths, source: "HEAD" });
+  const sizes = markerSizes(top, { files: paths });
+  const perFile = await Promise.all(unmerged.map((entry) => fileConflictUnits(top, { file: entry.path, stages: entry.stages, headMarkerSize: headSizes.get(entry.path), markerSize: sizes.get(entry.path) })));
   return perFile.flat();
 }
 
@@ -205,11 +210,12 @@ function stageNote(stages: number[]): string | undefined {
 interface FileConflictUnitsOptions {
   file: string;
   stages: number[];
+  headMarkerSize: number | undefined;
   markerSize: number | undefined;
 }
 
 async function fileConflictUnits(top: string, options: FileConflictUnitsOptions): Promise<Unit[]> {
-  const { file, stages, markerSize } = options;
+  const { file, stages, headMarkerSize, markerSize } = options;
   const fromStages = stageNote(stages);
   if (fromStages !== undefined) return [noteUnit(file, fromStages)];
   const absolute = join(top, file);
@@ -218,7 +224,8 @@ async function fileConflictUnits(top: string, options: FileConflictUnitsOptions)
   // A link is not read through: a link to a file would repeat that file's markers, and a link to a folder or a submodule cannot be read.
   if (!stat.isFile()) return [noteUnit(file, "unmerged symlink or submodule, no conflict markers: keep one side's target, then git add")];
   const text = readFileSync(absolute, "utf8");
-  const regions = conflictRegions(text, { markerSize });
+  const fromHead = conflictRegions(text, { markerSize: headMarkerSize });
+  const regions = fromHead.length > 0 ? fromHead : conflictRegions(text, { markerSize });
   if (regions.length === 0) return [noteUnit(file, "unmerged, no conflict markers: a delete/modify, mode or binary conflict")];
   const lines = linesOf(text);
   const tops = ((await extract(file, withoutMarkers(text, { regions }))) ?? []).filter((entity) => entity.parent === null && entity.path !== "<top-level>");
