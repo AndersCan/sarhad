@@ -90,6 +90,14 @@ test("renderChunk: an implement chunk tells the agent to change only its scope a
   assert.match(out, /```yaml\n\{\}\n```/);
 });
 
+test("chunkScope: an entity whose rows sit only in a later part is edited by the chunk holding that part", () => {
+  const first = chunk(1, [unit({ file: "src/a.ts", entities: ["a"], part: { index: 1, count: 2 } })]);
+  const second = chunk(2, [unit({ file: "src/a.ts", entities: ["b"], part: { index: 2, count: 2 } })]);
+  const chunks = [first, second];
+  assert.deepEqual(chunkScope(first, { chunks }), { "src/a.ts": { edit: ["a"], add: true } });
+  assert.deepEqual(chunkScope(second, { chunks }), { "src/a.ts": { edit: ["b"] } });
+});
+
 test("scopeYaml: parses back to the same object and quotes <top-level>", () => {
   const scope: Record<string, ScopeRule> = {
     "src/a.ts": "any",

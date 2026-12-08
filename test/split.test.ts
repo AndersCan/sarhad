@@ -160,6 +160,15 @@ test("split: a budget with no room for code is a usage error", () => {
   assert.match(run.stderr, /leaves no room for code/);
 });
 
+test("split review --tiers: a tier note that leaves no room for code is a usage error", () => {
+  const note = Array.from({ length: 300 }, () => "word").join(" ");
+  const repo = repoWith({ "src/util.ts": "export const a = 1;\n" });
+  write(repo, { "tiers.yaml": `high:\n  paths: ["src/auth/**"]\n  note: ${note}\n` });
+  const run = sarhad(["split", "review", "--max-tokens", "400", "--tiers", "tiers.yaml", "--path", "src/**"], repo);
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /leaves no room for code/);
+});
+
 test("split conflict: one unit per conflict block, named by the entities it sits in", () => {
   const repo = repoWith({ "x.ts": "export function a() {\n  return 1;\n}\n\nexport function b() {\n  return 2;\n}\n", "n.txt": "base\n" });
   git(repo, ["checkout", "-qb", "other"]);

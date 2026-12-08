@@ -124,6 +124,13 @@ test("cutUnit: a unit with no rows over the budget is kept, not dropped", () => 
   assert.deepEqual(cutUnit(unit, { budget: 10 }), [unit]);
 });
 
+test("cutUnit: one row over the budget is kept as the whole unit, with no part field", () => {
+  const unit: Unit = { file: "long.ts", rows: [{ text: "+".repeat(400), line: 1 }], tokens: 200, entities: ["f"] };
+  const [only] = cutUnit(unit, { budget: 20 });
+  assert.deepEqual(only, unit);
+  assert.equal("part" in only, false);
+});
+
 test("cutUnit: cost added on top of rows and heading carries to every part", () => {
   const rows = Array.from({ length: 40 }, (_, index) => ({ text: `line ${index + 1} with some words in it`, line: index + 1 }));
   const plain = unitOf({ file: "a.ts", rows, entities: ["a"] });
