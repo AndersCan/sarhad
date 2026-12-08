@@ -46,6 +46,8 @@ function preflight(input: string): string {
     const detail = firstLine || `exit ${inside.status}`;
     throw new Error(`git: ${detail}`);
   }
+  // Inside a bare repository or a .git folder git exits 0 and prints "false".
+  if (inside.stdout.trim() !== "true") throw new Error(`${abs} is a bare repository or a .git folder, not a work tree: give the folder that holds the checked-out files`);
   if (!gitOk(["rev-parse", "--verify", "-q", "HEAD"])) throw new Error(`${abs} has no commits; make the first commit, then run sarhad start`);
   return abs;
 }
