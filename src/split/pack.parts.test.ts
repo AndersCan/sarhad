@@ -92,3 +92,20 @@ test("parts: a part that holds only the last row removing an entity still names 
   const names = last.entities.join(", ");
   assert.ok(last.entities.includes("two"), `part names ${names}`);
 });
+
+test("parts: an entity whose separate hunks land in different chunks gets a WARN", () => {
+  const body = Array.from({ length: 60 }, (_, index) => `  const v${index} = p${index} * 2 + ${index};`);
+  const original = [`export function a(x: number): number {`, ...body, `  return x;`, `}`, ""].join("\n");
+  const repo = repoWith({ "f.ts": original });
+  const edited = [...body];
+  edited[1] = `  const v1 = q1 * 2 + 1;`;
+  edited[54] = `  const v54 = q54 * 2 + 54;`;
+  write(repo, { "f.ts": [`export function a(x: number): number {`, ...edited, `  return x;`, `}`, ""].join("\n") });
+  const run = sarhad(["split", "review", "--max-tokens", "300", "--json"], { cwd: repo });
+  assert.equal(run.status, 0, run.stderr);
+  const result: JsonReport = JSON.parse(run.stdout);
+  const count = result.chunks.length;
+  assert.equal(count, 2, `${count} chunks`);
+  const warnings = result.warnings.join("; ");
+  assert.ok(result.warnings.includes("a in f.ts is spread over chunks 1, 2"), `warnings: ${warnings}`);
+});
