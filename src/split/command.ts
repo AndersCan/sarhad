@@ -4,7 +4,7 @@ import { CHUNK_OVERHEAD, type Chunk, pack, type Unit } from "./pack.ts";
 import { chunkFileName, chunkScope, INTRO, renderChunk, scopeYaml, renderJson, renderText, type SplitMode, type SplitResult, splitEntityWarnings } from "./render.ts";
 import { conflictUnits, implementUnits, reviewUnits } from "./sources.ts";
 import { EMPTY_POLICY, parseTierPolicy, TIERS, type TierPolicy } from "./tiers.ts";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { estimateTokens } from "./tokens.ts";
 import { git } from "../git.ts";
 import { globRe } from "../scopes.ts";
@@ -109,6 +109,19 @@ function notChunkFileOf(repo: string, options: NotChunkOptions): (file: string) 
   };
 }
 
+/** Whether something exists at `path` and it is not a folder. */
+function isFileAt(path: string): boolean {
+  return existsSync(path) && !statSync(path).isDirectory();
+}
+
+/** Why a write failed because the folder refuses it, in words; undefined for any other failure. */
+function unwritableReason(error: unknown): string | undefined {
+  if (!(error instanceof Error) || !("code" in error)) return undefined;
+  if (error.code === "EROFS") return "read-only file system";
+  if (error.code === "EACCES" || error.code === "EPERM") return "permission denied";
+  return undefined;
+}
+
 /** Runs a split in `repo` (already checked to be a git work tree). */
 export async function split(command: SplitCommand, options: { repo: string }): Promise<SplitOutcome> {
   const { repo } = options;
@@ -122,6 +135,7 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const tightest = budget - Math.max(...Object.values(noteTokens));
   const least = command.maxTokens - tightest + 50;
   if (tightest < 50) return { exit: 2, stderr: `--max-tokens ${command.maxTokens} leaves no room for code after the chunk's instructions; use at least ${least}` };
+  if (command.out !== undefined && isFileAt(command.out)) return { exit: 2, stderr: `--out ${command.out} is a file; give a folder` };
   const reviewed = command.mode === "review" ? reviewBase(repo, { base: command.base }) : undefined;
   if (reviewed && !reviewed.ok) return { exit: 2, stderr: reviewed.message };
   const base = reviewed?.sha;
@@ -144,7 +158,16 @@ export async function split(command: SplitCommand, options: { repo: string }): P
     const clash = trackedWriteOf(result, { tracked: outTracked, out: command.out });
     if (clash) return { exit: 2, stderr: `--out ${command.out}: ${clash} is tracked by git; choose a folder without tracked chunk files` };
   }
-  const files = command.out === undefined ? undefined : writeChunks(result, { tracked: outTracked, out: command.out });
+  let files: Map<number, string> | undefined;
+  if (command.out !== undefined) {
+    try {
+      files = writeChunks(result, { tracked: outTracked, out: command.out });
+    } catch (error: unknown) {
+      const reason = unwritableReason(error);
+      if (reason === undefined) throw error;
+      return { exit: 2, stderr: `--out ${command.out}: cannot write there (${reason})` };
+    }
+  }
   return { exit: 0, stdout: command.json ? renderJson(result, { files }) : renderText(result) + listFiles(files) };
 }
 
