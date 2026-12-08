@@ -134,14 +134,13 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
   const rest = leaves(tree.rootNode, { keep: spec.suppression }).filter((t) => !tops.some((o) => t.startIndex >= o.startIndex && t.endIndex <= o.endIndex));
   if (rest.length) {
     const toks = rest.map((t) => t.text).join("\u0001");
-    const lines = [...new Set(rest.map((t) => t.startPosition.row))];
+    // Every row a top-level token spans, not only where it starts or ends: a multi-line string is one token.
     const codeRows = new Set<number>();
-    for (const t of rest) codeRows.add(t.startPosition.row).add(t.endPosition.row);
-    const codeLines: number[] = [];
-    for (const row of [...codeRows].sort((a, b) => a - b)) codeLines.push(row + 1);
+    for (const t of rest) for (let row = t.startPosition.row; row <= t.endPosition.row; row++) codeRows.add(row);
+    const rows = [...codeRows].sort((a, b) => a - b);
     out.push({ path: "<top-level>", name: "<top-level>", kind: "module", parent: null, exported: false,
-      text: lines.map((r) => text.split("\n")[r]).join("\n"), startLine: lines[0] + 1, endLine: lines.at(-1)! + 1,
-      lines: codeLines,
+      text: rows.map((r) => text.split("\n")[r]).join("\n"), startLine: rows[0] + 1, endLine: rows[rows.length - 1] + 1,
+      lines: rows.map((r) => r + 1),
       tokens: h(toks), shape: h(toks), header: "", suppressions: suppressionsOf(rest) });
   }
   return out;

@@ -9,6 +9,9 @@
   declarators in `export const a = 1, b = 2`, now counts as exported:
   `split review` tiers a change to its declaration `high`, and `check` marks it
   as a signature change (`!`).
+- `check` and `split review` now see an edit inside a multi-line string or
+  template literal outside every definition (a `<top-level>` change); `check`
+  used to miss it, so such an edit outside every scope is now CREEP.
 - A file moved with `mv` outside every scope is now CREEP: `check` exits 1
   (it used to report clean). A pure rename with no edits is a `moved` row.
 - With `diff.relative=true` in git config, a repo given as a subdirectory now
