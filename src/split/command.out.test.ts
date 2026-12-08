@@ -1,0 +1,128 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+import { tmpdir } from "node:os";
+
+const CLI = fileURLToPath(new URL("../cli.ts", import.meta.url));
+
+interface SarhadOptions {
+  args: string[];
+}
+
+function sarhad(cwd: string, options: SarhadOptions) {
+  return spawnSync(process.execPath, [CLI, ...options.args], { encoding: "utf8", cwd, timeout: 60_000 });
+}
+
+interface GitOptions {
+  args: string[];
+}
+
+function git(cwd: string, options: GitOptions) {
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const run = spawnSync("git", options.args, { cwd, encoding: "utf8", timeout: 60_000, env });
+  return run.stdout.trim();
+}
+
+function repoWith(files: Record<string, string>): string {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-split-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  write(repo, files);
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  return repo;
+}
+
+function write(repo: string, files: Record<string, string>): void {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(repo, path, ".."), { recursive: true });
+    writeFileSync(join(repo, path), text);
+  }
+}
+
+interface SplitReport {
+  chunks: { units: { file: string }[] }[];
+}
+
+interface ReviewOptions {
+  args: string[];
+}
+
+/** The files a `split review --json` run reviews, with the extra arguments given. */
+function reviewedFiles(repo: string, options: ReviewOptions): Set<string> {
+  const run = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--json", ...options.args] });
+  assert.equal(run.status, 0, run.stderr);
+  const report: SplitReport = JSON.parse(run.stdout);
+  return new Set(report.chunks.flatMap((chunk) => chunk.units.map((unit) => unit.file)));
+}
+
+test("out: a tracked chunk file in --out is reviewed and never overwritten", () => {
+  const repo = repoWith({
+    "docs/chunk-01.md": "# my notes\n",
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  write(repo, {
+    "docs/chunk-01.md": "# my notes, edited and not yet committed\n",
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+  });
+
+  assert.ok(reviewedFiles(repo, { args: [] }).has("docs/chunk-01.md"), "the tracked chunk file is reviewed");
+
+  const refused = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "docs"] });
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.equal(refused.stdout, "");
+  assert.match(refused.stderr, /--out docs: chunk-01\.md is tracked by git; choose a folder without tracked chunk files/);
+  assert.equal(readFileSync(join(repo, "docs/chunk-01.md"), "utf8"), "# my notes, edited and not yet committed\n");
+});
+
+test("out: an untracked chunk file in --out is a run's own output and left out of the review", () => {
+  const repo = repoWith({
+    "docs/notes.md": "# notes\n",
+    "guide/chunk-02.md": "# guide\n",
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  write(repo, {
+    "docs/notes.md": "# notes, edited\n",
+    "guide/chunk-02.md": "# guide, edited\n",
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+    "docs/chunk-01.md": "# left by an earlier run\n",
+    "docs/draft.md": "# a new note, not a chunk\n",
+  });
+
+  const reviewed = reviewedFiles(repo, { args: ["--out", "docs"] });
+  assert.deepEqual([...reviewed].sort(), ["docs/draft.md", "docs/notes.md", "f.ts", "guide/chunk-02.md"]);
+});
+
+test("out: an untracked chunk file at the repo root is left out when --out is the root", () => {
+  const repo = repoWith({
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  write(repo, {
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+    "chunk-01.md": "# left by an earlier run\n",
+  });
+
+  const reviewed = reviewedFiles(repo, { args: ["--out", "."] });
+  assert.deepEqual([...reviewed].sort(), ["f.ts"]);
+});
+
+test("out: a tracked chunk-NN.yaml refuses only in implement mode", () => {
+  const repo = repoWith({
+    "docs/chunk-01.yaml": "scopes: {}\n",
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  write(repo, {
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+  });
+
+  const implement = sarhad(repo, { args: ["split", "implement", "--max-tokens", "500", "--out", "docs"] });
+  assert.equal(implement.status, 2, implement.stderr);
+  assert.equal(implement.stdout, "");
+  assert.match(implement.stderr, /--out docs: chunk-01\.yaml is tracked by git/);
+
+  const review = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "docs"] });
+  assert.equal(review.status, 0, review.stderr);
+  assert.equal(readFileSync(join(repo, "docs/chunk-01.yaml"), "utf8"), "scopes: {}\n");
+});
