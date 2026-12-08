@@ -90,18 +90,23 @@ function reviewBase(repo: string, options: ReviewBaseOptions): { ok: true; sha: 
 /** The files `--out` writes; a run removes those a run before left. */
 const CHUNK_FILE = /^chunk-\d+\.(md|yaml)$/;
 
-/** Whether a repo path is kept: not a chunk file in `--out`, when that is inside the repo, so a rerun does not split its own output. */
+/** Whether a repo path is kept: not an untracked chunk file in `--out`, when that is inside the repo, so a rerun does not split its own output. */
 interface NotChunkOptions {
   out?: string;
+  tracked: Set<string>;
 }
 
 function notChunkFileOf(repo: string, options: NotChunkOptions): (file: string) => boolean {
-  const { out } = options;
+  const { out, tracked } = options;
   if (out === undefined || !existsSync(out)) return () => true;
-  const directory = relative(realpathSync(git(repo, ["rev-parse", "--show-toplevel"])), realpathSync(out));
+  const top = realpathSync(git(repo, ["rev-parse", "--show-toplevel"]));
+  const directory = relative(top, realpathSync(out));
   const outside = directory === ".." || directory.startsWith(`..${sep}`) || isAbsolute(directory);
   if (outside) return () => true;
-  return (file) => !(CHUNK_FILE.test(basename(file)) && dirname(file) === (directory || "."));
+  return (file) => {
+    const chunkOfOut = CHUNK_FILE.test(basename(file)) && dirname(file) === (directory || ".");
+    return !(chunkOfOut && !tracked.has(join(top, file)));
+  };
 }
 
 /** Runs a split in `repo` (already checked to be a git work tree). */
@@ -120,7 +125,8 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const reviewed = command.mode === "review" ? reviewBase(repo, { base: command.base }) : undefined;
   if (reviewed && !reviewed.ok) return { exit: 2, stderr: reviewed.message };
   const base = reviewed?.sha;
-  const kept = notChunkFileOf(repo, { out: command.out });
+  const tracked = command.out === undefined ? new Set<string>() : trackedFilesOf(repo);
+  const kept = notChunkFileOf(repo, { out: command.out, tracked });
   async function found(patterns: RegExp[]): Promise<Unit[]> {
     return (await unitsFor(command, { repo, patterns, policy, base })).filter((unit) => kept(unit.file));
   }
@@ -133,7 +139,11 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   if (pathMatchedNone) draft.pathMatchedNone = pathMatchedNone;
   const measured = chunks.map((chunk) => measure(chunk, { result: draft }));
   const result: SplitResult = { ...draft, chunks: measured, warnings: warningsOf(measured, { maxTokens: command.maxTokens }) };
-  const files = command.out === undefined ? undefined : writeChunks(result, { repo, out: command.out });
+  if (command.out !== undefined) {
+    const clash = trackedWriteOf(result, { tracked, out: command.out });
+    if (clash) return { exit: 2, stderr: `--out ${command.out}: ${clash} is tracked by git; choose a folder without tracked chunk files` };
+  }
+  const files = command.out === undefined ? undefined : writeChunks(result, { tracked, out: command.out });
   return { exit: 0, stdout: command.json ? renderJson(result, { files }) : renderText(result) + listFiles(files) };
 }
 
@@ -154,22 +164,45 @@ function warningsOf(chunks: Chunk[], options: { maxTokens: number }): string[] {
   return [...over, ...splitEntityWarnings(chunks)];
 }
 
-interface WriteOptions {
-  repo: string;
-  out: string;
-}
-
 /** Absolute paths of every file the repo tracks, whatever the directory `repo` is in. */
 function trackedFilesOf(repo: string): Set<string> {
   const top = realpathSync(git(repo, ["rev-parse", "--show-toplevel"]));
   return new Set(git(repo, ["ls-files", "--full-name", "--", ":/"]).split("\n").map((file) => join(top, file)));
 }
 
+/** The real path of a path that may not exist yet: its nearest existing ancestor's real path, then the rest as named. */
+function realpathOf(path: string): string {
+  if (existsSync(path)) return realpathSync(path);
+  return join(realpathOf(dirname(path)), basename(path));
+}
+
+/** The first file a run would write in `--out` that git tracks, by name; a run that finds one writes nothing. */
+interface TrackedWriteOptions {
+  tracked: Set<string>;
+  out: string;
+}
+
+function trackedWriteOf(result: SplitResult, options: TrackedWriteOptions): string | undefined {
+  const directory = realpathOf(resolve(options.out));
+  for (const chunk of result.chunks) {
+    const name = chunkFileName(chunk, { count: result.chunks.length });
+    const written = result.mode === "implement" ? [`${name}.md`, `${name}.yaml`] : [`${name}.md`];
+    const clash = written.find((file) => options.tracked.has(join(directory, file)));
+    if (clash) return clash;
+  }
+  return undefined;
+}
+
+interface WriteOptions {
+  tracked: Set<string>;
+  out: string;
+}
+
 /** Removes the chunk files of a run before, then writes chunk-NN.md (and, for implement, chunk-NN.yaml, a .scopes file) per chunk; returns their paths by chunk id. */
 function writeChunks(result: SplitResult, options: WriteOptions): Map<number, string> {
   mkdirSync(resolve(options.out), { recursive: true });
   const directory = realpathSync(resolve(options.out));
-  const tracked = trackedFilesOf(options.repo);
+  const { tracked } = options;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
     const isChunkFile = entry.isFile() && CHUNK_FILE.test(entry.name);

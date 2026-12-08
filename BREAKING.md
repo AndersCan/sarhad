@@ -46,3 +46,4 @@
   tracked) with a shared edit name, or one `any` scope, is now an `ERROR`, so
   `check` exits 1. Such plans passed as clean before. Give each agent its own
   file, or give the names disjoint `edit` lists.
+- `split --out <dir>` now exits 2 and writes nothing when a chunk file it would write is tracked by git; it used to overwrite it. `split review` no longer leaves tracked `chunk-NN.md` files in `<dir>` out of the review.

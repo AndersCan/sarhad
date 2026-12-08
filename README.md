@@ -92,7 +92,7 @@ data; `--out <dir>` writes `chunk-NN.md` per chunk, the instructions and the cod
 itself, ready to hand to an agent. It first removes the `chunk-NN.md` and `chunk-NN.yaml`
 files a run before left in `<dir>`, and leaves them out of the split when `<dir>` is in
 the repo; a later split with no `--out` sees them, so keep `<dir>` outside the repo or
-git-ignored. When `--path` matches none of what the mode finds, the result says so.
+git-ignored. A chunk file git tracks is never removed or overwritten: a run that would write one exits 2. When `--path` matches none of what the mode finds, the result says so.
 
 ```sh
 sarhad split review    [<repo>] --max-tokens 8000 [--base main] [--tiers tiers.yaml]
