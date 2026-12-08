@@ -216,17 +216,16 @@ interface FileConflictUnitsOptions {
 
 async function fileConflictUnits(top: string, options: FileConflictUnitsOptions): Promise<Unit[]> {
   const { file, stages, headMarkerSize, markerSize } = options;
-  const fromStages = stageNote(stages);
-  if (fromStages !== undefined) return [noteUnit(file, fromStages)];
   const absolute = join(top, file);
   const stat = lstatSync(absolute, { throwIfNoEntry: false });
-  if (!stat) return [noteUnit(file, "deleted in the working tree on one side: keep it (git add) or remove it (git rm)")];
+  if (!stat) return [noteUnit(file, stageNote(stages) ?? "deleted in the working tree on one side: keep it (git add) or remove it (git rm)")];
   // A link is not read through: a link to a file would repeat that file's markers, and a link to a folder or a submodule cannot be read.
-  if (!stat.isFile()) return [noteUnit(file, "unmerged symlink or submodule, no conflict markers: keep one side's target, then git add")];
+  if (!stat.isFile()) return [noteUnit(file, stageNote(stages) ?? "unmerged symlink or submodule, no conflict markers: keep one side's target, then git add")];
   const text = readFileSync(absolute, "utf8");
-  const fromHead = conflictRegions(text, { markerSize: headMarkerSize });
-  const regions = fromHead.length > 0 ? fromHead : conflictRegions(text, { markerSize });
-  if (regions.length === 0) return [noteUnit(file, "unmerged, no conflict markers: a delete/modify, mode or binary conflict")];
+  // Git makes the markers one character longer for a conflict inside a rename, so a file with none at the usual size gets one more try.
+  const sizesToTry = [headMarkerSize, markerSize, (headMarkerSize ?? markerSize ?? 7) + 1];
+  const regions = sizesToTry.map((size) => conflictRegions(text, { markerSize: size })).find((found) => found.length > 0) ?? [];
+  if (regions.length === 0) return [noteUnit(file, stageNote(stages) ?? "unmerged, no conflict markers: a delete/modify, mode or binary conflict")];
   const lines = linesOf(text);
   const tops = ((await extract(file, withoutMarkers(text, { regions }))) ?? []).filter((entity) => entity.parent === null && entity.path !== "<top-level>");
   return regions.map((region, index) => {
