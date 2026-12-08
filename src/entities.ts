@@ -55,6 +55,21 @@ function leaves(root: Node, options: LeafOptions): Node[] {
   return out;
 }
 
+/** Titles of the `describe("…", …)` calls around a test case, outermost first. */
+function suiteTitles(node: Node): string[] {
+  const titles: string[] = [];
+  for (let a = node.parent; a; a = a.parent) {
+    if (a.type !== "call_expression") continue;
+    const callee = a.childForFieldName("function");
+    const firstArg = a.childForFieldName("arguments")?.namedChildren[0];
+    const isDescribe = callee?.type === "identifier" && callee.text === "describe";
+    if (isDescribe && firstArg?.type === "string") {
+      titles.unshift(firstArg.text.replace(/^["'`]|["'`]$/g, ""));
+    }
+  }
+  return titles;
+}
+
 function suppressionsOf(tokens: Node[]): string[] {
   const found: string[] = [];
   for (const token of tokens) if (isComment(token)) found.push(token.text.trim());
@@ -86,9 +101,14 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
   for (const d of defs) {
     while (stack.length && stack.at(-1)!.end <= d.outer.startIndex) stack.pop();
     const parent = stack.at(-1)?.e ?? null;
-    const raw = d.name.text.replace(/^"|"$/g, "");
+    const raw = d.name.text.replace(/^["'`]|["'`]$/g, "");
     const name = d.kind === "test" ? `test ${raw}` : raw; // Zig `test "add"` must not collide with `fn add`
-    let path = parent ? `${parent.path}::${name}` : name;
+    // The same case name in two suites is two entities: a test's path carries its describe titles.
+    let scoped = name;
+    if (d.kind === "test") {
+      for (const title of suiteTitles(d.outer).reverse()) scoped = `describe ${title} > ${scoped}`;
+    }
+    let path = parent ? `${parent.path}::${scoped}` : scoped;
     const n = (seen.get(path) ?? 0) + 1; seen.set(path, n);
     if (n > 1) path += `#${n}`; // overloads, duplicate tests
     const toks = leaves(d.outer, { keep: spec.suppression });

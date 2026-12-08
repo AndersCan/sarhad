@@ -943,3 +943,87 @@ test("a tracked src/ file moved into .scopes/ still reports its deletion", () =>
   const deleted = report.changes.filter((c) => c.file === "src/b.ts" && c.type === "deleted");
   assert.ok(deleted.length > 0, `changes: ${JSON.stringify(report.changes.map((c) => [c.file, c.path, c.type]))}`);
 });
+
+/** Writes files and commits them, then `sarhad start` on `start` (the repo root unless given). */
+interface CommitOptions { dir: string; files: Record<string, string>; start?: string }
+function commitAndStart(options: CommitOptions): void {
+  write(options.dir, options.files);
+  for (const args of [["add", "-A"], ["commit", "-qm", "more"]]) assert.equal(spawnSync("git", args, { cwd: options.dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", options.start ?? options.dir]).status, 0);
+}
+
+const CART = `declare function describe(title: string, body: () => void): void;
+declare function it(title: string, body: () => void): void;
+
+describe("Cart", () => {
+  it("rejects empty checkout", () => {
+    if (1 > 2) throw new Error("empty");
+  });
+});
+`;
+
+test("append-only test file: editing an existing it case is CREEP", () => {
+  const dir = init({ t: "src/cart.test.ts: append\n" });
+  commitAndStart({ dir, files: { "src/cart.test.ts": CART } });
+  edit(dir, { file: "src/cart.test.ts", before: "1 > 2", after: "1 > 3" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/cart.test.ts::describe Cart > test rejects empty checkout").creep, true);
+  checked.exitIs(1);
+});
+
+test("append-only test file: a new it case inside an existing describe passes", () => {
+  const dir = init({ t: "src/cart.test.ts: append\n" });
+  commitAndStart({ dir, files: { "src/cart.test.ts": CART } });
+  edit(dir, { file: "src/cart.test.ts", before: "  });\n});", after: "  });\n  it(\"adds an item\", () => {});\n});" });
+  const checked = check(dir);
+  assert.equal(checked.row("src/cart.test.ts::describe Cart > test adds an item").type, "added");
+  checked.exitIs(0);
+});
+
+test("inline import types and intersections: check right after start is clean, and a change inside the import type is seen", () => {
+  const dir = init({ g: "src/**: any\n" });
+  commitAndStart({ dir, files: {
+    "src/box.ts": "export interface Box<T> { value: T }\nexport function box<T>(value: T): Box<T> {\n  return { value };\n}\n",
+    "src/wrap.ts": `import { box } from "./box.js";
+export function wrap() {
+  return box({ n: 1 });
+}
+export type Both = { a: 1 } & { b: 2 } & { c: 3 };
+export function ready(): boolean {
+  return true;
+}
+`,
+  } });
+  const clean = cli(["check", dir, "--json"]);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.deepEqual(parseReport(clean.stdout).apiChanges, []);
+  edit(dir, { file: "src/wrap.ts", before: "n: 1", after: "n: \"1\"" });
+  const report = parseReport(cli(["check", dir, "--json"]).stdout);
+  assert.deepEqual(report.apiChanges.map((api) => api.path), ["wrap"]);
+  assert.match(report.apiChanges[0].after ?? "", /import\("\.\/box\.js"\)\.Box<\{ n: string; \}>/);
+});
+
+test("workspace package with its base cache missing: its own node_modules resolves in the rebuilt base", () => {
+  const dir = init({});
+  const web = join(dir, "packages", "web");
+  write(dir, {
+    ".gitignore": "node_modules\n",
+    "package.json": "{ \"private\": true }\n",
+    "packages/web/package.json": "{ \"name\": \"web\", \"type\": \"module\" }\n",
+    "packages/web/node_modules/dep/package.json": "{ \"name\": \"dep\", \"types\": \"index.d.ts\" }\n",
+    "packages/web/node_modules/dep/index.d.ts": "export declare function dep(): number;\n",
+  });
+  commitAndStart({ dir, start: web, files: {
+    "packages/web/tsconfig.json": BASE["tsconfig.json"].replace('"strict": true', '"strict": true, "rootDir": "src"'),
+    "packages/web/src/a.ts": "import { dep } from \"dep\";\nexport function value() {\n  return dep();\n}\n",
+  } });
+  // A package added since the base has no directory to link into there.
+  write(dir, { "packages/later/package.json": "{ \"name\": \"later\" }\n", "packages/later/node_modules/x/index.d.ts": "" });
+  assert.equal(spawnSync("git", ["add", "-A"], { cwd: dir, encoding: "utf8" }).status, 0);
+  dropCache({ dir, plugin: "tsc" });
+  const result = cli(["check", web, "--json"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /WARN no cached base/);
+  const report = parseReport(result.stdout);
+  assert.deepEqual([report.apiChanges, report.newErrors], [[], []]);
+});

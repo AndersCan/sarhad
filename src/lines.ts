@@ -49,3 +49,10 @@ export function lineDelta(texts: Texts): LineDelta {
   const kept = tooBig ? 0 : commonLines({ old: oldMiddle, now: nowMiddle });
   return { added: nowMiddle.length - kept, removed: oldMiddle.length - kept };
 }
+
+/** Each distinct line once, in first-seen order; a repeated one ends with its count, as in `… (×3)`. */
+export function countRepeats(lines: string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
+  return [...counts].map(([line, count]) => (count > 1 ? `${line} (×${count})` : line));
+}

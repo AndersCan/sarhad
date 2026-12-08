@@ -18,3 +18,9 @@
 (program (export_statement (variable_declaration (variable_declarator name: (identifier) @name) @def.variable)))
 (program (ambient_declaration (variable_declaration (variable_declarator name: (identifier) @name) @def.variable)))
 (program (export_statement (ambient_declaration (variable_declaration (variable_declarator name: (identifier) @name) @def.variable))))
+; A test case (`it("…", …)`, `test("…", …)`) is an entity, so editing an existing one is not a new statement.
+; `describe` stays a statement: a case added inside an existing suite is a new entity, not an edit of the suite.
+(call_expression
+  function: (identifier) @_fn
+  arguments: (arguments . (string) @name)
+  (#any-of? @_fn "it" "test")) @def.test

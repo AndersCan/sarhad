@@ -1,5 +1,5 @@
+import { countRepeats, lineDelta } from "./lines.ts";
 import assert from "node:assert/strict";
-import { lineDelta } from "./lines.ts";
 import { test } from "node:test";
 
 test("a new or gone entity counts every line", () => {
@@ -28,4 +28,10 @@ test("a middle past the cell cap counts as replaced whole", () => {
   const smallNow = now.slice(0, 2000);
   smallNow[1999] = "last changed"; // exactly at the cap: still an exact diff
   assert.deepEqual(lineDelta({ before: small.join("\n"), after: smallNow.join("\n") }), { added: 2, removed: 2 });
+});
+
+test("repeated lines are listed once, with their count", () => {
+  const tsc = "new tsc error outside every scope: src/a.ts:3 TS4094";
+  assert.deepEqual(countRepeats([tsc, "other", tsc, tsc]), [`${tsc} (×3)`, "other"]);
+  assert.deepEqual(countRepeats(["a", "b"]), ["a", "b"]);
 });

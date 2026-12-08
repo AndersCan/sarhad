@@ -15,6 +15,32 @@ function walk(d: string, out: string[] = []) {
   return out;
 }
 
+interface DtsFile {
+  file: string; // its path: the grammar is chosen by extension
+  text: string;
+}
+
+/**
+ * Public declarations of one emitted .d.ts. tree-sitter-typescript cannot parse an inline import type with type
+ * arguments (`import("./x").T<A>`), and its error recovery cuts the declaration short; parse with each
+ * `import("…")` swapped for an identifier, then put the import back in the text.
+ */
+export async function dtsApi(options: DtsFile): Promise<{ path: string; decl: string }[]> {
+  const imports: string[] = [];
+  function placeholder(found: string): string {
+    const index = imports.push(found) - 1;
+    return `__import${index}__`;
+  }
+  const parseable = options.text.replace(/import\("[^"\n]*"\)/g, placeholder);
+  const api: { path: string; decl: string }[] = [];
+  for (const entity of (await extract(options.file, parseable)) ?? []) {
+    if (entity.parent || !entity.exported) continue;
+    const decl = entity.text.replace(/__import(\d+)__/g, (_, index: string) => imports[Number(index)]);
+    api.push({ path: entity.path, decl: decl.replace(/\bdeclare\s+/g, "").replace(/\s+/g, " ").trim() });
+  }
+  return api;
+}
+
 export const typescript: Plugin = {
   id: "tsc",
   applies: (dir) => existsSync(join(dir, "tsconfig.json")),
@@ -48,10 +74,7 @@ export const typescript: Plugin = {
         src = resolve(dirname(f), map.sourceRoot ?? "", map.sources[0]);
       } catch { /* no map: keep the .d.ts path */ }
       const file = relative(dir, src);
-      for (const e of (await extract(f, readFileSync(f, "utf8"))) ?? []) {
-        if (e.parent || !e.exported) continue;
-        api.push({ file, path: e.path, decl: e.text.replace(/\bdeclare\s+/g, "").replace(/\s+/g, " ").trim() });
-      }
+      for (const entry of await dtsApi({ file: f, text: readFileSync(f, "utf8") })) api.push({ file, ...entry });
     }
     return { plugin: "tsc", api, diags, ms: Date.now() - t0 };
   },
