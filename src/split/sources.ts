@@ -125,10 +125,24 @@ function entityNames(changes: Change[]): string[] {
   return uniqueNames(changes.filter((change) => change.path !== "<file>").map((change) => change.path));
 }
 
+/** An unmerged path and the stages git lists for it: 1 the base, 2 ours, 3 theirs. */
+interface UnmergedFile {
+  path: string;
+  stages: number[];
+}
+
 /** Paths git holds as unmerged, from the repo root. */
-function unmergedFiles(repo: string): string[] {
+function unmergedFiles(repo: string): UnmergedFile[] {
   const entries = git(repo, ["ls-files", "-u", "-z", "--full-name", "--", ":/"]).split("\0").filter(Boolean);
-  return uniqueNames(entries.map((entry) => entry.slice(entry.indexOf("\t") + 1)));
+  const stages = new Map<string, number[]>();
+  for (const entry of entries) {
+    // Each entry is `<mode> <sha> <stage>\t<path>`.
+    const tab = entry.indexOf("\t");
+    const path = entry.slice(tab + 1);
+    const stage = Number(entry.slice(0, tab).split(" ")[2]);
+    stages.set(path, [...(stages.get(path) ?? []), stage]);
+  }
+  return [...stages].map(([path, found]) => ({ path, stages: found }));
 }
 
 /**
@@ -167,19 +181,37 @@ function withoutMarkers(text: string, options: WithoutMarkersOptions): string {
 /** One unit per conflict block in each unmerged file, with a few lines around it; a file with no markers is one note. */
 export async function conflictUnits(repo: string, options: Selection): Promise<Unit[]> {
   const top = topOf(repo);
-  const files = unmergedFiles(repo).filter((path) => selected(path, options));
-  const sizes = markerSizes(top, { files });
-  const perFile = await Promise.all(files.map((file) => fileConflictUnits(top, { file, markerSize: sizes.get(file) })));
+  const unmerged = unmergedFiles(repo).filter((entry) => selected(entry.path, options));
+  const sizes = markerSizes(top, { files: unmerged.map((entry) => entry.path) });
+  const perFile = await Promise.all(unmerged.map((entry) => fileConflictUnits(top, { file: entry.path, stages: entry.stages, markerSize: sizes.get(entry.path) })));
   return perFile.flat();
+}
+
+/**
+ * The note for a path that git lists at one stage only: both sides renamed it (base only), or one side added its new name (ours or theirs only).
+ * Any other stage set is undefined, and the working tree decides.
+ */
+function stageNote(stages: number[]): string | undefined {
+  if (stages.length !== 1) return undefined;
+  const [only] = stages;
+  switch (only) {
+    case 1: return "deleted on both sides (each side renamed it): remove it (git rm) once the new names are resolved";
+    case 2:
+    case 3: return "added on one side only (a rename on that side): keep it (git add) or remove it (git rm)";
+    default: return undefined;
+  }
 }
 
 interface FileConflictUnitsOptions {
   file: string;
+  stages: number[];
   markerSize: number | undefined;
 }
 
 async function fileConflictUnits(top: string, options: FileConflictUnitsOptions): Promise<Unit[]> {
-  const { file, markerSize } = options;
+  const { file, stages, markerSize } = options;
+  const fromStages = stageNote(stages);
+  if (fromStages !== undefined) return [noteUnit(file, fromStages)];
   const absolute = join(top, file);
   const stat = lstatSync(absolute, { throwIfNoEntry: false });
   if (!stat) return [noteUnit(file, "deleted in the working tree on one side: keep it (git add) or remove it (git rm)")];
