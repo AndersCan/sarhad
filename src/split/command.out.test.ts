@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -180,4 +180,32 @@ test("out: a chunk-1.md that no run writes is kept", () => {
   assert.equal(existsSync(join(repo, "docs/chunk-07.md")), false, "an untracked two-digit chunk file is removed");
   assert.equal(existsSync(join(repo, "docs/chunk-123.yaml")), false, "an untracked three-digit chunk file is removed");
   assert.equal(existsSync(join(repo, "docs/chunk-01.md")), true, "the run's chunk is written");
+});
+
+test("out: a file or an unwritable folder as --out is refused in plain words", () => {
+  const repo = repoWith({
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  write(repo, {
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+    "afile": "not a folder\n",
+  });
+
+  const asFile = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "afile"] });
+  assert.equal(asFile.status, 2, asFile.stderr);
+  assert.equal(asFile.stdout, "");
+  assert.match(asFile.stderr, /--out afile is a file; give a folder/);
+  assert.equal(readFileSync(join(repo, "afile"), "utf8"), "not a folder\n");
+
+  const readOnly = join(repo, "readOnly");
+  mkdirSync(readOnly);
+  chmodSync(readOnly, 0o555);
+  try {
+    const denied = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "readOnly"] });
+    assert.equal(denied.status, 2, denied.stderr);
+    assert.equal(denied.stdout, "");
+    assert.match(denied.stderr, /--out readOnly: cannot write there \(permission denied\)/);
+  } finally {
+    chmodSync(readOnly, 0o755);
+  }
 });
