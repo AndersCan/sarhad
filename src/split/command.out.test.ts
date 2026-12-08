@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -429,4 +429,22 @@ test("out: a path under a file or a dangling link as --out is refused in plain w
   const fresh = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "docs/new"] });
   assert.equal(fresh.status, 0, fresh.stderr);
   assert.equal(existsSync(join(repo, "docs/new/chunk-01.md")), true, "a missing folder under a real folder is made and written");
+});
+
+test("out: a chunk-named link in --out is replaced, not written through", () => {
+  const repo = repoWith({
+    "notes.md": "KEEP\n",
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  write(repo, {
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+  });
+  const out = mkdtempSync(join(tmpdir(), "sarhad-link-"));
+  symlinkSync(join(repo, "notes.md"), join(out, "chunk-01.md"));
+
+  const run = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", out] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(readFileSync(join(repo, "notes.md"), "utf8"), "KEEP\n", "the tracked file the link points at is unchanged");
+  assert.equal(lstatSync(join(out, "chunk-01.md")).isSymbolicLink(), false, "the link is replaced by a regular chunk file");
+  assert.match(readFileSync(join(out, "chunk-01.md"), "utf8"), /f\.ts/);
 });
