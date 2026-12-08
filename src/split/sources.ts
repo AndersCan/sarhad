@@ -76,8 +76,10 @@ export interface ReviewOptions extends Selection {
 
 /** One unit per diff hunk from base to the working tree, named by the entities it touches and given a tier. */
 export async function reviewUnits(repo: string, options: ReviewOptions): Promise<Unit[]> {
-  const patches = parsePatch(workingPatch(repo, options.base)).filter((patch) => !ignored(patch.file) && selected(patch.file, options));
-  const changes = await diffChanges(fileChanges(repo, options.base));
+  // The whole repository, even when `repo` is a subdirectory: staging from a subdirectory leaves out every change outside it.
+  const top = topOf(repo);
+  const patches = parsePatch(workingPatch(top, options.base)).filter((patch) => !ignored(patch.file) && selected(patch.file, options));
+  const changes = await diffChanges(fileChanges(top, options.base));
   const units: Unit[] = [];
   for (const patch of patches) {
     const ofFile = changes.filter((change) => change.file === patch.file);
