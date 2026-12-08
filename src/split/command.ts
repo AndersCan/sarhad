@@ -99,8 +99,8 @@ interface NotChunkOptions {
 function notChunkFileOf(repo: string, options: NotChunkOptions): (file: string) => boolean {
   const { out, tracked } = options;
   if (out === undefined || !existsSync(out)) return () => true;
-  const top = realpathSync(git(repo, ["rev-parse", "--show-toplevel"]));
-  const directory = relative(top, realpathSync(out));
+  const top = realpathSync.native(git(repo, ["rev-parse", "--show-toplevel"]));
+  const directory = relative(top, realpathSync.native(out));
   const outside = directory === ".." || directory.startsWith(`..${sep}`) || isAbsolute(directory);
   if (outside) return () => true;
   return (file) => {
@@ -190,8 +190,10 @@ function warningsOf(chunks: Chunk[], options: { maxTokens: number }): string[] {
 
 /** Absolute paths of every file the repo tracks, whatever the directory `repo` is in. */
 function trackedFilesOf(repo: string): Set<string> {
-  const top = realpathSync(git(repo, ["rev-parse", "--show-toplevel"]));
-  return new Set(git(repo, ["ls-files", "--full-name", "--", ":/"]).split("\n").map((file) => join(top, file)));
+  const top = realpathSync.native(git(repo, ["rev-parse", "--show-toplevel"]));
+  // -z keeps names unquoted: git would otherwise print a non-ASCII name in escaped, quoted form.
+  const files = git(repo, ["ls-files", "-z", "--full-name", "--", ":/"]).split("\0").filter((file) => file !== "");
+  return new Set(files.map((file) => join(top, file)));
 }
 
 /** The tracked files of the repository that holds `path`, or of the nearest existing ancestor's repository; none when that is in no repository. */
@@ -207,7 +209,7 @@ function trackedFilesAt(path: string): Set<string> {
 
 /** The real path of a path that may not exist yet: its nearest existing ancestor's real path, then the rest as named. */
 function realpathOf(path: string): string {
-  if (existsSync(path)) return realpathSync(path);
+  if (existsSync(path)) return realpathSync.native(path);
   return join(realpathOf(dirname(path)), basename(path));
 }
 
@@ -236,7 +238,7 @@ interface WriteOptions {
 /** Removes the chunk files of a run before, then writes chunk-NN.md (and, for implement, chunk-NN.yaml, a .scopes file) per chunk; returns their paths by chunk id. */
 function writeChunks(result: SplitResult, options: WriteOptions): Map<number, string> {
   mkdirSync(resolve(options.out), { recursive: true });
-  const directory = realpathSync(resolve(options.out));
+  const directory = realpathSync.native(resolve(options.out));
   const { tracked } = options;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
