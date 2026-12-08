@@ -101,3 +101,38 @@ test("conflict: a path deleted on one side keeps the deleted note", () => {
   assert.equal(gone.length, 1);
   assert.equal(gone[0].lines, undefined);
 });
+
+interface AttributeMergeOptions { base: string; side: string } // the .gitattributes text on the base and side commits; "" means no file
+
+/** A repo left mid-merge: a.txt conflicts, and the merge changes the `conflict-marker-size` attribute in .gitattributes. */
+function attributeMerge(options: AttributeMergeOptions): string {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-conflict-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  writeFileSync(join(repo, "a.txt"), "a\nb\nc\n");
+  if (options.base) writeFileSync(join(repo, ".gitattributes"), options.base);
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  git(repo, { args: ["checkout", "-qb", "side"] });
+  git(repo, { args: ["rm", "-q", "--ignore-unmatch", ".gitattributes"] });
+  if (options.side) writeFileSync(join(repo, ".gitattributes"), options.side);
+  writeFileSync(join(repo, "a.txt"), "a\nS\nc\n");
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "side"] });
+  git(repo, { args: ["checkout", "-q", "main"] });
+  writeFileSync(join(repo, "a.txt"), "a\nM\nc\n");
+  git(repo, { args: ["commit", "-qam", "main"] });
+  git(repo, { args: ["merge", "-q", "side"] });
+  return repo;
+}
+
+test("conflict: a merge that changes conflict-marker-size still finds its blocks", () => {
+  // The merge adds the attribute: git wrote 7-character markers (HEAD has none), the working tree now says 10.
+  const added = conflictUnits(attributeMerge({ base: "", side: "*.txt conflict-marker-size=10\n" })).filter((unit) => unit.file === "a.txt");
+  assert.equal(added.length, 1);
+  assert.notEqual(added[0].lines, undefined);
+
+  // The merge removes the attribute: git wrote 10-character markers (HEAD has the attribute), the working tree now has none.
+  const removed = conflictUnits(attributeMerge({ base: "*.txt conflict-marker-size=10\n", side: "" })).filter((unit) => unit.file === "a.txt");
+  assert.equal(removed.length, 1);
+  assert.notEqual(removed[0].lines, undefined);
+});
