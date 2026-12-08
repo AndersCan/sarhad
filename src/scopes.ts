@@ -15,7 +15,7 @@ type CompiledGlob = { ok: true; re: RegExp } | { ok: false; message: string };
  * and a trailing `**\/` (src/**\/) is anything too, as it was before. `**` glued to other characters (src/a**) is refused:
  * it would quietly claim src/abc/util.ts.
  */
-function globRe(options: GlobOptions): CompiledGlob {
+export function globRe(options: GlobOptions): CompiledGlob {
   const { glob, fileName } = options;
   const glued = [...glob.matchAll(/\*\*/g)].some((match) => {
     const index = match.index ?? 0;

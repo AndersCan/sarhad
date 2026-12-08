@@ -1,20 +1,23 @@
 // Pure argument parsing for the sarhad CLI: no output, so each rule is checked on data.
 import { parseArgs as nodeParseArgs } from "node:util";
+import type { SplitCommand } from "./split/command.ts";
 
 export type Command =
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "start"; repo: string }
   | { kind: "check"; repo: string; json: boolean }
-  | { kind: "scopes"; repo: string; json: boolean };
+  | { kind: "scopes"; repo: string; json: boolean }
+  | ({ kind: "split" } & SplitCommand);
 export type UsageError = { message: string; usage: string };
 export type Parsed = { ok: true; cmd: Command } | { ok: false; error: UsageError };
 
 export const USAGE = {
-  general: "usage: sarhad start [<repo>] | sarhad check [<repo>] [--json] | sarhad scopes [<repo>] [--json]",
+  general: "usage: sarhad start [<repo>] | sarhad check [<repo>] [--json] | sarhad scopes [<repo>] [--json] | sarhad split <review|conflict|implement> [<repo>] --max-tokens <n>",
   start: "usage: sarhad start [<repo>]",
   check: "usage: sarhad check [<repo>] [--json]",
   scopes: "usage: sarhad scopes [<repo>] [--json]",
+  split: "usage: sarhad split <review|conflict|implement> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--path <glob>]... [--out <dir>] [--json]",
 };
 
 export const HELP = `usage: sarhad <command> [<repo>] [options]
@@ -31,9 +34,25 @@ commands:
   start    record the base commit and check it once; run before the agents
            work (prints the scopes findings too, without failing)
   check    report what changed since the base; run after each batch of edits
+  split    cut work into chunks of at most --max-tokens (an estimate, not a
+           tokenizer count), one per agent:
+             review     the diff from --base to the working tree, by hunk,
+                        tiered high/mid/low; a chunk holds one tier
+             conflict   each conflict block of the unmerged files
+             implement  tracked files, by top-level entity; each chunk
+                        gets a .scopes rule
 
 options:
-  --json       check and scopes: print the report as JSON on stdout
+  --json       check, scopes and split: print the report as JSON on stdout
+  --max-tokens <n>  split: the budget of one chunk, instructions included
+  --base <rev>      split review: review what HEAD added since its merge base
+                    with <rev> (default: uncommitted changes, against HEAD)
+  --tiers <file>    split review: YAML with high/mid/low, each with paths
+                    (globs that force the tier) and note (the instruction a
+                    chunk of that tier carries)
+  --path <glob>     split: only files matching; repeat for more
+  --out <dir>       split: write chunk-NN.md per chunk (implement: and
+                    chunk-NN.yaml, a scope to copy into .scopes/)
   -h, --help   show this help and exit
   --version    print the version and exit
 
@@ -47,16 +66,23 @@ exit status:
   2  usage error, or the command could not run
 `;
 
-const COMMANDS = ["start", "check", "scopes"];
+const COMMANDS = ["start", "check", "scopes", "split"];
+const SPLIT_MODES = ["review", "conflict", "implement"] as const;
+const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out"];
 
-type Flags = { json: boolean; positionals: string[] };
+type Values = ReturnType<typeof nodeParseArgs>["values"];
+type Flags = { json: boolean; positionals: string[]; values: Values };
 type Raw = { ok: true; parsed: ReturnType<typeof nodeParseArgs> } | { ok: false; message: string };
 type Broken = { word: string | undefined; unknownOption: string | undefined; message: string };
 
 // The one unsafe call: node:util throws on an unknown option, and that comes back as a value.
 function unsafeNodeParse(argv: string[]): Raw {
   try {
-    return { ok: true, parsed: nodeParseArgs({ args: argv, options: { json: { type: "boolean" } }, strict: true, allowPositionals: true }) };
+    const options = {
+      json: { type: "boolean" }, "max-tokens": { type: "string" }, base: { type: "string" },
+      tiers: { type: "string" }, path: { type: "string", multiple: true }, out: { type: "string" },
+    } as const;
+    return { ok: true, parsed: nodeParseArgs({ args: argv, options, strict: true, allowPositionals: true }) };
   } catch (error: unknown) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
@@ -70,6 +96,7 @@ function usageOf(name: string | undefined): string {
   if (name === "start") return USAGE.start;
   if (name === "check") return USAGE.check;
   if (name === "scopes") return USAGE.scopes;
+  if (name === "split") return USAGE.split;
   return USAGE.general;
 }
 
@@ -85,12 +112,40 @@ function commandOf(flags: Flags): Parsed {
   const [name, ...rest] = flags.positionals;
   if (name === undefined) return { ok: false, error: { message: "no command given", usage: USAGE.general } };
   if (!COMMANDS.includes(name)) return { ok: false, error: { message: `unknown command "${name}"`, usage: USAGE.general } };
+  if (name === "split") return splitOf({ ...flags, positionals: rest });
+  const splitOption = SPLIT_OPTIONS.find((option) => flags.values[option] !== undefined);
+  if (splitOption !== undefined) return { ok: false, error: { message: `unknown option "--${splitOption}" for ${name}`, usage: usageOf(name) } };
   const isStart = name === "start";
   if (isStart && flags.json) return { ok: false, error: { message: `unknown option "--json" for start`, usage: USAGE.start } };
   if (rest.length > 1) return { ok: false, error: { message: `${name} takes one <repo>; extra argument "${rest[1]}"`, usage: usageOf(name) } };
   const repo = rest[0] ?? ".";
   if (isStart) return { ok: true, cmd: { kind: "start", repo } };
   return { ok: true, cmd: { kind: name === "scopes" ? "scopes" : "check", repo, json: flags.json } };
+}
+
+function splitError(message: string): Parsed {
+  return { ok: false, error: { message, usage: USAGE.split } };
+}
+
+/** `split <mode> [<repo>]` and its options; positionals here are the ones after `split`. */
+function splitOf(flags: Flags): Parsed {
+  const [modeWord, repoWord, extra] = flags.positionals;
+  const mode = SPLIT_MODES.find((known) => known === modeWord);
+  if (modeWord === undefined) return splitError("split needs a mode: review, conflict or implement");
+  if (mode === undefined) return splitError(`unknown split mode "${modeWord}" (use review, conflict or implement)`);
+  if (extra !== undefined) return splitError(`split takes one <repo>; extra argument "${extra}"`);
+  const raw = flags.values["max-tokens"];
+  if (typeof raw !== "string") return splitError("split needs --max-tokens <n>");
+  if (!/^[1-9]\d*$/.test(raw)) return splitError(`--max-tokens must be a positive whole number, not "${raw}"`);
+  const { base, tiers, out, path } = flags.values;
+  if (mode !== "review" && base !== undefined) return splitError(`--base is for split review, not ${mode}`);
+  if (mode !== "review" && tiers !== undefined) return splitError(`--tiers is for split review, not ${mode}`);
+  const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+  const paths = Array.isArray(path) ? path.filter((glob) => typeof glob === "string") : [];
+  const command: SplitCommand = { mode, repo: repoWord ?? ".", maxTokens: Number(raw), json: flags.json, paths };
+  const optional = { base: text(base), tiers: text(tiers), out: text(out) };
+  for (const [key, value] of Object.entries(optional)) if (value !== undefined) Object.assign(command, { [key]: value });
+  return { ok: true, cmd: { kind: "split", ...command } };
 }
 
 /** argv = process.argv.slice(2). Help and version win over every other argument. */
@@ -102,5 +157,5 @@ export function parseArgs(argv: string[]): Parsed {
   const word = argv.find((arg) => !arg.startsWith("-"));
   const raw = unsafeNodeParse(argv);
   if (!raw.ok) return brokenArgs({ word, unknownOption: unknownOptionOf(raw.message), message: raw.message.split("\n")[0] });
-  return commandOf({ json: raw.parsed.values.json === true, positionals: raw.parsed.positionals });
+  return commandOf({ json: raw.parsed.values.json === true, positionals: raw.parsed.positionals, values: raw.parsed.values });
 }

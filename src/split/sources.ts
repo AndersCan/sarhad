@@ -1,0 +1,163 @@
+// Where a split's units come from: a review's diff, a merge's conflicts, or the files an implementation touches.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { diffChanges, type Change } from "../diff.ts";
+import { extract, supported } from "../entities.ts";
+import { fileChanges, git, ignored, workingPatch } from "../git.ts";
+import { type Row, type Unit, unitOf } from "./pack.ts";
+import { conflictRegions, type Hunk, parsePatch } from "./patch.ts";
+import { type TierPolicy, tierOf } from "./tiers.ts";
+
+/** Lines shown around a conflict block, so the agent sees what it joins. */
+const CONFLICT_CONTEXT = 3;
+
+export interface Selection {
+  patterns: RegExp[]; // --path globs; empty selects every file
+}
+
+function selected(file: string, selection: Selection): boolean {
+  return selection.patterns.length === 0 || selection.patterns.some((pattern) => pattern.test(file));
+}
+
+function topOf(repo: string): string {
+  return git(repo, ["rev-parse", "--show-toplevel"]);
+}
+
+/** `lines` of a text as rows, 1-based, inclusive; a final newline adds no empty row. */
+function rowsOf(lines: string[], range: { start: number; end: number }): Row[] {
+  const rows: Row[] = [];
+  for (let line = range.start; line <= range.end; line++) rows.push({ text: lines[line - 1], line });
+  return rows;
+}
+
+function linesOf(text: string): string[] {
+  const lines = text.split("\n");
+  if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+function uniqueNames(names: string[]): string[] {
+  return [...new Set(names)];
+}
+
+function overlaps(change: Change, hunk: Hunk): boolean {
+  const touches = (span: { startLine: number; endLine: number } | undefined, start: number, count: number) =>
+    span !== undefined && span.startLine <= start + Math.max(count, 1) - 1 && start <= span.endLine;
+  return touches(change.after, hunk.newStart, hunk.newCount) || touches(change.before, hunk.oldStart, hunk.oldCount);
+}
+
+export interface ReviewOptions extends Selection {
+  base: string;
+  policy: TierPolicy;
+}
+
+/** One unit per diff hunk from base to the working tree, named by the entities it touches and given a tier. */
+export async function reviewUnits(repo: string, options: ReviewOptions): Promise<Unit[]> {
+  const patches = parsePatch(workingPatch(repo, options.base)).filter((patch) => !ignored(patch.file) && selected(patch.file, options));
+  const changes = await diffChanges(fileChanges(repo, options.base));
+  const units: Unit[] = [];
+  for (const patch of patches) {
+    const ofFile = changes.filter((change) => change.file === patch.file);
+    if (patch.binary || patch.hunks.length === 0) {
+      const what = patch.binary ? "binary file changed" : patch.oldFile ? `renamed from ${patch.oldFile}, content unchanged` : "mode changed";
+      const rows = [{ text: what }];
+      const tiered = tierOf({ file: patch.file, changes: ofFile }, options);
+      units.push(unitOf({ file: patch.file, rows, entities: entityNames(ofFile), ...tiered }));
+      continue;
+    }
+    for (const hunk of patch.hunks) {
+      const touched = ofFile.filter((change) => overlaps(change, hunk));
+      const tiered = tierOf({ file: patch.file, changes: touched }, options);
+      units.push(unitOf({ file: patch.file, rows: hunk.rows, entities: entityNames(touched), ...tiered }));
+    }
+  }
+  return units;
+}
+
+function entityNames(changes: Change[]): string[] {
+  return uniqueNames(changes.filter((change) => change.path !== "<file>").map((change) => change.path));
+}
+
+/** Paths git holds as unmerged, from the repo root. */
+function unmergedFiles(repo: string): string[] {
+  const entries = git(repo, ["ls-files", "-u", "-z", "--full-name", "--", ":/"]).split("\0").filter(Boolean);
+  return uniqueNames(entries.map((entry) => entry.slice(entry.indexOf("\t") + 1)));
+}
+
+/** One unit per conflict block in each unmerged file, with a few lines around it; a file with no markers is one note. */
+export async function conflictUnits(repo: string, options: Selection): Promise<Unit[]> {
+  const top = topOf(repo);
+  const units: Unit[] = [];
+  for (const file of unmergedFiles(repo).filter((path) => selected(path, options))) {
+    const absolute = join(top, file);
+    if (!existsSync(absolute)) {
+      units.push(noteUnit(file, "deleted in the working tree on one side: keep it (git add) or remove it (git rm)"));
+      continue;
+    }
+    const text = readFileSync(absolute, "utf8");
+    const regions = conflictRegions(text);
+    if (regions.length === 0) {
+      units.push(noteUnit(file, "unmerged, no conflict markers: a delete/modify, mode or binary conflict"));
+      continue;
+    }
+    const lines = linesOf(text);
+    const tops = ((await extract(file, text)) ?? []).filter((entity) => entity.parent === null && entity.path !== "<top-level>");
+    for (const region of regions) {
+      const range = { start: Math.max(1, region.start - CONFLICT_CONTEXT), end: Math.min(lines.length, region.end + CONFLICT_CONTEXT) };
+      const rows = rowsOf(lines, range);
+      const names = tops.filter((entity) => entity.startLine <= region.end && region.start <= entity.endLine)
+        // Both sides of a block parse as definitions, so `b` shows twice (`b`, `b#2`): name it once.
+        .map((entity) => entity.path.replace(/#\d+$/, ""));
+      units.push(unitOf({ file, rows, entities: uniqueNames(names) }));
+    }
+  }
+  return units;
+}
+
+function noteUnit(file: string, note: string): Unit {
+  return unitOf({ file, rows: [{ text: note }], entities: [] });
+}
+
+/**
+ * Tracked and untracked, not ignored, files (with no --path, only those in a language sarhad parses), each tiled into one unit per top-level
+ * entity: the lines before an entity (imports, comments) go with it, the lines after the last one with the last.
+ */
+export async function implementUnits(repo: string, options: Selection): Promise<Unit[]> {
+  const top = topOf(repo);
+  const listed = git(repo, ["ls-files", "-z", "--full-name", "--cached", "--others", "--exclude-standard", "--", ":/"]);
+  const tracked = uniqueNames(listed.split("\0").filter(Boolean)).sort();
+  const files = tracked.filter((file) => !ignored(file) && (options.patterns.length > 0 ? selected(file, options) : supported.some((extension) => file.endsWith(extension))));
+  const units: Unit[] = [];
+  for (const file of files) {
+    const absolute = join(top, file);
+    if (!existsSync(absolute)) continue;
+    const text = readFileSync(absolute, "utf8");
+    if (text.includes("\0")) continue;
+    units.push(...(await fileUnits(file, text)));
+  }
+  return units;
+}
+
+async function fileUnits(file: string, text: string): Promise<Unit[]> {
+  const lines = linesOf(text);
+  if (text === "") return [];
+  const tops = ((await extract(file, text)) ?? [])
+    .filter((entity) => entity.parent === null && entity.path !== "<top-level>")
+    .sort((left, right) => left.startLine - right.startLine);
+  if (tops.length === 0) {
+    const rows = rowsOf(lines, { start: 1, end: lines.length });
+    return [unitOf({ file, rows, entities: [] })];
+  }
+  const spans: { start: number; end: number; names: string[] }[] = [];
+  for (const entity of tops) {
+    const previous = spans.at(-1);
+    // Two declarations on one line (`const a = 1, b = 2`) share a unit.
+    if (previous && entity.endLine <= previous.end) previous.names.push(entity.path);
+    else spans.push({ start: previous ? previous.end + 1 : 1, end: entity.endLine, names: [entity.path] });
+  }
+  spans[spans.length - 1].end = lines.length;
+  return spans.map((span) => {
+    const rows = rowsOf(lines, span);
+    return unitOf({ file, rows, entities: span.names });
+  });
+}

@@ -2,6 +2,7 @@
 // sarhad start [repo]          record the base, snapshot its API and errors
 // sarhad check [repo] [--json] report changes since base; exit 1 on CREEP or new errors
 // sarhad scopes [repo] [--json] check scopes against each other; exit 1 on an ERROR
+// sarhad split <mode> [repo] --max-tokens <n>  cut a review, conflicts or an implementation into chunks
 // sarhad --help | --version
 import { claims, inAnyScope, parseScopes, readScopeFiles } from "./scopes.ts";
 import { type Command, HELP, parseArgs } from "./args.ts";
@@ -15,6 +16,7 @@ import { diffChanges, type Change } from "./diff.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { typescript } from "./plugins/typescript.ts";
+import { split } from "./split/command.ts";
 
 const PLUGINS: Plugin[] = [typescript];
 
@@ -324,11 +326,23 @@ async function check(input: string, asJson: boolean): Promise<number> {
   return exit;
 }
 
+async function splitCommand(cmd: Extract<Command, { kind: "split" }>): Promise<number> {
+  const repo = preflight(cmd.repo);
+  const outcome = await split(cmd, { repo });
+  if (outcome.exit === 2) {
+    console.error(`sarhad: ${outcome.stderr}`);
+    return 2;
+  }
+  process.stdout.write(outcome.stdout);
+  return 0;
+}
+
 function run(cmd: Command): Promise<number> {
   if (cmd.kind === "help") { process.stdout.write(HELP); return Promise.resolve(0); }
   if (cmd.kind === "version") { console.log(`sarhad ${version()}`); return Promise.resolve(0); }
   if (cmd.kind === "start") return start(cmd.repo);
   if (cmd.kind === "scopes") return Promise.resolve(scopesCommand(cmd));
+  if (cmd.kind === "split") return splitCommand(cmd);
   return check(cmd.repo, cmd.json);
 }
 

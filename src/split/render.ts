@@ -1,0 +1,179 @@
+// A split's three outputs: a line per unit, JSON, and one markdown file per chunk to hand an agent.
+import { type Chunk, lineRange, type Unit } from "./pack.ts";
+
+export type SplitMode = "review" | "conflict" | "implement";
+
+export type ScopeRule = "any" | { edit: string[]; add?: true };
+
+export interface SplitResult {
+  mode: SplitMode;
+  maxTokens: number;
+  base?: string;
+  notes: Partial<Record<"high" | "mid" | "low", string>>;
+  chunks: Chunk[];
+  warnings: string[];
+}
+
+function where(unit: Unit): string {
+  const range = lineRange(unit);
+  if (!range) return unit.file;
+  return range.start === range.end ? `${unit.file}:${range.start}` : `${unit.file}:${range.start}-${range.end}`;
+}
+
+function partLabel(unit: Unit): string {
+  return unit.part ? `part ${unit.part.index}/${unit.part.count}` : "";
+}
+
+function totalTokens(chunks: Chunk[]): number {
+  return chunks.reduce((total, chunk) => total + chunk.tokens, 0);
+}
+
+/**
+ * What one implement chunk may change, as a .scopes file says it: `any` for a file the chunk holds whole;
+ * otherwise `edit` for the entities whose first part it holds, and `add` for the chunk with the file's first unit.
+ */
+export function chunkScope(chunk: Chunk, options: { chunks: Chunk[] }): Record<string, ScopeRule> {
+  const scope: Record<string, ScopeRule> = {};
+  for (const [file, units] of Map.groupBy(chunk.units, (unit) => unit.file)) {
+    const elsewhere = options.chunks.some((other) => other.id !== chunk.id && other.units.some((unit) => unit.file === file));
+    if (!elsewhere) {
+      scope[file] = "any";
+      continue;
+    }
+    const edit = [...new Set(units.filter((unit) => (unit.part?.index ?? 1) === 1).flatMap((unit) => unit.entities))];
+    const firstHolder = options.chunks.find((other) => other.units.some((unit) => unit.file === file));
+    const add = firstHolder?.id === chunk.id;
+    if (edit.length > 0 || add) scope[file] = add ? { edit, add: true } : { edit };
+  }
+  return scope;
+}
+
+function yamlScalar(text: string): string {
+  return /^[\w./-]+$/.test(text) && !/^[-.]/.test(text) ? text : JSON.stringify(text);
+}
+
+/** A chunk's scope as a .scopes file: one line per file, edit lists inline. */
+export function scopeYaml(scope: Record<string, ScopeRule>): string {
+  const lines: string[] = [];
+  for (const [file, rule] of Object.entries(scope)) {
+    if (rule === "any") {
+      lines.push(`${yamlScalar(file)}: any`);
+      continue;
+    }
+    const add = rule.add ? ", add: true" : "";
+    lines.push(`${yamlScalar(file)}: { edit: [${rule.edit.map(yamlScalar).join(", ")}]${add} }`);
+  }
+  return lines.length > 0 ? `${lines.join("\n")}\n` : "{}\n";
+}
+
+/** Entities cut into parts across chunks: no one chunk can own their whole text. */
+export function splitEntityWarnings(chunks: Chunk[]): string[] {
+  const holders = new Map<string, Set<number>>();
+  for (const chunk of chunks) {
+    for (const unit of chunk.units) {
+      if (!unit.part) continue;
+      const key = `${unit.file}::${unit.entities.join(", ") || "(no entity)"}`;
+      const ids = holders.get(key) ?? new Set<number>();
+      ids.add(chunk.id);
+      holders.set(key, ids);
+    }
+  }
+  const warnings: string[] = [];
+  for (const [key, ids] of holders) {
+    if (ids.size > 1) warnings.push(`${key} is larger than the budget and spread over chunks ${[...ids].join(", ")}`);
+  }
+  return warnings;
+}
+
+export function renderText(result: SplitResult): string {
+  const out: string[] = [];
+  for (const chunk of result.chunks) {
+    const tier = chunk.tier ? ` ${chunk.tier}` : "";
+    out.push(`chunk ${chunk.id}${tier} ~${chunk.tokens} tokens`);
+    for (const unit of chunk.units) {
+      const details = [unit.entities.join(", "), `~${unit.tokens}`, partLabel(unit), unit.why ? `(${unit.why})` : ""].filter(Boolean).join("  ");
+      out.push(`  ${where(unit)}  ${details}`);
+    }
+  }
+  for (const warning of result.warnings) out.push(`WARN ${warning}`);
+  const units = result.chunks.reduce((count, chunk) => count + chunk.units.length, 0);
+  out.push(result.chunks.length === 0
+    ? `result: nothing to split (${emptyReason(result.mode)})`
+    : `result: ${result.chunks.length} ${result.chunks.length === 1 ? "chunk" : "chunks"}, ~${totalTokens(result.chunks)} tokens in ${units} ${units === 1 ? "unit" : "units"}, at most ${result.maxTokens} per chunk`);
+  return `${out.join("\n")}\n`;
+}
+
+function emptyReason(mode: SplitMode): string {
+  switch (mode) {
+    case "review": return "no changes since the base";
+    case "conflict": return "no unmerged files";
+    case "implement": return "no files selected";
+    default: return isNever(mode);
+  }
+}
+
+function isNever(value: never): never {
+  throw new Error(`unexpected value: ${String(value)}`);
+}
+
+export function chunkFileName(chunk: Chunk, options: { count: number }): string {
+  const width = String(options.count).length;
+  return `chunk-${String(chunk.id).padStart(Math.max(width, 2), "0")}`;
+}
+
+export function renderJson(result: SplitResult, options: { files?: Map<number, string> }): string {
+  const chunks = result.chunks.map((chunk) => ({
+    id: chunk.id,
+    ...(chunk.tier ? { tier: chunk.tier } : {}),
+    ...(chunk.tier && result.notes[chunk.tier] ? { note: result.notes[chunk.tier] } : {}),
+    tokens: chunk.tokens,
+    ...(options.files?.has(chunk.id) ? { file: options.files.get(chunk.id) } : {}),
+    ...(result.mode === "implement" ? { scope: chunkScope(chunk, { chunks: result.chunks }) } : {}),
+    units: chunk.units.map((unit) => {
+      const range = lineRange(unit);
+      return {
+        file: unit.file, lines: range ? [range.start, range.end] : undefined, entities: unit.entities, tokens: unit.tokens,
+        ...(unit.tier ? { tier: unit.tier, why: unit.why } : {}),
+        ...(unit.part ? { part: `${unit.part.index}/${unit.part.count}` } : {}),
+      };
+    }),
+  }));
+  const report = { mode: result.mode, maxTokens: result.maxTokens, ...(result.base ? { base: result.base } : {}),
+    totalTokens: totalTokens(result.chunks), chunks, warnings: result.warnings };
+  return `${JSON.stringify(report, undefined, 2)}\n`;
+}
+
+/** A fence longer than any backtick run in the text, so the text cannot close it. */
+function fenceFor(text: string): string {
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((match) => match[0].length));
+  return "`".repeat(Math.max(3, longest + 1));
+}
+
+export const INTRO: Record<SplitMode, string> = {
+  review: "Review these diff hunks. Lines start with + (added), - (removed) or a space (context).",
+  conflict: "Resolve these merge conflicts in the working tree: keep what both sides meant, then remove every marker.",
+  implement: "You own the code below. Change only what your scope allows.",
+};
+
+/** The markdown file for one chunk: its instructions, then each unit under a heading naming file, lines and entities. */
+export function renderChunk(chunk: Chunk, options: { result: SplitResult }): string {
+  const { result } = options;
+  const out: string[] = [];
+  const tier = chunk.tier ? ` (${chunk.tier})` : "";
+  out.push(`# Chunk ${chunk.id} of ${result.chunks.length}${tier}, ~${chunk.tokens} tokens`, "", INTRO[result.mode]);
+  const note = chunk.tier ? result.notes[chunk.tier] : undefined;
+  if (note) out.push("", note);
+  if (result.mode === "implement") {
+    const scope = scopeYaml(chunkScope(chunk, { chunks: result.chunks })).trimEnd();
+    out.push("", "Scope:", "", "```yaml", scope, "```");
+  }
+  const language = result.mode === "review" ? "diff" : "";
+  for (const unit of chunk.units) {
+    const names = unit.entities.length > 0 ? `: ${unit.entities.join(", ")}` : "";
+    const part = unit.part ? ` (${partLabel(unit)})` : "";
+    const text = unit.rows.map((row) => row.text).join("\n");
+    const fence = fenceFor(text);
+    out.push("", `## ${where(unit)}${names}${part}`, "", `${fence}${language}`, text, fence);
+  }
+  return `${out.join("\n")}\n`;
+}
