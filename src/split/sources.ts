@@ -45,8 +45,11 @@ interface HitsOptions {
   lines: number[];
 }
 
-function hits(span: { startLine: number; endLine: number } | undefined, options: HitsOptions): boolean {
-  return span !== undefined && options.lines.some((line) => span.startLine <= line && line <= span.endLine);
+function hits(span: { startLine: number; endLine: number; lines?: number[] } | undefined, options: HitsOptions): boolean {
+  if (span === undefined) return false;
+  const { lines } = span;
+  if (lines) return options.lines.some((line) => lines.includes(line));
+  return options.lines.some((line) => span.startLine <= line && line <= span.endLine);
 }
 
 /** The lines of an entity's declaration: its text up to the body, which `header` holds with whitespace collapsed. */
@@ -58,15 +61,35 @@ function headerSpan(entity: Entity): { startLine: number; endLine: number } {
   return { startLine: entity.startLine, endLine: entity.startLine + entity.text.slice(0, end).split("\n").length - 1 };
 }
 
+interface HoldingOptions {
+  sign: string;
+  text: string;
+}
+
+/** How many of `rows` start with `sign` and hold `text`. */
+function countHolding(rows: Row[], options: HoldingOptions): number {
+  let count = 0;
+  for (const row of rows) if (row.text.startsWith(options.sign) && row.text.includes(options.text)) count++;
+  return count;
+}
+
 /**
  * The change as one hunk sees it, by the lines the hunk removes and adds (context lines change nothing):
  * undefined when it changes none of the entity's lines, and a changed declaration only when it changes a line of that.
  */
 function seenBy(change: Change, hunk: Hunk): Change | undefined {
   if (!hits(change.after, { lines: hunk.added }) && !hits(change.before, { lines: hunk.removed })) return undefined;
-  if (!change.headerChanged) return change;
+  // A suppression counts for the hunk only when its added rows outnumber its removed rows, matched by the comment's first line.
+  const newSuppressions: string[] = [];
+  for (const comment of change.newSuppressions) {
+    const firstLine = comment.split("\n")[0].trim();
+    const added = countHolding(hunk.rows, { sign: "+", text: firstLine });
+    const removed = countHolding(hunk.rows, { sign: "-", text: firstLine });
+    if (added > removed) newSuppressions.push(comment);
+  }
+  if (!change.headerChanged) return { ...change, newSuppressions };
   const header = hits(change.after && headerSpan(change.after), { lines: hunk.added }) || hits(change.before && headerSpan(change.before), { lines: hunk.removed });
-  return header ? change : { ...change, headerChanged: false };
+  return { ...change, headerChanged: header, newSuppressions };
 }
 
 export interface ReviewOptions extends Selection {
@@ -76,8 +99,10 @@ export interface ReviewOptions extends Selection {
 
 /** One unit per diff hunk from base to the working tree, named by the entities it touches and given a tier. */
 export async function reviewUnits(repo: string, options: ReviewOptions): Promise<Unit[]> {
-  const patches = parsePatch(workingPatch(repo, options.base)).filter((patch) => !ignored(patch.file) && selected(patch.file, options));
-  const changes = await diffChanges(fileChanges(repo, options.base));
+  // The whole repository, even when `repo` is a subdirectory: staging from a subdirectory leaves out every change outside it.
+  const top = topOf(repo);
+  const patches = parsePatch(workingPatch(top, options.base)).filter((patch) => !ignored(patch.file) && selected(patch.file, options));
+  const changes = await diffChanges(fileChanges(top, options.base));
   const units: Unit[] = [];
   for (const patch of patches) {
     const ofFile = changes.filter((change) => change.file === patch.file);

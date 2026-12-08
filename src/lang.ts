@@ -23,13 +23,52 @@ export type LangSpec = {
   // Nodes that wrap a definition and belong to its text (export, decorators, `const x =`).
   wrappers: Set<string>;
   // Is this top-level-or-member definition part of the public surface? `outer` is the
-  // definition including its wrappers; `parentExported` is the containing entity's answer.
-  exported(outer: Node, name: string, parentExported: boolean | null): boolean;
+  // definition including its wrappers; `parent` is the containing entity's answer, undefined at top level.
+  exported(outer: Node, options: ExportedOptions): boolean;
   // Comments that silence a checker. They count as code, so adding one is never a cosmetic edit.
   suppression?: RegExp;
 };
 
+export interface ExportedOptions {
+  name: string;
+  parent: boolean | undefined;
+}
+
 const TS_SUPPRESSION = /@ts-ignore\b|@ts-expect-error\b|@ts-nocheck\b|\beslint-disable/;
+
+/**
+ * A top-level declaration is exported by its own `export`, by a shared `export const a = 1, b = 2`,
+ * or by an `export { name }` list in the same file (a list with `from` re-exports another module),
+ * or by `export default name;`.
+ */
+function tsExported(outer: Node, options: ExportedOptions): boolean {
+  const { name, parent } = options;
+  if (parent !== undefined) return parent;
+  if (outer.type === "export_statement") return true;
+  if (outer.type === "variable_declarator" && outer.parent?.parent?.type === "export_statement") return true;
+  return outer.tree.rootNode.children.some(
+    (statement) =>
+      statement.type === "export_statement" &&
+      !statement.childForFieldName("source") &&
+      (isDefaultExportOf(statement, { name }) ||
+        (statement.children.find((child) => child.type === "export_clause")?.children ?? []).some(
+          (spec) => spec.type === "export_specifier" && spec.childForFieldName("name")?.text === name,
+        )),
+  );
+}
+
+interface IsDefaultExportOfOptions {
+  name: string;
+}
+
+/** `export default name;`: a `default` keyword and an identifier with the name in the same statement. */
+function isDefaultExportOf(statement: Node, options: IsDefaultExportOfOptions): boolean {
+  const children = statement.children;
+  return (
+    children.some((child) => child.type === "default") &&
+    children.some((child) => child.type === "identifier" && child.text === options.name)
+  );
+}
 
 export const LANGS: LangSpec[] = [
   {
@@ -38,7 +77,7 @@ export const LANGS: LangSpec[] = [
     wasm: grammar("tree-sitter-typescript/tree-sitter-typescript.wasm"),
     query: queryText("typescript"),
     wrappers: new Set(["export_statement", "ambient_declaration", "lexical_declaration", "variable_declaration"]),
-    exported: (outer, _n, parent) => parent ?? outer.type === "export_statement",
+    exported: (outer, options: ExportedOptions) => tsExported(outer, options),
     suppression: TS_SUPPRESSION,
   },
   {
@@ -47,7 +86,7 @@ export const LANGS: LangSpec[] = [
     wasm: grammar("tree-sitter-typescript/tree-sitter-tsx.wasm"),
     query: queryText("typescript"),
     wrappers: new Set(["export_statement", "ambient_declaration", "lexical_declaration", "variable_declaration"]),
-    exported: (outer, _n, parent) => parent ?? outer.type === "export_statement",
+    exported: (outer, options: ExportedOptions) => tsExported(outer, options),
     suppression: TS_SUPPRESSION,
   },
   {
@@ -56,7 +95,7 @@ export const LANGS: LangSpec[] = [
     wasm: grammar("tree-sitter-python/tree-sitter-python.wasm"),
     query: queryText("python"),
     wrappers: new Set(["decorated_definition", "expression_statement"]),
-    exported: (_o, name, parent) => (parent ?? true) && (!name.startsWith("_") || /^__\w+__$/.test(name)),
+    exported: (_o, options: ExportedOptions) => (options.parent ?? true) && (!options.name.startsWith("_") || /^__\w+__$/.test(options.name)),
     // flake8 reads `# NOQA` in any case, so the pattern does too.
     suppression: /\btype:\s*ignore\b|\bnoqa\b|\bpyright:\s*ignore\b|\bpylint:\s*disable\b/i,
   },
@@ -67,8 +106,8 @@ export const LANGS: LangSpec[] = [
     query: queryText("zig"),
     wrappers: new Set([]),
     // Fields of a pub container are public; declarations need their own `pub`.
-    exported: (outer, _n, parent) =>
-      outer.type === "container_field" ? !!parent : outer.children.some((c) => c?.type === "pub"),
+    exported: (outer, options: ExportedOptions) =>
+      outer.type === "container_field" ? !!options.parent : outer.children.some((c) => c?.type === "pub"),
     // No suppression comment syntax yet.
   },
 ];
