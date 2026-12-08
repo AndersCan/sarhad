@@ -1,5 +1,5 @@
+import { lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { FileChange } from "./diff.ts";
@@ -51,16 +51,43 @@ export function fileChanges(repo: string, base: string): FileChange[] {
   const show = (p: string) => execFileSync("git", ["-C", repo, "show", `${base}:${p}`], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe" });
   // Paths are relative to the top of the work tree, which may sit above `repo` (a subdirectory); --no-relative keeps that under diff.relative=true.
   const top = git(repo, ["rev-parse", "--show-toplevel"]);
-  function disk(file: string): string { return readFileSync(join(top, file), "utf8"); }
-  const lines = diffWorkingTree(repo, { base, args: ["--name-status", "-M"] }).split("\n").filter(Boolean);
-  return lines.flatMap((l): FileChange[] => {
-    const [st, a, b] = l.split("\t");
+  function disk(file: string): string { return onDisk(join(top, file)); }
+  return rawEntries(diffWorkingTree(repo, { base, args: ["--raw", "-z", "-M"] })).flatMap((entry): FileChange[] => {
+    const { status, a, b } = entry;
     if (ignored(b ?? a)) return [];
-    if (st === "A") return [{ file: a, before: null, after: disk(a) }];
-    if (st === "D") return [{ file: a, before: show(a), after: null }];
-    if (st.startsWith("R")) return [{ file: b, oldFile: a, before: show(a), after: disk(b) }];
-    return [{ file: a, before: show(a), after: disk(a) }];
+    // A submodule is a commit, not a file: git shows it as the commit it points at.
+    function before(file: string): string { return entry.oldMode === SUBMODULE ? `Subproject commit ${entry.oldSha}\n` : show(file); }
+    function after(file: string): string { return entry.newMode === SUBMODULE ? `Subproject commit ${entry.newSha}\n` : disk(file); }
+    if (status === "A") return [{ file: a, before: null, after: after(a) }];
+    if (status === "D") return [{ file: a, before: before(a), after: null }];
+    if (status.startsWith("R")) return [{ file: b ?? a, oldFile: a, before: before(a), after: after(b ?? a) }];
+    return [{ file: a, before: before(a), after: after(a) }];
   });
+}
+
+const SUBMODULE = "160000";
+
+interface RawEntry { status: string; oldMode: string; newMode: string; oldSha: string; newSha: string; a: string; b?: string }
+
+/** `--raw -z` entries: modes, shas and a status, then one path, or two for a rename or copy. Paths come unquoted, as stored. */
+function rawEntries(text: string): RawEntry[] {
+  const fields = text.split("\0");
+  const entries: RawEntry[] = [];
+  for (let index = 0; index < fields.length - 1;) {
+    const [oldMode, newMode, oldSha, newSha, status] = fields[index].slice(1).split(" ");
+    const paired = status.startsWith("R") || status.startsWith("C");
+    entries.push({ status, oldMode, newMode, oldSha, newSha, a: fields[index + 1], ...(paired ? { b: fields[index + 2] } : {}) });
+    index += paired ? 3 : 2;
+  }
+  return entries;
+}
+
+/** A file's content as git stores it: a symlink is its target path, and a directory (a submodule) has none. */
+function onDisk(path: string): string {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink()) return readlinkSync(path, "utf8");
+  if (stat.isDirectory()) return "";
+  return readFileSync(path, "utf8");
 }
 
 /** `git diff` of base against a throwaway index holding the whole working tree, so untracked files and renames show up. */

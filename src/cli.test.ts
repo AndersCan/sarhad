@@ -1,6 +1,6 @@
 // One test per hand-tested edge case: a real git repo in a temp dir, `start`, an edit, `check --json`.
 import { after, test } from "node:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git as gitIn, snapshotCommit } from "./git.ts";
 import assert from "node:assert/strict";
@@ -1026,4 +1026,48 @@ test("workspace package with its base cache missing: its own node_modules resolv
   assert.match(result.stderr, /WARN no cached base/);
   const report = parseReport(result.stdout);
   assert.deepEqual([report.apiChanges, report.newErrors], [[], []]);
+});
+
+test("file names git quotes (non-ASCII, a quote, a tab, a trailing space) are read and reported as stored", () => {
+  const dir = repo({ g: "src/**: any\n" });
+  const names = ["src/é.ts", "src/日本.ts", "src/q\"uote.ts", "src/tab\there.ts", "src/zz.ts "];
+  write(dir, Object.fromEntries(names.map((name, index) => [name, `export const v${index} = ${index};\n`])));
+  const checked = check(dir);
+  for (const [index, name] of names.slice(0, -1).entries()) assert.equal(checked.row(`${name}::v${index}`).creep, false);
+  // Not a .ts name once the space is kept, so it is one <file> row.
+  assert.equal(checked.row("src/zz.ts ::<file>").creep, false);
+  checked.exitIs(0);
+});
+
+test("symlinks are read as their target path: a dangling link, a link to a folder and a retargeted link", () => {
+  const dir = init({ g: "src/**: any\n" });
+  symlinkSync("b.ts", join(dir, "src/link.ts"));
+  for (const args of [["add", "-A"], ["commit", "-qm", "link"]]) assert.equal(spawnSync("git", args, { cwd: dir }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  rmSync(join(dir, "src/link.ts"));
+  symlinkSync("a.ts", join(dir, "src/link.ts"));
+  symlinkSync("missing.ts", join(dir, "src/dangling.ts"));
+  mkdirSync(join(dir, "src/folder"));
+  symlinkSync("folder", join(dir, "src/folder-link"));
+  const checked = check(dir);
+  const files = new Set<string>();
+  for (const change of checked.report.changes) files.add(change.file);
+  for (const file of ["src/link.ts", "src/dangling.ts", "src/folder-link"]) assert.ok(files.has(file), `${file} not reported`);
+  checked.exitIs(0);
+});
+
+test("a submodule that moved to another commit is read as that commit, not as a file", () => {
+  const inner = mkdtempSync(join(tmpdir(), "sarhad-inner-"));
+  dirs.push(inner);
+  const run = (cwd: string, args: string[]) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@x", "-c", "protocol.file.allow=always", ...args], { cwd }).status, 0);
+  run(inner, ["init", "-q"]);
+  run(inner, ["commit", "-q", "--allow-empty", "-m", "one"]);
+  const dir = init({ g: "vendor/**: any\n" });
+  run(dir, ["submodule", "add", "-q", inner, "vendor/inner"]);
+  run(dir, ["commit", "-qm", "submodule"]);
+  assert.equal(cli(["start", dir]).status, 0);
+  run(join(dir, "vendor/inner"), ["commit", "-q", "--allow-empty", "-m", "two"]);
+  const checked = check(dir);
+  assert.equal(checked.row("vendor/inner::<file>").creep, false);
+  checked.exitIs(0);
 });
