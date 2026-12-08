@@ -67,9 +67,13 @@ function headerSpan(entity: Entity): { startLine: number; endLine: number } {
  */
 function seenBy(change: Change, hunk: Hunk): Change | undefined {
   if (!hits(change.after, { lines: hunk.added }) && !hits(change.before, { lines: hunk.removed })) return undefined;
-  if (!change.headerChanged) return change;
+  // A suppression counts for the hunk only when one of the hunk's added rows holds it.
+  const addedRows: string[] = [];
+  for (const row of hunk.rows) if (row.text.startsWith("+")) addedRows.push(row.text);
+  const newSuppressions = change.newSuppressions.filter((comment) => addedRows.some((text) => text.includes(comment)));
+  if (!change.headerChanged) return { ...change, newSuppressions };
   const header = hits(change.after && headerSpan(change.after), { lines: hunk.added }) || hits(change.before && headerSpan(change.before), { lines: hunk.removed });
-  return header ? change : { ...change, headerChanged: false };
+  return { ...change, headerChanged: header, newSuppressions };
 }
 
 export interface ReviewOptions extends Selection {
