@@ -152,6 +152,14 @@ function splitOf(flags: Flags): Parsed {
   if (!/^[1-9]\d*$/.test(raw)) return splitError(`--max-tokens must be a positive whole number, not "${raw}"`);
   if (!Number.isSafeInteger(Number(raw))) return splitError(`--max-tokens must be at most ${Number.MAX_SAFE_INTEGER}`);
   const { base, tiers, out, path } = flags.values;
+  const emptyOptions = [
+    { name: "base", empty: base === "" },
+    { name: "tiers", empty: tiers === "" },
+    { name: "out", empty: out === "" },
+    { name: "path", empty: Array.isArray(path) && path.some((glob) => glob === "") },
+  ];
+  const emptyOption = emptyOptions.find((option) => option.empty);
+  if (emptyOption !== undefined) return splitError(`--${emptyOption.name} needs a value`);
   if (mode !== "review" && base !== undefined) return splitError(`--base is for split review, not ${mode}`);
   if (mode !== "review" && tiers !== undefined) return splitError(`--tiers is for split review, not ${mode}`);
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
