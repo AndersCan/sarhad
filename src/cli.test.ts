@@ -1033,7 +1033,8 @@ test("file names git quotes (non-ASCII, a quote, a tab, a trailing space) are re
   const names = ["src/é.ts", "src/日本.ts", "src/q\"uote.ts", "src/tab\there.ts", "src/zz.ts "];
   write(dir, Object.fromEntries(names.map((name, index) => [name, `export const v${index} = ${index};\n`])));
   const checked = check(dir);
-  for (const [index, name] of names.slice(0, -1).entries()) assert.equal(checked.row(`${name}::v${index}`).creep, false);
+  const plain = names.slice(0, -1);
+  for (const [index, name] of plain.entries()) assert.equal(checked.row(`${name}::v${index}`).creep, false);
   // Not a .ts name once the space is kept, so it is one <file> row.
   assert.equal(checked.row("src/zz.ts ::<file>").creep, false);
   checked.exitIs(0);
@@ -1059,14 +1060,17 @@ test("symlinks are read as their target path: a dangling link, a link to a folde
 test("a submodule that moved to another commit is read as that commit, not as a file", () => {
   const inner = mkdtempSync(join(tmpdir(), "sarhad-inner-"));
   dirs.push(inner);
-  const run = (cwd: string, args: string[]) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@x", "-c", "protocol.file.allow=always", ...args], { cwd }).status, 0);
-  run(inner, ["init", "-q"]);
-  run(inner, ["commit", "-q", "--allow-empty", "-m", "one"]);
+  interface RunOptions { args: string[] }
+  function run(cwd: string, options: RunOptions) {
+    assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@x", "-c", "protocol.file.allow=always", ...options.args], { cwd }).status, 0);
+  }
+  run(inner, { args: ["init", "-q"] });
+  run(inner, { args: ["commit", "-q", "--allow-empty", "-m", "one"] });
   const dir = init({ g: "vendor/**: any\n" });
-  run(dir, ["submodule", "add", "-q", inner, "vendor/inner"]);
-  run(dir, ["commit", "-qm", "submodule"]);
+  run(dir, { args: ["submodule", "add", "-q", inner, "vendor/inner"] });
+  run(dir, { args: ["commit", "-qm", "submodule"] });
   assert.equal(cli(["start", dir]).status, 0);
-  run(join(dir, "vendor/inner"), ["commit", "-q", "--allow-empty", "-m", "two"]);
+  run(join(dir, "vendor/inner"), { args: ["commit", "-q", "--allow-empty", "-m", "two"] });
   const checked = check(dir);
   assert.equal(checked.row("vendor/inner::<file>").creep, false);
   checked.exitIs(0);

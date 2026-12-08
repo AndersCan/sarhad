@@ -58,10 +58,12 @@ export function fileChanges(repo: string, base: string): FileChange[] {
     // A submodule is a commit, not a file: git shows it as the commit it points at.
     function before(file: string): string { return entry.oldMode === SUBMODULE ? `Subproject commit ${entry.oldSha}\n` : show(file); }
     function after(file: string): string { return entry.newMode === SUBMODULE ? `Subproject commit ${entry.newSha}\n` : disk(file); }
-    if (status === "A") return [{ file: a, before: null, after: after(a) }];
-    if (status === "D") return [{ file: a, before: before(a), after: null }];
-    if (status.startsWith("R")) return [{ file: b ?? a, oldFile: a, before: before(a), after: after(b ?? a) }];
-    return [{ file: a, before: before(a), after: after(a) }];
+    switch (status[0]) {
+      case "A": return [{ file: a, before: null, after: after(a) }];
+      case "D": return [{ file: a, before: before(a), after: null }];
+      case "R": return [{ file: b ?? a, oldFile: a, before: before(a), after: after(b ?? a) }];
+      default: return [{ file: a, before: before(a), after: after(a) }];
+    }
   });
 }
 
@@ -82,11 +84,9 @@ function rawEntries(text: string): RawEntry[] {
   return entries;
 }
 
-/** A file's content as git stores it: a symlink is its target path, and a directory (a submodule) has none. */
+/** A file's content as git stores it: a symlink is its target path. */
 function onDisk(path: string): string {
-  const stat = lstatSync(path);
-  if (stat.isSymbolicLink()) return readlinkSync(path, "utf8");
-  if (stat.isDirectory()) return "";
+  if (lstatSync(path).isSymbolicLink()) return readlinkSync(path, "utf8");
   return readFileSync(path, "utf8");
 }
 
