@@ -31,6 +31,30 @@ export type LangSpec = {
 
 const TS_SUPPRESSION = /@ts-ignore\b|@ts-expect-error\b|@ts-nocheck\b|\beslint-disable/;
 
+interface TsExportedOptions {
+  name: string;
+  parent: boolean | null;
+}
+
+/**
+ * A top-level declaration is exported by its own `export`, by a shared `export const a = 1, b = 2`,
+ * or by an `export { name }` list in the same file (a list with `from` re-exports another module).
+ */
+function tsExported(outer: Node, options: TsExportedOptions): boolean {
+  const { name, parent } = options;
+  if (parent !== null) return parent;
+  if (outer.type === "export_statement") return true;
+  if (outer.type === "variable_declarator" && outer.parent?.parent?.type === "export_statement") return true;
+  return outer.tree.rootNode.children.some(
+    (statement) =>
+      statement.type === "export_statement" &&
+      !statement.childForFieldName("source") &&
+      (statement.children.find((child) => child.type === "export_clause")?.children ?? []).some(
+        (spec) => spec.type === "export_specifier" && spec.childForFieldName("name")?.text === name,
+      ),
+  );
+}
+
 export const LANGS: LangSpec[] = [
   {
     id: "typescript",
@@ -38,7 +62,7 @@ export const LANGS: LangSpec[] = [
     wasm: grammar("tree-sitter-typescript/tree-sitter-typescript.wasm"),
     query: queryText("typescript"),
     wrappers: new Set(["export_statement", "ambient_declaration", "lexical_declaration", "variable_declaration"]),
-    exported: (outer, _n, parent) => parent ?? outer.type === "export_statement",
+    exported: (outer, name, parent) => tsExported(outer, { name, parent }),
     suppression: TS_SUPPRESSION,
   },
   {
@@ -47,7 +71,7 @@ export const LANGS: LangSpec[] = [
     wasm: grammar("tree-sitter-typescript/tree-sitter-tsx.wasm"),
     query: queryText("typescript"),
     wrappers: new Set(["export_statement", "ambient_declaration", "lexical_declaration", "variable_declaration"]),
-    exported: (outer, _n, parent) => parent ?? outer.type === "export_statement",
+    exported: (outer, name, parent) => tsExported(outer, { name, parent }),
     suppression: TS_SUPPRESSION,
   },
   {

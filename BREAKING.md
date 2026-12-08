@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-- `split review` run from a subdirectory, or given one as `<repo>`, now reviews the whole repository. It used to leave out every change outside that folder, committed ones included.
+- `split review` run from a subdirectory, or given one as `<repo>`, now
+  reviews the whole repository. It used to leave out every change outside that
+  folder, committed ones included.
+- A declaration exported through an `export { name }` list, or one of several
+  declarators in `export const a = 1, b = 2`, now counts as exported:
+  `split review` tiers a change to its declaration `high`, and `check` marks it
+  as a signature change (`!`).
 - A file moved with `mv` outside every scope is now CREEP: `check` exits 1
   (it used to report clean). A pure rename with no edits is a `moved` row.
 - With `diff.relative=true` in git config, a repo given as a subdirectory now
