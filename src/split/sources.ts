@@ -45,8 +45,11 @@ interface HitsOptions {
   lines: number[];
 }
 
-function hits(span: { startLine: number; endLine: number } | undefined, options: HitsOptions): boolean {
-  return span !== undefined && options.lines.some((line) => span.startLine <= line && line <= span.endLine);
+function hits(span: { startLine: number; endLine: number; lines?: number[] } | undefined, options: HitsOptions): boolean {
+  if (span === undefined) return false;
+  const { lines } = span;
+  if (lines) return options.lines.some((line) => lines.includes(line));
+  return options.lines.some((line) => span.startLine <= line && line <= span.endLine);
 }
 
 /** The lines of an entity's declaration: its text up to the body, which `header` holds with whitespace collapsed. */

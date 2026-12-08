@@ -12,6 +12,8 @@ export type Entity = {
   text: string;       // definition including wrappers (export, decorators)
   startLine: number;  // 1-based
   endLine: number;
+  /** For `<top-level>`, the 1-based lines its code sits on; its startLine..endLine range holds other entities too. */
+  lines?: number[];
   tokens: string;     // hash of leaf tokens without ordinary comments: equal means cosmetic-only edit
   suppressions: string[]; // suppression comments inside it (`// @ts-ignore`), trimmed
   shape: string;      // hash of tokens with this entity's own name blanked: finds renames/moves
@@ -133,8 +135,13 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
   if (rest.length) {
     const toks = rest.map((t) => t.text).join("\u0001");
     const lines = [...new Set(rest.map((t) => t.startPosition.row))];
+    const codeRows = new Set<number>();
+    for (const t of rest) codeRows.add(t.startPosition.row).add(t.endPosition.row);
+    const codeLines: number[] = [];
+    for (const row of [...codeRows].sort((a, b) => a - b)) codeLines.push(row + 1);
     out.push({ path: "<top-level>", name: "<top-level>", kind: "module", parent: null, exported: false,
       text: lines.map((r) => text.split("\n")[r]).join("\n"), startLine: lines[0] + 1, endLine: lines.at(-1)! + 1,
+      lines: codeLines,
       tokens: h(toks), shape: h(toks), header: "", suppressions: suppressionsOf(rest) });
   }
   return out;
