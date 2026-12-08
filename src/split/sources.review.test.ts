@@ -122,3 +122,12 @@ test("review: only the hunk that adds a suppression is tiered for it", async () 
     { file: "a.ts", tier: "mid", why: "code changed" },
   ]);
 });
+
+test("review: an edit inside a multi-line top-level literal is named <top-level>", async () => {
+  const repo = repoWith({ "a.ts": "run(`\n  one\n  five\n  six\n`);\n" });
+  write(repo, { "a.ts": "run(`\n  one\n  FIVE\n  six\n`);\n" });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ entities: unit.entities, tier: unit.tier, why: unit.why })), [
+    { entities: ["<top-level>"], tier: "mid", why: "code changed" },
+  ]);
+});
