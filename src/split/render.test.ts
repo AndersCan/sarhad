@@ -1,0 +1,115 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parse } from "yaml";
+import type { Chunk, Unit } from "./pack.ts";
+import {
+  chunkFileName, chunkScope, renderChunk, renderText, scopeYaml, splitEntityWarnings, type SplitResult,
+} from "./render.ts";
+import type { ScopeRule } from "./render.ts";
+
+function unit(overrides: Partial<Unit> & { file: string }): Unit {
+  return {
+    rows: [{ text: "+const x = 1;", line: 1 }],
+    tokens: 10,
+    entities: ["f"],
+    ...overrides,
+  };
+}
+
+function chunk(id: number, units: Unit[], extra: Partial<Chunk> = {}): Chunk {
+  return { id, tokens: units.reduce((total, u) => total + u.tokens, 0), units, ...extra };
+}
+
+function resultOf(chunks: Chunk[], extra: Partial<SplitResult> = {}): SplitResult {
+  return { mode: "review", maxTokens: 1000, notes: {}, chunks, warnings: [], ...extra };
+}
+
+test("chunkScope: a file held only by this chunk is any", () => {
+  const a = chunk(1, [unit({ file: "src/a.ts" })]);
+  const b = chunk(2, [unit({ file: "src/b.ts" })]);
+  assert.deepEqual(chunkScope(a, { chunks: [a, b] }), { "src/a.ts": "any" });
+});
+
+test("chunkScope: a file spread over two chunks gives the first add and edit, the second edit only", () => {
+  const first = chunk(1, [unit({ file: "src/a.ts", entities: ["one"] })]);
+  const second = chunk(2, [unit({ file: "src/a.ts", entities: ["two"] })]);
+  const chunks = [first, second];
+  assert.deepEqual(chunkScope(first, { chunks }), { "src/a.ts": { edit: ["one"], add: true } });
+  assert.deepEqual(chunkScope(second, { chunks }), { "src/a.ts": { edit: ["two"] } });
+});
+
+test("chunkScope: an entity whose part index is 2 is not in an edit list", () => {
+  const first = chunk(1, [unit({ file: "src/a.ts", entities: ["big"], part: { index: 1, count: 2 } })]);
+  const second = chunk(2, [unit({ file: "src/a.ts", entities: ["big"], part: { index: 2, count: 2 } })]);
+  const scope = chunkScope(second, { chunks: [first, second] });
+  assert.equal(JSON.stringify(scope).includes('"edit"'), false);
+  const firstScope = chunkScope(first, { chunks: [first, second] });
+  assert.deepEqual(firstScope, { "src/a.ts": { edit: ["big"], add: true } });
+});
+
+test("scopeYaml: parses back to the same object and quotes <top-level>", () => {
+  const scope: Record<string, ScopeRule> = {
+    "src/a.ts": "any",
+    "<top-level>": { edit: ["Foo::bar", "baz"], add: true as const },
+    "src/b.ts": { edit: ["qux"] },
+  };
+  const text = scopeYaml(scope);
+  assert.match(text, /"<top-level>"/);
+  assert.deepEqual(parse(text), scope);
+});
+
+test("splitEntityWarnings: names an entity whose parts are in two chunks", () => {
+  const first = chunk(1, [unit({ file: "src/a.ts", entities: ["big"], part: { index: 1, count: 2 } })]);
+  const second = chunk(2, [unit({ file: "src/a.ts", entities: ["big"], part: { index: 2, count: 2 } })]);
+  const warnings = splitEntityWarnings([first, second]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /src\/a\.ts::big/);
+  assert.match(warnings[0], /chunks 1, 2/);
+});
+
+test("renderText: ends with a result line", () => {
+  const text = renderText(resultOf([chunk(1, [unit({ file: "src/a.ts" })])]));
+  const lines = text.trimEnd().split("\n");
+  assert.match(lines[lines.length - 1], /^result: 1 chunk, /);
+});
+
+test("renderText: says nothing to split for zero chunks", () => {
+  const text = renderText(resultOf([]));
+  const lines = text.trimEnd().split("\n");
+  assert.match(lines[lines.length - 1], /^result: nothing to split/);
+  assert.match(text, /nothing to split/);
+});
+
+test("renderChunk: uses a fence longer than any backtick run in the unit text", () => {
+  const body = unit({ file: "src/a.ts", rows: [{ text: "+const s = ```x```;", line: 1 }] });
+  const out = renderChunk(chunk(1, [body]), { result: resultOf([chunk(1, [body])]) });
+  const fenceLines = out.split("\n").filter((line) => /^`{3,}/.test(line));
+  assert.ok(fenceLines.length >= 2);
+  const fence = fenceLines[0].match(/^`+/)![0];
+  assert.ok(fence.length > 3, `fence ${fence} should be longer than 3`);
+  assert.ok(out.includes("+const s = ```x```;"));
+});
+
+test("renderChunk: uses a diff fence for review mode", () => {
+  const body = unit({ file: "src/a.ts" });
+  const out = renderChunk(chunk(1, [body]), { result: resultOf([chunk(1, [body])]) });
+  assert.ok(out.includes("```diff\n+const x = 1;\n```"));
+});
+
+test("renderChunk: includes the tier note", () => {
+  const body = unit({ file: "src/a.ts", tier: "high", why: "exported" });
+  const chunked = chunk(1, [body], { tier: "high" });
+  const out = renderChunk(chunked, { result: resultOf([chunked], { notes: { high: "Read every line twice." } }) });
+  assert.ok(out.includes("Read every line twice."));
+  assert.match(out, /# Chunk 1 of 1 \(high\)/);
+});
+
+test("chunkFileName: pads to two digits", () => {
+  assert.equal(chunkFileName(chunk(1, []), { count: 5 }), "chunk-01");
+  assert.equal(chunkFileName(chunk(12, []), { count: 20 }), "chunk-12");
+});
+
+test("chunkFileName: widens past 99", () => {
+  assert.equal(chunkFileName(chunk(7, []), { count: 150 }), "chunk-007");
+  assert.equal(chunkFileName(chunk(100, []), { count: 150 }), "chunk-100");
+});

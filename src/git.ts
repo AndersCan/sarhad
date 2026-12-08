@@ -44,7 +44,7 @@ export function snapshotCommit(repo: string): string {
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
-const ignored = (p: string) => p.startsWith(".scopes/");
+export const ignored = (p: string) => p.startsWith(".scopes/");
 
 /** Every file that differs between base and the working tree, untracked files included. */
 export function fileChanges(repo: string, base: string): FileChange[] {
@@ -52,20 +52,30 @@ export function fileChanges(repo: string, base: string): FileChange[] {
   // Paths are relative to the top of the work tree, which may sit above `repo` (a subdirectory); --no-relative keeps that under diff.relative=true.
   const top = git(repo, ["rev-parse", "--show-toplevel"]);
   function disk(file: string): string { return readFileSync(join(top, file), "utf8"); }
-  // Diff a throwaway index holding the whole working tree, so untracked files and renames show up.
+  const lines = diffWorkingTree(repo, { base, args: ["--name-status", "-M"] }).split("\n").filter(Boolean);
+  return lines.flatMap((l): FileChange[] => {
+    const [st, a, b] = l.split("\t");
+    if (ignored(b ?? a)) return [];
+    if (st === "A") return [{ file: a, before: null, after: disk(a) }];
+    if (st === "D") return [{ file: a, before: show(a), after: null }];
+    if (st.startsWith("R")) return [{ file: b, oldFile: a, before: show(a), after: disk(b) }];
+    return [{ file: a, before: show(a), after: disk(a) }];
+  });
+}
+
+/** `git diff` of base against a throwaway index holding the whole working tree, so untracked files and renames show up. */
+function diffWorkingTree(repo: string, options: { base: string; args: string[]; config?: string[] }): string {
+  const { base, args, config = [] } = options;
   const tmp = mkdtempSync(join(tmpdir(), "swarm-idx-"));
   try {
     const env = { ...process.env, GIT_INDEX_FILE: join(tmp, "index") };
     git(repo, ["read-tree", base], { env });
     stageTree(repo, { env, base });
-    const lines = git(repo, ["diff", "--cached", "--no-relative", "--name-status", "-M", base], { env }).split("\n").filter(Boolean);
-    return lines.flatMap((l): FileChange[] => {
-      const [st, a, b] = l.split("\t");
-      if (ignored(b ?? a)) return [];
-      if (st === "A") return [{ file: a, before: null, after: disk(a) }];
-      if (st === "D") return [{ file: a, before: show(a), after: null }];
-      if (st.startsWith("R")) return [{ file: b, oldFile: a, before: show(a), after: disk(b) }];
-      return [{ file: a, before: show(a), after: disk(a) }];
-    });
+    return git(repo, [...config, "diff", "--cached", "--no-relative", ...args, base], { env });
   } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+/** The unified diff (three lines of context) from base to the working tree, untracked files included. */
+export function workingPatch(repo: string, base: string): string {
+  return diffWorkingTree(repo, { base, args: ["--no-color", "--no-ext-diff", "-M", "-U3"], config: ["-c", "core.quotePath=off"] });
 }

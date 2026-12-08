@@ -1,0 +1,223 @@
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs, USAGE } from "../src/args.ts";
+import { estimateTokens } from "../src/split/tokens.ts";
+
+const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+
+function sarhad(args: string[], cwd: string) {
+  return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd, timeout: 60_000 });
+}
+
+function git(cwd: string, args: string[]) {
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const run = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 60_000, env });
+  return run.stdout.trim();
+}
+
+function repoWith(files: Record<string, string>): string {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-split-"));
+  git(repo, ["init", "-q", "-b", "main"]);
+  write(repo, files);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "base"]);
+  return repo;
+}
+
+function write(repo: string, files: Record<string, string>): void {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(repo, path, ".."), { recursive: true });
+    writeFileSync(join(repo, path), text);
+  }
+}
+
+function functions(prefix: string, count: number): string {
+  return Array.from({ length: count }, (_, index) => `export function ${prefix}${index}(value: number): number {\n  const doubled = value * ${index + 2};\n  return doubled + ${index};\n}\n`).join("\n");
+}
+
+interface JsonUnit { file: string; lines?: [number, number]; entities: string[]; tokens: number; tier?: string; why?: string; part?: string }
+interface JsonChunk { id: number; tier?: string; note?: string; tokens: number; file?: string; scope?: Record<string, unknown>; units: JsonUnit[] }
+interface JsonReport { mode: string; maxTokens: number; base?: string; totalTokens: number; chunks: JsonChunk[]; warnings: string[] }
+
+function report(run: { stdout: string; stderr: string; status: number | null }): JsonReport {
+  assert.equal(run.status, 0, run.stderr);
+  return JSON.parse(run.stdout);
+}
+
+test("parseArgs: split takes a mode, a repo and its options", () => {
+  assert.deepEqual(parseArgs(["split", "review", "--max-tokens", "8000"]),
+    { ok: true, cmd: { kind: "split", mode: "review", repo: ".", maxTokens: 8000, json: false, paths: [] } });
+  assert.deepEqual(parseArgs(["split", "implement", "r", "--max-tokens", "500", "--path", "src/**", "--path", "lib/*.ts", "--out", "o", "--json"]),
+    { ok: true, cmd: { kind: "split", mode: "implement", repo: "r", maxTokens: 500, json: true, paths: ["src/**", "lib/*.ts"], out: "o" } });
+  assert.deepEqual(parseArgs(["split", "review", "--max-tokens", "900", "--base", "main", "--tiers", "t.yaml"]),
+    { ok: true, cmd: { kind: "split", mode: "review", repo: ".", maxTokens: 900, json: false, paths: [], base: "main", tiers: "t.yaml" } });
+});
+
+test("parseArgs: split refuses what it cannot run", () => {
+  const refused = (argv: string[], message: string) => assert.deepEqual(parseArgs(argv), { ok: false, error: { message, usage: USAGE.split } });
+  refused(["split", "--max-tokens", "9"], "split needs a mode: review, conflict or implement");
+  refused(["split", "merge", "--max-tokens", "9"], 'unknown split mode "merge" (use review, conflict or implement)');
+  refused(["split", "review"], "split needs --max-tokens <n>");
+  refused(["split", "review", "--max-tokens", "1e3"], '--max-tokens must be a positive whole number, not "1e3"');
+  refused(["split", "review", "--max-tokens", "0"], '--max-tokens must be a positive whole number, not "0"');
+  refused(["split", "conflict", "--max-tokens", "9", "--base", "main"], "--base is for split review, not conflict");
+  refused(["split", "implement", "--max-tokens", "9", "--tiers", "t.yaml"], "--tiers is for split review, not implement");
+  refused(["split", "review", "a", "b", "--max-tokens", "9"], 'split takes one <repo>; extra argument "b"');
+  assert.deepEqual(parseArgs(["check", "--max-tokens", "9"]), { ok: false, error: { message: 'unknown option "--max-tokens" for check', usage: USAGE.check } });
+});
+
+test("split review: tiers first, every chunk within budget, untracked files included", () => {
+  const repo = repoWith({
+    "src/api.ts": "export function parse(text: string): string {\n  return text.trim();\n}\n\nfunction helper(n: number) {\n  return n + 1;\n}\n",
+    "src/many.ts": functions("f", 30),
+    "README.md": "# demo\n",
+  });
+  write(repo, {
+    "src/api.ts": "export function parse(text: string, strict: boolean): string {\n  return strict ? text : text.trim();\n}\n\nfunction helper(n: number) {\n  return n + 2;\n}\n",
+    "src/many.ts": functions("g", 30),
+    "src/new.ts": "export const created = 1;\n",
+    "empty.txt": "",
+    "README.md": "# demo\n\nMore words.\n",
+  });
+  const result = report(sarhad(["split", "review", "--max-tokens", "600", "--json"], repo));
+  assert.equal(result.mode, "review");
+  assert.equal(result.base, git(repo, ["rev-parse", "HEAD"]));
+  for (const chunk of result.chunks) assert.ok(chunk.tokens <= 600, `chunk ${chunk.id}: ${chunk.tokens}`);
+  assert.ok(result.chunks.length > 1);
+  assert.equal(result.chunks[0].tier, "high");
+  const tiers = result.chunks.map((chunk) => chunk.tier);
+  assert.deepEqual(tiers, [...tiers].sort((left, right) => ["high", "mid", "low"].indexOf(left!) - ["high", "mid", "low"].indexOf(right!)));
+  for (const chunk of result.chunks) for (const unit of chunk.units) assert.equal(unit.tier, chunk.tier);
+  const units = result.chunks.flatMap((chunk) => chunk.units);
+  const parse = units.find((unit) => unit.entities.includes("parse"));
+  assert.equal(parse?.tier, "high");
+  assert.match(parse?.why ?? "", /parse: exported, declaration changed/);
+  assert.ok(units.some((unit) => unit.file === "src/new.ts"), "untracked file is reviewed");
+  assert.ok(units.some((unit) => unit.file === "README.md"));
+  const text = sarhad(["split", "review", "--max-tokens", "600"], repo).stdout;
+  assert.match(text, /^  empty\.txt  ~\d+  \(/m);
+  const out = mkdtempSync(join(tmpdir(), "sarhad-split-out-"));
+  sarhad(["split", "review", "--max-tokens", "600", "--out", out], repo);
+  const written = readdirSync(out).map((name) => readFileSync(join(out, name), "utf8")).join("\n");
+  assert.match(written, /## empty\.txt\n\n```diff\nnew empty file\n```/);
+});
+
+test("split review --tiers: a path forces the tier, the note travels with the chunk, --out writes files within budget", () => {
+  const repo = repoWith({ "src/a.ts": "export const a = 1;\n", "docs/guide.md": "# guide\n" });
+  write(repo, { "src/a.ts": "export const a = 2;\n", "docs/guide.md": "# guide\n\nstep one\n", "tiers.yaml": "low:\n  paths: [\"docs/**\", tiers.yaml]\n  note: Skim for typos only.\nhigh:\n  note: Read every caller.\n" });
+  const out = join(repo, "..", `${repo.split("/").at(-1)}-out`);
+  const result = report(sarhad(["split", "review", "--max-tokens", "300", "--tiers", "tiers.yaml", "--out", out, "--json"], repo));
+  const low = result.chunks.find((chunk) => chunk.tier === "low");
+  assert.equal(low?.note, "Skim for typos only.");
+  assert.ok(low?.units.some((unit) => unit.file === "docs/guide.md" && unit.why === "path matches docs/**"));
+  const written = readdirSync(out).sort();
+  assert.deepEqual(written, result.chunks.map((chunk) => `chunk-${String(chunk.id).padStart(2, "0")}.md`));
+  for (const chunk of result.chunks) {
+    const text = readFileSync(chunk.file!, "utf8");
+    assert.ok(estimateTokens(text) <= 300, `${chunk.file}: ${estimateTokens(text)}`);
+    assert.match(text, /```diff\n@@ /);
+  }
+  assert.match(readFileSync(low!.file!, "utf8"), /Skim for typos only\./);
+});
+
+test("split review --base: a branch is reviewed for what it added since its merge base", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n", "b.ts": "export const b = 1;\n" });
+  git(repo, ["checkout", "-qb", "topic"]);
+  write(repo, { "b.ts": "export const b = 2;\n" });
+  git(repo, ["commit", "-qam", "topic"]);
+  git(repo, ["checkout", "-q", "main"]);
+  write(repo, { "a.ts": "export const a = 2;\n" });
+  git(repo, ["commit", "-qam", "main moves on"]);
+  git(repo, ["checkout", "-q", "topic"]);
+  const result = report(sarhad(["split", "review", "--max-tokens", "500", "--base", "main", "--json"], repo));
+  const files = result.chunks.flatMap((chunk) => chunk.units.map((unit) => unit.file));
+  assert.deepEqual(files, ["b.ts"]);
+});
+
+test("split review: a bad tiers file is a usage error", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n" });
+  writeFileSync(join(repo, "t.yaml"), "urgent:\n  note: x\n");
+  const run = sarhad(["split", "review", "--max-tokens", "500", "--tiers", "t.yaml"], repo);
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /unknown tier "urgent"/);
+});
+
+test("split: a budget with no room for code is a usage error", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n" });
+  const run = sarhad(["split", "implement", "--max-tokens", "20"], repo);
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /leaves no room for code/);
+});
+
+test("split conflict: one unit per conflict block, named by the entities it sits in", () => {
+  const repo = repoWith({ "x.ts": "export function a() {\n  return 1;\n}\n\nexport function b() {\n  return 2;\n}\n", "n.txt": "base\n" });
+  git(repo, ["checkout", "-qb", "other"]);
+  write(repo, { "x.ts": "export function a() {\n  return 10;\n}\n\nexport function b() {\n  return 20;\n}\n", "n.txt": "other\n" });
+  git(repo, ["commit", "-qam", "other"]);
+  git(repo, ["checkout", "-q", "main"]);
+  write(repo, { "x.ts": "export function a() {\n  return 11;\n}\n\nexport function b() {\n  return 22;\n}\n", "n.txt": "mine\n" });
+  git(repo, ["commit", "-qam", "mine"]);
+  git(repo, ["merge", "-q", "other"]);
+  const result = report(sarhad(["split", "conflict", "--max-tokens", "2000", "--json"], repo));
+  const units = result.chunks.flatMap((chunk) => chunk.units);
+  assert.deepEqual(units.map((unit) => unit.file).sort(), ["n.txt", "x.ts"]);
+  const code = units.find((unit) => unit.file === "x.ts");
+  assert.deepEqual(code?.entities, ["a", "b"]);
+  const text = sarhad(["split", "conflict", "--max-tokens", "2000"], repo);
+  assert.match(text.stdout, /result: 1 chunk, ~\d+ tokens in 2 units, at most 2000 per chunk/);
+});
+
+test("split conflict: no unmerged files is nothing to split, exit 0", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n" });
+  const run = sarhad(["split", "conflict", "--max-tokens", "500"], repo);
+  assert.equal(run.status, 0);
+  assert.equal(run.stdout, "result: nothing to split (no unmerged files)\n");
+});
+
+test("split implement: chunks tile the files by entity and their scopes pass sarhad scopes", () => {
+  const repo = repoWith({ "src/big.ts": functions("f", 40), "src/small.ts": "export const small = 1;\n", "notes.md": "# not code\n" });
+  const out = mkdtempSync(join(tmpdir(), "sarhad-split-out-"));
+  const result = report(sarhad(["split", "implement", "--max-tokens", "700", "--out", out, "--json"], repo));
+  const units = result.chunks.flatMap((chunk) => chunk.units);
+  assert.ok(!units.some((unit) => unit.file === "notes.md"), "with no --path, only files sarhad parses");
+  const big = units.filter((unit) => unit.file === "src/big.ts");
+  assert.deepEqual(big.flatMap((unit) => unit.entities), Array.from({ length: 40 }, (_, index) => `f${index}`));
+  assert.equal(big[0].lines?.[0], 1);
+  assert.equal(big.at(-1)?.lines?.[1], functions("f", 40).split("\n").length - 1);
+  for (const [index, unit] of big.entries()) if (index > 0) assert.equal(unit.lines?.[0], big[index - 1].lines![1] + 1);
+  for (const chunk of result.chunks) assert.ok(chunk.tokens <= 700, `chunk ${chunk.id}: ${chunk.tokens}`);
+  mkdirSync(join(repo, ".scopes"));
+  for (const name of readdirSync(out).filter((file) => file.endsWith(".yaml"))) cpSync(join(out, name), join(repo, ".scopes", name));
+  const scopes = sarhad(["scopes", "--json"], repo);
+  assert.equal(scopes.status, 0, scopes.stdout);
+  assert.equal(JSON.parse(scopes.stdout).findings.filter((finding: { level: string }) => finding.level === "ERROR").length, 0);
+});
+
+test("split implement --path: any file type, untracked included", () => {
+  const repo = repoWith({ "notes.md": "# notes\n" });
+  write(repo, { "draft.md": "# draft\n" });
+  const result = report(sarhad(["split", "implement", "--max-tokens", "500", "--path", "*.md", "--json"], repo));
+  assert.deepEqual(result.chunks.flatMap((chunk) => chunk.units.map((unit) => unit.file)), ["draft.md", "notes.md"]);
+  assert.deepEqual(result.chunks[0].scope, { "draft.md": "any", "notes.md": "any" });
+});
+
+test("split review: a suppression comment alone is high", () => {
+  const repo = repoWith({ "a.ts": "export function f(): number {\n  return 1;\n}\n" });
+  write(repo, { "a.ts": "export function f(): number {\n  // @ts-ignore\n  return 1;\n}\n" });
+  const result = report(sarhad(["split", "review", "--max-tokens", "500", "--json"], repo));
+  assert.deepEqual(result.chunks.map((chunk) => chunk.units.map((unit) => [unit.tier, unit.why])), [[["high", "f: new suppression"]]]);
+});
+
+test("split review: a deletion-only hunk is not named by the entity above the gap", () => {
+  const filler = Array.from({ length: 12 }, (_, index) => `// note ${index}`).join("\n");
+  const repo = repoWith({ "a.ts": `export function a(): number {\n  return 1;\n}\n${filler}\n// stale\n// stale\n` });
+  write(repo, { "a.ts": `export function a(): number {\n  return 2;\n}\n${filler}\n` });
+  const units = report(sarhad(["split", "review", "--max-tokens", "2000", "--json"], repo)).chunks.flatMap((chunk) => chunk.units);
+  assert.equal(units.length, 2);
+  assert.deepEqual(units.map((unit) => unit.entities), [["a"], []]);
+});

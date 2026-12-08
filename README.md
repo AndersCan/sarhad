@@ -40,6 +40,7 @@ sarhad scopes <repo> [--json]     # after writing .scopes: exit 1 if two agents'
 sarhad start <repo>               # before the swarm: records the base, checks it once
 # ... agents work ...
 sarhad check <repo> [--json]      # after: report; exit 1 on any CREEP or new compiler error
+sarhad split <mode> <repo> --max-tokens <n>   # cut a review, conflicts or an implementation into chunks
 ```
 
 Exit codes: 0 nothing flagged, 1 CREEP or new compiler errors (`check`) or an ERROR
@@ -82,6 +83,64 @@ src/new-feature/**: any          # anything goes
   typo). An exact path with no `*` or `?`, in a folder that holds tracked files, is a file
   still to be created and gets no WARN; one in a folder that does not exist is a WARN. `start`
   prints the same findings but does not fail.
+
+## Split
+
+`split` cuts a piece of work into chunks that each fit one agent's context, so a swarm
+can be planned before it runs. It prints one line per unit; `--json` gives the same as
+data; `--out <dir>` writes `chunk-NN.md` per chunk, the instructions and the code
+itself, ready to hand to an agent.
+
+```sh
+sarhad split review    [<repo>] --max-tokens 8000 [--base main] [--tiers tiers.yaml]
+sarhad split conflict  [<repo>] --max-tokens 8000
+sarhad split implement [<repo>] --max-tokens 8000 [--path 'src/**'] --out plan/
+```
+
+```
+chunk 1 high ~2292 tokens
+  src/args.ts:1-23  Command, USAGE  ~592  (Command: exported, declaration changed)
+  src/scopes.ts:15-21  globRe  ~229  (globRe: exported, declaration changed)
+chunk 2 mid ~4109 tokens
+  src/git.ts:52-81  fileChanges, diffWorkingTree, workingPatch  ~1177  (code changed)
+result: 2 chunks, ~6401 tokens in 3 units, at most 8000 per chunk
+```
+
+- **review**: the diff from the merge base of `--base` and HEAD to the working tree
+  (untracked files included; no `--base` means uncommitted changes), one unit per hunk,
+  named by the entities it touches. Each unit gets a tier: `high` when an exported
+  declaration changed, went away or moved, or a suppression comment was added; `low`
+  when only formatting or comments changed; `mid` otherwise. A chunk holds one tier, so
+  each can go to a different reviewer. `--tiers` takes a YAML file that forces tiers by
+  path and gives each tier the instruction its chunks carry:
+
+  ```yaml
+  high:
+    paths: ["src/auth/**"]
+    note: Read every caller of a changed signature; check each error path.
+  low:
+    paths: ["docs/**", "**/*.md"]
+    note: Skim for typos and broken links only.
+  ```
+
+- **conflict**: each `<<<<<<<` … `>>>>>>>` block in the unmerged files, with three lines
+  around it, named by the definitions it sits in.
+- **implement**: the files to work in (with no `--path`, every file in a language sarhad
+  parses, untracked ones too), tiled by top-level entity; the lines before an entity
+  (imports, comments) go with it. Each chunk also gets a scope, and `--out` writes it as
+  `chunk-NN.yaml`: copy those into `.scopes/` and `sarhad scopes` finds no ERROR. A file a
+  chunk holds whole is `any`; a file spread over chunks gives each its entities in
+  `edit`, and `add` to the first.
+
+The budget covers the whole chunk file: instructions, headings and code. A file that fits
+stays in one chunk; a larger one is split between units, and a unit larger than the
+budget is cut into line ranges (`part 1/3`), with a WARN when one entity spreads over
+chunks. Chunks are filled in path order, each unit going to the first one with room.
+
+Token counts are an estimate, with no tokenizer: a token per four letters of a word,
+three digits, each symbol, and each line break or indentation run. Code lands near three
+characters per token, prose near four or five; expect it within about a fifth of a real
+count, and leave headroom in `--max-tokens` for the agent's own prompt.
 
 ## Report marks
 
