@@ -88,7 +88,7 @@ function reviewBase(repo: string, options: ReviewBaseOptions): { ok: true; sha: 
 }
 
 /** The files `--out` writes; a run removes those a run before left. */
-const CHUNK_FILE = /^chunk-\d+\.(md|yaml)$/;
+const CHUNK_FILE = /^chunk-\d{2,}\.(md|yaml)$/;
 
 /** Whether a repo path is kept: not an untracked chunk file in `--out`, when that is inside the repo, so a rerun does not split its own output. */
 interface NotChunkOptions {
