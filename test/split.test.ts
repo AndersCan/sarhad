@@ -131,6 +131,44 @@ test("split review --tiers: a path forces the tier, the note travels with the ch
   assert.match(readFileSync(low!.file!, "utf8"), /Skim for typos only\./);
 });
 
+test("split review --tiers: ! globs send sources, contract tests and other tests to different tiers", () => {
+  const repo = repoWith({ "README.md": "# app\n" });
+  write(repo, {
+    "src/a.ts": "export function a(): number {\n  return 1;\n}\n",
+    "src/a.test.ts": "import { a } from \"./a.ts\";\nexport const checked = a() === 1;\n",
+    "src/a.contract.test.ts": "import { a } from \"./a.ts\";\nexport const agreed = a() > 0;\n",
+    "tiers.yaml": [
+      "high:",
+      "  paths: [\"**/*.ts\", \"!**/*.test.ts\"]",
+      "mid:",
+      "  paths: [\"**/*.contract.test.ts\"]",
+      "low:",
+      "  paths: [\"**/*.test.ts\", \"!**/*.contract.test.ts\"]",
+      "",
+    ].join("\n"),
+  });
+  const out = join(repo, "..", `${repo.split("/").at(-1)}-out`);
+  const result = report(sarhad(["split", "review", "--max-tokens", "2000", "--tiers", "tiers.yaml", "--path", "src/**", "--out", out, "--json"], repo));
+  const tiered = result.chunks.flatMap((chunk) => chunk.units.map((unit) => ({ file: unit.file, chunk: chunk.tier, tier: unit.tier, why: unit.why })));
+  assert.deepEqual(tiered, [
+    { file: "src/a.ts", chunk: "high", tier: "high", why: "path matches **/*.ts" },
+    { file: "src/a.contract.test.ts", chunk: "mid", tier: "mid", why: "path matches **/*.contract.test.ts" },
+    { file: "src/a.test.ts", chunk: "low", tier: "low", why: "path matches **/*.test.ts" },
+  ]);
+  const text = sarhad(["split", "review", "--max-tokens", "2000", "--tiers", "tiers.yaml", "--path", "src/**"], repo);
+  assert.equal(text.status, 0, text.stderr);
+  assert.doesNotMatch(text.stdout, /!\*\*/);
+  for (const chunk of result.chunks) assert.doesNotMatch(readFileSync(chunk.file!, "utf8"), /!\*\*/);
+});
+
+test("split review: a tiers file with a tier of only ! globs is a usage error", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n" });
+  writeFileSync(join(repo, "t.yaml"), "low:\n  paths: [\"!**/*.md\"]\n");
+  const run = sarhad(["split", "review", "--max-tokens", "500", "--tiers", "t.yaml"], repo);
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /t\.yaml: low: paths has only ! globs, so it matches nothing/);
+});
+
 test("split review --base: a branch is reviewed for what it added since its merge base", () => {
   const repo = repoWith({ "a.ts": "export const a = 1;\n", "b.ts": "export const b = 1;\n" });
   git(repo, ["checkout", "-qb", "topic"]);
