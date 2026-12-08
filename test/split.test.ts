@@ -221,3 +221,30 @@ test("split review: a deletion-only hunk is not named by the entity above the ga
   assert.equal(units.length, 2);
   assert.deepEqual(units.map((unit) => unit.entities), [["a"], []]);
 });
+
+test("split review: trailing blank context lines stay in the hunk, and diff.noprefix or diff.mnemonicPrefix change no path", () => {
+  const repo = repoWith({ "a/m.ts": "export function f(): number {\n  return 1;\n}\n", "x.ts": "export const a = 1;\nexport const b = 2;\n\n\n\n" });
+  write(repo, { "a/m.ts": "export function f(): number {\n  return 2;\n}\n", "x.ts": "export const a = 1;\nexport const b = 22;\n\n\n\n" });
+  const plain = report(sarhad(["split", "review", ".", "--max-tokens", "4000", "--json"], repo));
+  const units: string[] = [];
+  for (const chunk of plain.chunks) {
+    for (const unit of chunk.units) {
+      const lines = unit.lines?.join("-");
+      const entities = unit.entities.join(",");
+      units.push(`${unit.file}:${lines}:${entities}`);
+    }
+  }
+  assert.deepEqual(units.sort(), ["a/m.ts:1-3:f", "x.ts:1-5:b"]);
+  for (const setting of ["diff.noprefix=true", "diff.mnemonicPrefix=true"]) {
+    git(repo, ["config", ...setting.split("=")]);
+    assert.deepEqual(report(sarhad(["split", "review", ".", "--max-tokens", "4000", "--json"], repo)).chunks, plain.chunks, setting);
+    git(repo, ["config", "--unset", setting.split("=")[0]]);
+  }
+});
+
+test("split review: a changed file whose name ends in a space keeps the name", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n", "z.ts ": "export const z = 1;\n" });
+  write(repo, { "a.ts": "export const a = 2;\n", "z.ts ": "export const z = 2;\n" });
+  const files = report(sarhad(["split", "review", ".", "--max-tokens", "4000", "--json"], repo)).chunks.flatMap((chunk) => chunk.units.map((unit) => unit.file));
+  assert.deepEqual(files.sort(), ["a.ts", "z.ts "]);
+});

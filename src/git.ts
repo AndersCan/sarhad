@@ -71,11 +71,13 @@ function diffWorkingTree(repo: string, options: { base: string; args: string[]; 
     const env = { ...process.env, GIT_INDEX_FILE: join(tmp, "index") };
     git(repo, ["read-tree", base], { env });
     stageTree(repo, { env, base });
-    return git(repo, [...config, "diff", "--cached", "--no-relative", ...args, base], { env });
+    // Untrimmed: a patch can end in blank context lines, and a name in a space.
+    return execFileSync("git", ["-C", repo, ...config, "diff", "--cached", "--no-relative", ...args, base], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe", env });
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
-/** The unified diff (three lines of context) from base to the working tree, untracked files included. */
+/** The unified diff (three lines of context) from base to the working tree, untracked files included, with a/ and b/ prefixes whatever diff.noprefix or diff.mnemonicPrefix say. */
 export function workingPatch(repo: string, base: string): string {
-  return diffWorkingTree(repo, { base, args: ["--no-color", "--no-ext-diff", "-M", "-U3"], config: ["-c", "core.quotePath=off"] });
+  const args = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-M", "-U3"];
+  return diffWorkingTree(repo, { base, args, config: ["-c", "core.quotePath=off"] });
 }
