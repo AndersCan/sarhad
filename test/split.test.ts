@@ -218,6 +218,14 @@ test("split conflict: markers are as long as the file's conflict-marker-size att
   }
 });
 
+test("split conflict: a conflict-marker-size of 0 or a bare `set` keeps the default size", () => {
+  const plain = conflictUnits(conflicted({ files: { "a.txt": markerExample("line2") }, mine: { "a.txt": markerExample("MAIN") }, other: { "a.txt": markerExample("OTHER") } }));
+  for (const attribute of ["a.txt conflict-marker-size=0\n", "a.txt conflict-marker-size\n"]) {
+    const repo = conflicted({ files: { ".gitattributes": attribute, "a.txt": markerExample("line2") }, mine: { "a.txt": markerExample("MAIN") }, other: { "a.txt": markerExample("OTHER") } });
+    assert.deepEqual(conflictUnits(repo), plain, attribute);
+  }
+});
+
 test("split conflict: a block is named by the definition it sits in, whatever the conflict style", () => {
   const python = conflicted({ files: { "m.py": pythonModule(2) }, mine: { "m.py": pythonModule(4) }, other: { "m.py": pythonModule(3) } });
   assert.deepEqual(conflictUnits(python).map((unit) => unit.entities), [["f"]]);

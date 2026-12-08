@@ -1,12 +1,12 @@
 // Where a split's units come from: a review's diff, a merge's conflicts, or the files an implementation touches.
+import { type Change, diffChanges } from "../diff.ts";
+import { type ConflictRegion, conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { diffChanges, type Change } from "../diff.ts";
 import { extract, supported } from "../entities.ts";
 import { fileChanges, git, ignored, workingPatch } from "../git.ts";
 import { type Row, type Unit, unitOf } from "./pack.ts";
-import { type ConflictRegion, conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
 import { type TierPolicy, tierOf } from "./tiers.ts";
+import { join } from "node:path";
 
 /** Lines shown around a conflict block, so the agent sees what it joins. */
 const CONFLICT_CONTEXT = 3;
@@ -102,7 +102,12 @@ function unmergedFiles(repo: string): string[] {
 }
 
 /** Each file's `conflict-marker-size` attribute, the length git gives its conflict markers; a file left out has the default. */
-function markerSizes(top: string, files: string[]): Map<string, number> {
+interface MarkerSizesOptions {
+  files: string[];
+}
+
+function markerSizes(top: string, options: MarkerSizesOptions): Map<string, number> {
+  const { files } = options;
   const sizes = new Map<string, number>();
   if (files.length === 0) return sizes;
   const paths = files.join("\0");
@@ -116,42 +121,47 @@ function markerSizes(top: string, files: string[]): Map<string, number> {
 }
 
 /** The text with the marker lines of its conflict blocks emptied, so both sides parse and every line keeps its number. */
-function withoutMarkers(text: string, regions: ConflictRegion[]): string {
+interface WithoutMarkersOptions {
+  regions: ConflictRegion[];
+}
+
+function withoutMarkers(text: string, options: WithoutMarkersOptions): string {
   const lines = text.split("\n");
-  for (const region of regions) for (const marker of region.markers) lines[marker - 1] = "";
+  for (const region of options.regions) for (const marker of region.markers) lines[marker - 1] = "";
   return lines.join("\n");
 }
 
 /** One unit per conflict block in each unmerged file, with a few lines around it; a file with no markers is one note. */
 export async function conflictUnits(repo: string, options: Selection): Promise<Unit[]> {
   const top = topOf(repo);
-  const units: Unit[] = [];
   const files = unmergedFiles(repo).filter((path) => selected(path, options));
-  const sizes = markerSizes(top, files);
-  for (const file of files) {
-    const absolute = join(top, file);
-    if (!existsSync(absolute)) {
-      units.push(noteUnit(file, "deleted in the working tree on one side: keep it (git add) or remove it (git rm)"));
-      continue;
-    }
-    const text = readFileSync(absolute, "utf8");
-    const regions = conflictRegions(text, { markerSize: sizes.get(file) });
-    if (regions.length === 0) {
-      units.push(noteUnit(file, "unmerged, no conflict markers: a delete/modify, mode or binary conflict"));
-      continue;
-    }
-    const lines = linesOf(text);
-    const tops = ((await extract(file, withoutMarkers(text, regions))) ?? []).filter((entity) => entity.parent === null && entity.path !== "<top-level>");
-    for (const region of regions) {
-      const range = { start: Math.max(1, region.start - CONFLICT_CONTEXT), end: Math.min(lines.length, region.end + CONFLICT_CONTEXT) };
-      const rows = rowsOf(lines, range);
-      const names = tops.filter((entity) => entity.startLine <= region.end && region.start <= entity.endLine)
-        // Both sides of a block parse as definitions, so `b` shows twice (`b`, `b#2`): name it once.
-        .map((entity) => entity.path.replace(/#\d+$/, ""));
-      units.push(unitOf({ file, rows, entities: uniqueNames(names) }));
-    }
-  }
-  return units;
+  const sizes = markerSizes(top, { files });
+  const perFile = await Promise.all(files.map((file) => fileConflictUnits(top, { file, markerSize: sizes.get(file) })));
+  return perFile.flat();
+}
+
+interface FileConflictUnitsOptions {
+  file: string;
+  markerSize: number | undefined;
+}
+
+async function fileConflictUnits(top: string, options: FileConflictUnitsOptions): Promise<Unit[]> {
+  const { file, markerSize } = options;
+  const absolute = join(top, file);
+  if (!existsSync(absolute)) return [noteUnit(file, "deleted in the working tree on one side: keep it (git add) or remove it (git rm)")];
+  const text = readFileSync(absolute, "utf8");
+  const regions = conflictRegions(text, { markerSize });
+  if (regions.length === 0) return [noteUnit(file, "unmerged, no conflict markers: a delete/modify, mode or binary conflict")];
+  const lines = linesOf(text);
+  const tops = ((await extract(file, withoutMarkers(text, { regions }))) ?? []).filter((entity) => entity.parent === null && entity.path !== "<top-level>");
+  return regions.map((region) => {
+    const range = { start: Math.max(1, region.start - CONFLICT_CONTEXT), end: Math.min(lines.length, region.end + CONFLICT_CONTEXT) };
+    const rows = rowsOf(lines, range);
+    const names = tops.filter((entity) => entity.startLine <= region.end && region.start <= entity.endLine)
+      // Both sides of a block parse as definitions, so `b` shows twice (`b`, `b#2`): name it once.
+      .map((entity) => entity.path.replace(/#\d+$/, ""));
+    return unitOf({ file, rows, entities: uniqueNames(names) });
+  });
 }
 
 function noteUnit(file: string, note: string): Unit {

@@ -134,14 +134,18 @@ export interface RegionOptions {
 }
 
 /** A marker line: `size` of one character, then a space and a label or nothing, as git writes it. */
-function markerRe(char: string, size: number): RegExp {
-  return new RegExp(`^\\${char}{${size}}(?:[ \\t\\r]|$)`);
+interface MarkerReOptions {
+  size: number;
+}
+
+function markerRe(char: string, options: MarkerReOptions): RegExp {
+  return new RegExp(`^\\${char}{${options.size}}(?:[ \\t\\r]|$)`);
 }
 
 /** Each `<<<<<<<` … `>>>>>>>` block in a file, its markers `markerSize` characters long. A block left open runs to the end of the file. */
 export function conflictRegions(text: string, options: RegionOptions = {}): ConflictRegion[] {
   const size = options.markerSize ?? 7;
-  const [opening, base, middle, closing] = ["<", "|", "=", ">"].map((char) => markerRe(char, size));
+  const [opening, base, middle, closing] = ["<", "|", "=", ">"].map((char) => markerRe(char, { size }));
   const regions: ConflictRegion[] = [];
   const lines = text.split("\n");
   let open: ConflictRegion | undefined;

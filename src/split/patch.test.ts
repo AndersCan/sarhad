@@ -192,6 +192,11 @@ test("conflictRegions: a marker is exactly the marker size long, then a space or
   assert.deepEqual(conflictRegions(short), []);
 });
 
+test("conflictRegions: a marker line may end in CR, as in a CRLF file", () => {
+  const text = ["a", "<<<<<<<\r", "x", "=======\r", "y", ">>>>>>>\r", ""].join("\n");
+  assert.deepEqual(conflictRegions(text), [{ start: 2, end: 6, markers: [2, 4, 6] }]);
+});
+
 test("conflictRegions: no markers gives no regions", () => {
   assert.deepEqual(conflictRegions("plain\ntext\n"), []);
 });
