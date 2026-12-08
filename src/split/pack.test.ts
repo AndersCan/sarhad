@@ -189,3 +189,49 @@ test("pack: a tier's note narrows only its own chunks", () => {
   const chunks = pack(units, { budget, notes: { high: 10 } });
   assert.deepEqual(chunks.map((chunk) => [chunk.tier, chunk.units.length]), [["high", 1], ["high", 1], ["mid", 2]]);
 });
+
+test("cutUnit: a run of rows with no line at the unit's end is cut without reading past it", () => {
+  const rows: Row[] = [{ text: "+a", line: 1 }, { text: "-b" }, { text: "-c" }];
+  const unit = unitOf({ file: "end.ts", rows, entities: ["f"], spans: { f: { start: 1, end: 1 } } });
+  assert.doesNotThrow(() => cutUnit(unit, { budget: 1 }));
+});
+
+test("cutUnit: with no row that has a line, every part names every entity, spanned or not", () => {
+  const rows: Row[] = Array.from({ length: 30 }, (_, index) => ({ text: `-old line ${index} with words in it` }));
+  const parts = cutUnit(unitOf({ file: "gone.ts", rows, entities: ["a", "b"], spans: { a: { start: 1, end: 1 }, b: { start: 2, end: 2 } } }), { budget: 80 });
+  assert.ok(parts.length >= 2);
+  for (const part of parts) assert.deepEqual(part.entities, ["a", "b"]);
+});
+
+test("cutUnit: every part's tokens, counting each entity it names, are within the budget", () => {
+  const lines = Array.from({ length: 40 }, (_, index) => index + 1);
+  const rows = lines.map((line) => ({ text: `+  method${line}(): number { return ${line}; }`, line }));
+  const entities = lines.map((line) => `K::method${line}`);
+  const spans = Object.fromEntries(entities.map((name, index) => [name, { start: index + 1, end: index + 1 }]));
+  const unit = unitOf({ file: "k.ts", rows, entities, spans });
+  for (let budget = 60; budget <= 300; budget += 7) {
+    for (const part of cutUnit(unit, { budget })) assert.ok(part.tokens <= budget, `${part.tokens} tokens at budget ${budget}`);
+  }
+});
+interface TokenUnit {
+  file: string;
+  tokens: number;
+}
+
+function tokenUnit(options: TokenUnit): Unit {
+  return { file: options.file, rows: [], tokens: options.tokens, entities: [options.file] };
+}
+
+test("pack: a file's later run goes to the chunk its earlier run went to when that chunk has room", () => {
+  const units = [
+    { file: "c.ts", tokens: 32 }, { file: "f.ts", tokens: 38 }, { file: "d.ts", tokens: 21 }, { file: "f.ts", tokens: 23 },
+    { file: "f.ts", tokens: 40 }, { file: "d.ts", tokens: 27 }, { file: "d.ts", tokens: 39 }, { file: "f.ts", tokens: 46 },
+  ].map(tokenUnit);
+  const chunks = pack(units, { budget: 82 });
+  assert.deepEqual(chunks.map((chunk) => chunk.units.map((unit) => `${unit.file}:${unit.tokens}`)), [
+    ["c.ts:32", "d.ts:21", "d.ts:27"],
+    ["f.ts:38", "f.ts:23"],
+    ["f.ts:40", "d.ts:39"],
+    ["f.ts:46"],
+  ]);
+});
