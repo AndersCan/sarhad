@@ -210,7 +210,8 @@ export function renderJson(result: SplitResult, options: { files?: Map<number, s
     }),
   }));
   const report = { mode: result.mode, maxTokens: result.maxTokens, ...(result.base ? { base: result.base } : {}),
-    totalTokens: totalTokens(result.chunks), chunks, warnings: result.warnings };
+    totalTokens: totalTokens(result.chunks), chunks, warnings: result.warnings,
+    ...(result.pathMatchedNone ? { pathMatchedNone: true } : {}) };
   return `${JSON.stringify(report, undefined, 2)}\n`;
 }
 

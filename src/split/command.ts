@@ -4,7 +4,7 @@ import { CHUNK_OVERHEAD, type Chunk, pack, type Unit } from "./pack.ts";
 import { chunkFileName, chunkScope, INTRO, renderChunk, scopeYaml, renderJson, renderText, type SplitMode, type SplitResult, splitEntityWarnings } from "./render.ts";
 import { conflictUnits, implementUnits, reviewUnits } from "./sources.ts";
 import { EMPTY_POLICY, parseTierPolicy, TIERS, type TierPolicy } from "./tiers.ts";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { estimateTokens } from "./tokens.ts";
 import { git } from "../git.ts";
 import { globRe } from "../scopes.ts";
@@ -88,20 +88,57 @@ function reviewBase(repo: string, options: ReviewBaseOptions): { ok: true; sha: 
 }
 
 /** The files `--out` writes; a run removes those a run before left. */
-const CHUNK_FILE = /^chunk-\d+\.(md|yaml)$/;
+const CHUNK_FILE = /^chunk-\d{2,}\.(md|yaml)$/;
 
-/** Whether a repo path is kept: not a chunk file in `--out`, when that is inside the repo, so a rerun does not split its own output. */
+/** Whether a repo path is kept: not an untracked chunk file in `--out`, when that is inside the repo, so a rerun does not split its own output. */
 interface NotChunkOptions {
   out?: string;
+  tracked: Set<string>;
 }
 
 function notChunkFileOf(repo: string, options: NotChunkOptions): (file: string) => boolean {
-  const { out } = options;
+  const { out, tracked } = options;
   if (out === undefined || !existsSync(out)) return () => true;
-  const directory = relative(realpathSync(git(repo, ["rev-parse", "--show-toplevel"])), realpathSync(out));
+  const top = realpathSync.native(git(repo, ["rev-parse", "--show-toplevel"]));
+  const directory = relative(top, realpathSync.native(out));
   const outside = directory === ".." || directory.startsWith(`..${sep}`) || isAbsolute(directory);
   if (outside) return () => true;
-  return (file) => !(CHUNK_FILE.test(basename(file)) && dirname(file) === (directory || "."));
+  return (file) => {
+    const chunkOfOut = CHUNK_FILE.test(basename(file)) && dirname(file) === (directory || ".");
+    return !(chunkOfOut && !tracked.has(join(top, file)));
+  };
+}
+
+/** Whether something exists at `path` and it is not a folder. */
+function isFileAt(path: string): boolean {
+  return existsSync(path) && !statSync(path).isDirectory();
+}
+
+/** The nearest of `path` and its parents that exists, if any. */
+function nearestExisting(path: string): string | undefined {
+  if (existsSync(path)) return path;
+  const parent = dirname(path);
+  return parent === path ? undefined : nearestExisting(parent);
+}
+
+/** Why `--out` cannot be written as a folder, in words; undefined when it can. */
+function outProblemOf(out: string): string | undefined {
+  const absolute = resolve(out);
+  // existsSync is false for a path under a file, so the check starts from the nearest existing parent.
+  const parent = nearestExisting(dirname(absolute));
+  if (parent !== undefined && isFileAt(parent)) return `--out ${out}: a parent of it is a file; give a folder`;
+  // existsSync follows links, so a link whose target is missing reads as absent; lstat sees the link itself.
+  const link = lstatSync(absolute, { throwIfNoEntry: false });
+  if (link?.isSymbolicLink() && !existsSync(absolute)) return `--out ${out} is a link to nothing; give a folder`;
+  return undefined;
+}
+
+/** Why a write failed because the folder refuses it, in words; undefined for any other failure. */
+function unwritableReason(error: unknown): string | undefined {
+  if (!(error instanceof Error) || !("code" in error)) return undefined;
+  if (error.code === "EROFS") return "read-only file system";
+  if (error.code === "EACCES" || error.code === "EPERM") return "permission denied";
+  return undefined;
 }
 
 /** Runs a split in `repo` (already checked to be a git work tree). */
@@ -117,10 +154,15 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const tightest = budget - Math.max(...Object.values(noteTokens));
   const least = command.maxTokens - tightest + 50;
   if (tightest < 50) return { exit: 2, stderr: `--max-tokens ${command.maxTokens} leaves no room for code after the chunk's instructions; use at least ${least}` };
+  if (command.out !== undefined && isFileAt(command.out)) return { exit: 2, stderr: `--out ${command.out} is a file; give a folder` };
+  const outProblem = command.out === undefined ? undefined : outProblemOf(command.out);
+  if (outProblem !== undefined) return { exit: 2, stderr: outProblem };
   const reviewed = command.mode === "review" ? reviewBase(repo, { base: command.base }) : undefined;
   if (reviewed && !reviewed.ok) return { exit: 2, stderr: reviewed.message };
   const base = reviewed?.sha;
-  const kept = notChunkFileOf(repo, { out: command.out });
+  const tracked = command.out === undefined ? new Set<string>() : trackedFilesOf(repo);
+  const outTracked = command.out === undefined ? new Set<string>() : trackedFilesAt(command.out);
+  const kept = notChunkFileOf(repo, { out: command.out, tracked });
   async function found(patterns: RegExp[]): Promise<Unit[]> {
     return (await unitsFor(command, { repo, patterns, policy, base })).filter((unit) => kept(unit.file));
   }
@@ -133,7 +175,20 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   if (pathMatchedNone) draft.pathMatchedNone = pathMatchedNone;
   const measured = chunks.map((chunk) => measure(chunk, { result: draft }));
   const result: SplitResult = { ...draft, chunks: measured, warnings: warningsOf(measured, { maxTokens: command.maxTokens }) };
-  const files = command.out === undefined ? undefined : writeChunks(result, { repo, out: command.out });
+  if (command.out !== undefined) {
+    const clash = trackedWriteOf(result, { tracked: outTracked, out: command.out });
+    if (clash) return { exit: 2, stderr: `--out ${command.out}: ${clash} is tracked by git; choose a folder without tracked chunk files` };
+  }
+  let files: Map<number, string> | undefined;
+  if (command.out !== undefined) {
+    try {
+      files = writeChunks(result, { tracked: outTracked, out: command.out });
+    } catch (error: unknown) {
+      const reason = unwritableReason(error);
+      if (reason === undefined) throw error;
+      return { exit: 2, stderr: `--out ${command.out}: cannot write there (${reason})` };
+    }
+  }
   return { exit: 0, stdout: command.json ? renderJson(result, { files }) : renderText(result) + listFiles(files) };
 }
 
@@ -154,25 +209,62 @@ function warningsOf(chunks: Chunk[], options: { maxTokens: number }): string[] {
   return [...over, ...splitEntityWarnings(chunks)];
 }
 
-interface WriteOptions {
-  repo: string;
+/** Absolute paths of every file the repo tracks, whatever the directory `repo` is in. */
+function trackedFilesOf(repo: string): Set<string> {
+  const top = realpathSync.native(git(repo, ["rev-parse", "--show-toplevel"]));
+  // -z keeps names unquoted: git would otherwise print a non-ASCII name in escaped, quoted form.
+  const files = git(repo, ["ls-files", "-z", "--full-name", "--", ":/"]).split("\0").filter((file) => file !== "");
+  return new Set(files.map((file) => join(top, file)));
+}
+
+/** The tracked files of the repository that holds `path`, or of the nearest existing ancestor's repository; none when that is in no repository. */
+function trackedFilesAt(path: string): Set<string> {
+  if (!existsSync(path)) return trackedFilesAt(dirname(path));
+  try {
+    return trackedFilesOf(path);
+  } catch {
+    // git exits non-zero outside any repository; nothing there is tracked.
+    return new Set<string>();
+  }
+}
+
+/** The real path of a path that may not exist yet: its nearest existing ancestor's real path, then the rest as named. */
+function realpathOf(path: string): string {
+  if (existsSync(path)) return realpathSync.native(path);
+  return join(realpathOf(dirname(path)), basename(path));
+}
+
+/** The first file a run would write in `--out` that git tracks, by name; a run that finds one writes nothing. */
+interface TrackedWriteOptions {
+  tracked: Set<string>;
   out: string;
 }
 
-/** Absolute paths of every file the repo tracks, whatever the directory `repo` is in. */
-function trackedFilesOf(repo: string): Set<string> {
-  const top = realpathSync(git(repo, ["rev-parse", "--show-toplevel"]));
-  return new Set(git(repo, ["ls-files", "--full-name", "--", ":/"]).split("\n").map((file) => join(top, file)));
+function trackedWriteOf(result: SplitResult, options: TrackedWriteOptions): string | undefined {
+  const directory = realpathOf(resolve(options.out));
+  for (const chunk of result.chunks) {
+    const name = chunkFileName(chunk, { count: result.chunks.length });
+    const written = result.mode === "implement" ? [`${name}.md`, `${name}.yaml`] : [`${name}.md`];
+    const clash = written.find((file) => options.tracked.has(join(directory, file)));
+    if (clash) return clash;
+  }
+  return undefined;
+}
+
+interface WriteOptions {
+  tracked: Set<string>;
+  out: string;
 }
 
 /** Removes the chunk files of a run before, then writes chunk-NN.md (and, for implement, chunk-NN.yaml, a .scopes file) per chunk; returns their paths by chunk id. */
 function writeChunks(result: SplitResult, options: WriteOptions): Map<number, string> {
   mkdirSync(resolve(options.out), { recursive: true });
-  const directory = realpathSync(resolve(options.out));
-  const tracked = trackedFilesOf(options.repo);
+  const directory = realpathSync.native(resolve(options.out));
+  const { tracked } = options;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
-    const isChunkFile = entry.isFile() && CHUNK_FILE.test(entry.name);
+    // A link is removed as itself: rmSync does not follow it, so its target is left alone.
+    const isChunkFile = (entry.isFile() || entry.isSymbolicLink()) && CHUNK_FILE.test(entry.name);
     // A chunk file under version control is the repo's own file, not a leftover of a run.
     const isLeftover = isChunkFile && !tracked.has(path);
     if (isLeftover) rmSync(path);

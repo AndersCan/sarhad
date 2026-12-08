@@ -46,6 +46,8 @@ function preflight(input: string): string {
     const detail = firstLine || `exit ${inside.status}`;
     throw new Error(`git: ${detail}`);
   }
+  // Inside a bare repository or a .git folder git exits 0 and prints "false".
+  if (inside.stdout.trim() !== "true") throw new Error(`${abs} is a bare repository or a .git folder, not a work tree: give the folder that holds the checked-out files`);
   if (!gitOk(["rev-parse", "--verify", "-q", "HEAD"])) throw new Error(`${abs} has no commits; make the first commit, then run sarhad start`);
   return abs;
 }
@@ -371,6 +373,13 @@ function version(): string {
 }
 
 async function main(): Promise<void> {
+  /**
+   * A reader that closes the pipe early (`| head -1`) makes the next write fail with EPIPE.
+   * That is the reader's choice, so stop quietly and keep the exit code main sets.
+   */
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+  });
   const parsed = parseArgs(process.argv.slice(2));
   if (!parsed.ok) {
     console.error(`sarhad: ${parsed.error.message}`);
