@@ -99,7 +99,9 @@ export async function reviewUnits(repo: string, options: ReviewOptions): Promise
       // An entity moved to another file left from this one: its removal here is named by its old path.
       for (const change of movedAway) if (hits(change.before, { lines: hunk.removed })) touched.push({ ...change, path: change.oldPath ?? change.path });
       const tiered = tierOf({ file: patch.file, changes: touched }, options);
-      units.push(unitOf({ file: patch.file, rows: hunk.rows, entities: entityNames(touched), spans: spansOf(here), removedRows: removedRowsOf(here, hunk), ...tiered }));
+      // Moved-away entities stay in the new file too, so only their removal from this one counts.
+      const removedHere = touched.filter((change) => !change.after || change.file !== patch.file);
+      units.push(unitOf({ file: patch.file, rows: hunk.rows, entities: entityNames(touched), spans: spansOf(here), removedRows: removedRowsOf(removedHere, hunk), ...tiered }));
     }
   }
   return units;
@@ -122,7 +124,7 @@ function spansOf(changes: Change[]): Record<string, { start: number; end: number
 }
 
 /**
- * Where each entity the hunk only removes sits among the hunk's rows: the first and last index of the rows whose
+ * Where each entity the hunk removes from this file sits among the hunk's rows: the first and last index of the rows whose
  * old-file line lies in its old span. Added rows and the hunk header have no old line.
  */
 function removedRowsOf(changes: Change[], hunk: Hunk): Record<string, { start: number; end: number }> {
@@ -137,7 +139,7 @@ function removedRowsOf(changes: Change[], hunk: Hunk): Record<string, { start: n
   }
   const removed: Record<string, { start: number; end: number }> = {};
   for (const change of changes) {
-    if (!change.before || change.after) continue;
+    if (!change.before) continue;
     for (const [index, line] of oldLines.entries()) {
       const outside = line === undefined || line < change.before.startLine || line > change.before.endLine;
       if (outside) continue;

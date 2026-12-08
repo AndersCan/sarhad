@@ -141,7 +141,7 @@ export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
     for (let index = range.start; index <= range.end; index++) removedAt.set(index, [...(removedAt.get(index) ?? []), name]);
   }
   function always(name: string): boolean {
-    return named === undefined || (spans?.[name] === undefined && removedRows?.[name] === undefined);
+    return removedRows?.[name] === undefined && (named === undefined || spans?.[name] === undefined);
   }
   // A part's fence is never wider than the whole unit's.
   const fixed = frameTokens(unit.file, { text: unit.rows.map((row) => row.text).join("\n") }) + sumNames(unit.entities.filter(always)) + extra;
