@@ -248,3 +248,37 @@ test("args: an empty --out, --base, --tiers or --path is a usage error", () => {
   assert.equal(refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--path", "src/**", "--path", "lib/**", "--out", "docs"] }), undefined);
   assert.equal(refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--base", "main", "--tiers", "tiers.json", "--out", "docs"] }), undefined);
 });
+
+test("args: an option value starting with a dash gets sarhad's own message", () => {
+  const repo = repoWith({
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+
+  assert.equal(refusalOf({ argv: ["split", "review", "--max-tokens", "-5"] }), `--max-tokens must be a positive whole number, not "-5"`);
+  assert.equal(
+    refusalOf({ argv: ["split", "conflict", "--max-tokens", "2000", "--out", "--json"] }),
+    "--out needs a value (to give one that starts with a dash, write --out=<value>)",
+  );
+  assert.equal(
+    refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--base", "-x"] }),
+    "--base needs a value (to give one that starts with a dash, write --base=<value>)",
+  );
+  assert.equal(
+    refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--path", "-q"] }),
+    "--path needs a value (to give one that starts with a dash, write --path=<value>)",
+  );
+  assert.equal(
+    refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--out", "-5"] }),
+    "--out needs a value (to give one that starts with a dash, write --out=<value>)",
+  );
+  assert.equal(
+    refusalOf({ argv: ["split", "review", "--max-tokens", "-x"] }),
+    "--max-tokens needs a value (to give one that starts with a dash, write --max-tokens=<value>)",
+  );
+
+  const run = sarhad(repo, { args: ["split", "review", "--max-tokens", "-5"] });
+  assert.equal(run.status, 2, run.stderr);
+  assert.equal(run.stdout, "");
+  assert.equal(run.stderr.split("\n")[0], `sarhad: --max-tokens must be a positive whole number, not "-5"`);
+  assert.match(run.stderr, /^usage: sarhad split /m);
+});
