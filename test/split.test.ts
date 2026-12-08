@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { HELP, parseArgs, USAGE } from "../src/args.ts";
 import assert from "node:assert/strict";
 import { estimateTokens } from "../src/split/tokens.ts";
@@ -363,6 +363,89 @@ test("split implement: with no --path and no files, nothing to split names no fi
 
 test("split --help: implement covers untracked files too", () => {
   assert.match(HELP, /implement {2}tracked and untracked files/);
+});
+
+interface PlanOptions {
+  args: string[]; // split implement's options, besides --out and --json
+}
+
+/** Plans an implementation into chunks, copies their scopes into .scopes/, checks them and starts; returns the report. */
+function planned(repo: string, options: PlanOptions): JsonReport {
+  const out = mkdtempSync(join(tmpdir(), "sarhad-split-out-"));
+  const result = report(sarhad(["split", "implement", ...options.args, "--out", out, "--json"], repo));
+  mkdirSync(join(repo, ".scopes"));
+  for (const name of readdirSync(out).filter((file) => file.endsWith(".yaml"))) cpSync(join(out, name), join(repo, ".scopes", `agent-${name}`));
+  const scopes = sarhad(["scopes", "--json"], repo);
+  assert.equal(JSON.parse(scopes.stdout).findings.filter((finding: { level: string }) => finding.level === "ERROR").length, 0, scopes.stdout);
+  assert.equal(sarhad(["start"], repo).status, 0);
+  return result;
+}
+
+/** The agents `check` gives each changed entity, as `file::path`. */
+function checked(repo: string): Record<string, string[]> {
+  const run = sarhad(["check", "--json"], repo);
+  const rows: { file: string; path: string; agents: string[] }[] = JSON.parse(run.stdout).changes;
+  return Object.fromEntries(rows.map((row) => [`${row.file}::${row.path}`, row.agents]));
+}
+
+interface LineOptions {
+  file: string;
+  line: number;
+}
+
+/** The agent (chunk scope file) whose chunk shows this file line. */
+function holderOf(result: JsonReport, options: LineOptions): string {
+  function shows(unit: JsonUnit): boolean {
+    return unit.file === options.file && unit.lines !== undefined && unit.lines[0] <= options.line && options.line <= unit.lines[1];
+  }
+  const chunk = result.chunks.find((each) => each.units.some(shows));
+  assert.ok(chunk, `no chunk shows ${options.file}:${options.line}`);
+  const id = String(chunk.id).padStart(2, "0");
+  return `agent-chunk-${id}`;
+}
+
+test("split implement: an entity after a long header is edited by the chunk that shows it", () => {
+  const header = Array.from({ length: 14 }, (_, index) => `// License line ${index}: permission is hereby granted, free of charge, to any person.\n`).join("");
+  const body = Array.from({ length: 6 }, (_, index) => `  total += ${index} * 2; // step ${index}\n`).join("");
+  const repo = repoWith({ "calc.ts": `${header}\nexport function calc(): number {\n  let total = 0;\n${body}  return total;\n}\n` });
+  const result = planned(repo, { args: ["--max-tokens", "400"] });
+  const calcLine = 16;
+  const holder = holderOf(result, { file: "calc.ts", line: calcLine + 4 });
+  assert.notEqual(holder, holderOf(result, { file: "calc.ts", line: 1 }), "the header and calc land in different chunks");
+  write(repo, { "calc.ts": readFileSync(join(repo, "calc.ts"), "utf8").replace("3 * 2", "3 * 4") });
+  assert.deepEqual(checked(repo), { "calc.ts::calc": [holder] });
+});
+
+test("split implement: two declarations on one line after a long header are edited by the chunk that shows that line", () => {
+  const header = Array.from({ length: 14 }, (_, index) => `// License line ${index}: permission is hereby granted, free of charge, to any person.\n`).join("");
+  const repo = repoWith({ "consts.ts": `${header}\nexport const a = 1, b = 2;\n` });
+  const result = planned(repo, { args: ["--max-tokens", "400"] });
+  const declarationLine = 14 + 2; // 14 header lines, a blank line, then the declarations
+  const holder = holderOf(result, { file: "consts.ts", line: declarationLine });
+  assert.notEqual(holder, holderOf(result, { file: "consts.ts", line: 1 }), "the header and the declarations land in different chunks");
+  write(repo, { "consts.ts": readFileSync(join(repo, "consts.ts"), "utf8").replace("b = 2", "b = 3") });
+  assert.deepEqual(checked(repo)["consts.ts::b"], [holder]);
+});
+
+test("split implement --path: a file with no entities spread over chunks is edited by the chunk with its first lines", () => {
+  const notes = Array.from({ length: 40 }, (_, index) => `Line ${index} of the notes, with several words to cost tokens.\n`).join("");
+  const repo = repoWith({ "NOTES.md": notes });
+  const result = planned(repo, { args: ["--max-tokens", "300", "--path", "**"] });
+  assert.ok(result.chunks.length > 1);
+  write(repo, { "NOTES.md": notes.replace("Line 0 of", "LINE ZERO of") });
+  assert.deepEqual(checked(repo), { "NOTES.md::<file>": [holderOf(result, { file: "NOTES.md", line: 1 })] });
+});
+
+test("split implement --path: a submodule and symlinks are skipped, not read", () => {
+  const repo = repoWith({ "src/a.ts": "export const a = 1;\n" });
+  symlinkSync("src", join(repo, "linkdir"));
+  symlinkSync("src/a.ts", join(repo, "link.ts"));
+  mkdirSync(join(repo, "vendor/sub"), { recursive: true });
+  git(repo, ["update-index", "--add", "--cacheinfo", `160000,${git(repo, ["rev-parse", "HEAD"])},vendor/sub`]);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "links"]);
+  const result = report(sarhad(["split", "implement", "--max-tokens", "2000", "--path", "**", "--json"], repo));
+  assert.deepEqual(result.chunks.flatMap((chunk) => chunk.units.map((unit) => unit.file)), ["src/a.ts"]);
 });
 
 test("split review: a suppression comment alone is high", () => {

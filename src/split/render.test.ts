@@ -47,6 +47,48 @@ test("chunkScope: an entity whose part index is 2 is not in an edit list", () =>
   assert.deepEqual(firstScope, { "src/a.ts": { edit: ["big"], add: true } });
 });
 
+test("chunkScope: edit goes to the chunk whose part shows the entity, not the one holding only the lines before it", () => {
+  const header = chunk(1, [unit({ file: "src/a.ts", entities: [], rows: [{ text: "// license", line: 1 }], part: { index: 1, count: 2 } })]);
+  const body = chunk(2, [unit({ file: "src/a.ts", entities: ["calc"], rows: [{ text: "function calc() {}", line: 20 }], part: { index: 2, count: 2 } })]);
+  const chunks = [header, body];
+  assert.deepEqual(chunkScope(header, { chunks }), { "src/a.ts": { edit: [], add: true } });
+  assert.deepEqual(chunkScope(body, { chunks }), { "src/a.ts": { edit: ["calc"] } });
+});
+
+test("chunkScope: add goes to the chunk with the file's first lines when a later run sits in an earlier chunk", () => {
+  const late = chunk(1, [unit({ file: "src/a.ts", entities: ["two"], rows: [{ text: "two", line: 9 }] })]);
+  const early = chunk(2, [unit({ file: "src/a.ts", entities: ["one"], rows: [{ text: "one", line: 1 }] })]);
+  const chunks = [late, early];
+  assert.deepEqual(chunkScope(early, { chunks }), { "src/a.ts": { edit: ["one"], add: true } });
+  assert.deepEqual(chunkScope(late, { chunks }), { "src/a.ts": { edit: ["two"] } });
+});
+
+test("chunkScope: a file with no entities spread over chunks is any for the chunk with its first lines only", () => {
+  const first = chunk(1, [unit({ file: "NOTES.md", entities: [], rows: [{ text: "one", line: 1 }], part: { index: 1, count: 2 } })]);
+  const second = chunk(2, [unit({ file: "NOTES.md", entities: [], rows: [{ text: "two", line: 2 }], part: { index: 2, count: 2 } })]);
+  const chunks = [first, second];
+  assert.deepEqual(chunkScope(first, { chunks }), { "NOTES.md": "any" });
+  assert.deepEqual(chunkScope(second, { chunks }), {});
+});
+
+test("scopeYaml: quotes names YAML would read as null, a boolean or a number", () => {
+  const names = ["null", "NULL", "Null", "~", "true", "False", "1.5", "0x1F", "1e3", "plain"];
+  const scope: Record<string, ScopeRule> = { "null": "any", "true": { edit: names } };
+  const text = scopeYaml(scope);
+  assert.deepEqual(parse(text), scope);
+  assert.match(text, /\bplain\b/);
+  assert.doesNotMatch(text, /"plain"/);
+});
+
+test("renderChunk: an implement chunk tells the agent to change only its scope and that the rest is context", () => {
+  const first = chunk(1, [unit({ file: "src/a.ts", entities: ["big"], part: { index: 1, count: 2 } })]);
+  const second = chunk(2, [unit({ file: "src/a.ts", entities: ["big"], part: { index: 2, count: 2 } })]);
+  const out = renderChunk(second, { result: resultOf([first, second], { mode: "implement" }) });
+  assert.doesNotMatch(out, /own/);
+  assert.match(out, /Change only what the scope below allows; the rest is context\./);
+  assert.match(out, /```yaml\n\{\}\n```/);
+});
+
 test("scopeYaml: parses back to the same object and quotes <top-level>", () => {
   const scope: Record<string, ScopeRule> = {
     "src/a.ts": "any",
