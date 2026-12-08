@@ -1,6 +1,6 @@
 // `sarhad split`: cut a review, a merge's conflicts or an implementation into chunks that each fit a token budget.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { git } from "../git.ts";
 import { globRe } from "../scopes.ts";
 import { CHUNK_OVERHEAD, type Chunk, pack, type Unit } from "./pack.ts";
@@ -71,9 +71,30 @@ function isNever(value: never): never {
 }
 
 /** The review base: where HEAD left `--base` (their merge base), so a branch is reviewed for what it added. */
-function reviewBase(repo: string, base: string | undefined): string {
-  if (base === undefined) return git(repo, ["rev-parse", "HEAD"]);
-  return git(repo, ["merge-base", base, "HEAD"]);
+function reviewBase(repo: string, options: { base?: string }): { ok: true; sha: string } | { ok: false; message: string } {
+  const { base } = options;
+  if (base === undefined) return { ok: true, sha: git(repo, ["rev-parse", "HEAD"]) };
+  try {
+    return { ok: true, sha: git(repo, ["merge-base", base, "HEAD"]) };
+  } catch (error: unknown) {
+    // merge-base exits 1, saying nothing, when the two share no commit; a bad rev is git's own error.
+    const noCommonCommit = error instanceof Error && "status" in error && error.status === 1;
+    if (!noCommonCommit) throw error;
+    return { ok: false, message: `--base ${base} shares no history with HEAD` };
+  }
+}
+
+/** The files `--out` writes; a run removes those a run before left. */
+const CHUNK_FILE = /^chunk-\d+\.(md|yaml)$/;
+
+/** Whether a repo path is kept: not a chunk file in `--out`, when that is inside the repo, so a rerun does not split its own output. */
+function notChunkFileOf(repo: string, options: { out?: string }): (file: string) => boolean {
+  const { out } = options;
+  if (out === undefined || !existsSync(out)) return () => true;
+  const directory = relative(realpathSync(git(repo, ["rev-parse", "--show-toplevel"])), realpathSync(out));
+  const outside = directory === ".." || directory.startsWith(`..${sep}`) || isAbsolute(directory);
+  if (outside) return () => true;
+  return (file) => !(CHUNK_FILE.test(basename(file)) && dirname(file) === (directory || "."));
 }
 
 /** Runs a split in `repo` (already checked to be a git work tree). */
@@ -86,11 +107,20 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const { policy } = loaded;
   const budget = unitBudget(command, { policy });
   if (budget < 50) return { exit: 2, stderr: `--max-tokens ${command.maxTokens} leaves no room for code after the chunk's instructions; use at least ${command.maxTokens - budget + 50}` };
-  const base = command.mode === "review" ? reviewBase(repo, command.base) : undefined;
-  const units = await unitsFor(command, { repo, patterns: paths.patterns, policy, base });
+  const reviewed = command.mode === "review" ? reviewBase(repo, { base: command.base }) : undefined;
+  if (reviewed && !reviewed.ok) return { exit: 2, stderr: reviewed.message };
+  const base = reviewed?.sha;
+  const kept = notChunkFileOf(repo, { out: command.out });
+  async function found(patterns: RegExp[]): Promise<Unit[]> {
+    return (await unitsFor(command, { repo, patterns, policy, base })).filter((unit) => kept(unit.file));
+  }
+  const units = await found(paths.patterns);
+  // implement with --path reads every file, so finding nothing means --path matched no file it could split.
+  const pathMatchedNone = units.length === 0 && paths.patterns.length > 0 && (command.mode === "implement" || (await found([])).length > 0);
   const chunks = pack(units, { budget });
   const notes = Object.fromEntries(TIERS.flatMap((tier) => (policy[tier].note ? [[tier, policy[tier].note]] : [])));
-  const draft: SplitResult = { mode: command.mode, maxTokens: command.maxTokens, ...(base ? { base } : {}), notes, chunks, warnings: [] };
+  const draft: SplitResult = { mode: command.mode, maxTokens: command.maxTokens, ...(base ? { base } : {}), notes, chunks, warnings: [],
+    ...(pathMatchedNone ? { pathMatchedNone } : {}) };
   const measured = chunks.map((chunk) => ({ ...chunk, tokens: estimateTokens(renderChunk(chunk, { result: draft })) }));
   const result: SplitResult = { ...draft, chunks: measured, warnings: warningsOf(measured, { maxTokens: command.maxTokens }) };
   const files = command.out === undefined ? undefined : writeChunks(result, { out: command.out });
@@ -103,10 +133,11 @@ function warningsOf(chunks: Chunk[], options: { maxTokens: number }): string[] {
   return [...over, ...splitEntityWarnings(chunks)];
 }
 
-/** Writes chunk-NN.md (and, for implement, chunk-NN.yaml, a .scopes file) per chunk; returns their paths by chunk id. */
+/** Removes the chunk files of a run before, then writes chunk-NN.md (and, for implement, chunk-NN.yaml, a .scopes file) per chunk; returns their paths by chunk id. */
 function writeChunks(result: SplitResult, options: { out: string }): Map<number, string> {
   const directory = resolve(options.out);
   mkdirSync(directory, { recursive: true });
+  for (const entry of readdirSync(directory, { withFileTypes: true })) if (entry.isFile() && CHUNK_FILE.test(entry.name)) rmSync(join(directory, entry.name));
   const files = new Map<number, string>();
   for (const chunk of result.chunks) {
     const name = chunkFileName(chunk, { count: result.chunks.length });

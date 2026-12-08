@@ -89,7 +89,10 @@ src/new-feature/**: any          # anything goes
 `split` cuts a piece of work into chunks that each fit one agent's context, so a swarm
 can be planned before it runs. It prints one line per unit; `--json` gives the same as
 data; `--out <dir>` writes `chunk-NN.md` per chunk, the instructions and the code
-itself, ready to hand to an agent.
+itself, ready to hand to an agent. It first removes the `chunk-NN.md` and `chunk-NN.yaml`
+files a run before left in `<dir>`, and leaves them out of the split when `<dir>` is in
+the repo; a later split with no `--out` sees them, so keep `<dir>` outside the repo or
+git-ignored. When `--path` matches none of what the mode finds, the result says so.
 
 ```sh
 sarhad split review    [<repo>] --max-tokens 8000 [--base main] [--tiers tiers.yaml]
