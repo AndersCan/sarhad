@@ -36,28 +36,69 @@ function totalTokens(chunks: Chunk[]): number {
  * the file's first line; a file with no entities is `any` for that chunk alone.
  */
 export function chunkScope(chunk: Chunk, options: { chunks: Chunk[] }): Record<string, ScopeRule> {
+  const index = scopeIndexOf(options.chunks);
   const scope: Record<string, ScopeRule> = {};
   for (const file of new Set(chunk.units.map((unit) => unit.file))) {
-    const held: { id: number; unit: Unit }[] = [];
-    for (const other of options.chunks) {
-      for (const unit of other.units) if (unit.file === file) held.push({ id: other.id, unit });
-    }
-    // A file's later run can fill an earlier chunk, so order its units by line, not by chunk.
-    held.sort((left, right) => (lineRange(left.unit)?.start ?? 0) - (lineRange(right.unit)?.start ?? 0));
-    if (held.every((entry) => entry.id === chunk.id)) {
+    const entry = index.get(file);
+    const onlyThisChunk = entry !== undefined && entry.owners.size === 1 && entry.owners.has(chunk.id);
+    if (!entry || onlyThisChunk) {
       scope[file] = "any";
       continue;
     }
-    const first = held[0].id === chunk.id;
-    const names = new Set(held.flatMap((entry) => entry.unit.entities));
-    if (names.size === 0) {
+    const first = entry.first === chunk.id;
+    if (!entry.named) {
       if (first) scope[file] = "any";
       continue;
     }
-    const edit = [...names].filter((name) => held.find((entry) => entry.unit.entities.includes(name))?.id === chunk.id);
+    const edit = [...(entry.edits.get(chunk.id) ?? [])];
     if (edit.length > 0 || first) scope[file] = first ? { edit, add: true } : { edit };
   }
   return scope;
+}
+
+interface FileScope {
+  /** Ids of the chunks holding any unit of the file. */
+  owners: Set<number>;
+  /** Id of the chunk holding the file's first unit by line. */
+  first: number;
+  /** Whether any unit of the file names an entity. */
+  named: boolean;
+  /** Chunk id to the entities it is the first chunk to show, in the order the file names them. */
+  edits: Map<number, string[]>;
+}
+
+// chunkScope is asked once per chunk with the same array, so index each array's files once.
+const scopeIndexes = new WeakMap<Chunk[], Map<string, FileScope>>();
+
+function scopeIndexOf(chunks: Chunk[]): Map<string, FileScope> {
+  const cached = scopeIndexes.get(chunks);
+  if (cached) return cached;
+  const heldByFile = new Map<string, { id: number; unit: Unit }[]>();
+  for (const other of chunks) {
+    for (const unit of other.units) {
+      const held = heldByFile.get(unit.file) ?? [];
+      held.push({ id: other.id, unit });
+      heldByFile.set(unit.file, held);
+    }
+  }
+  const index = new Map<string, FileScope>();
+  for (const [file, held] of heldByFile) {
+    // A file's later run can fill an earlier chunk, so order its units by line, not by chunk.
+    held.sort((left, right) => (lineRange(left.unit)?.start ?? 0) - (lineRange(right.unit)?.start ?? 0));
+    const owner = new Map<string, number>();
+    for (const entry of held) {
+      for (const name of entry.unit.entities) if (!owner.has(name)) owner.set(name, entry.id);
+    }
+    const edits = new Map<number, string[]>();
+    for (const [name, id] of owner) {
+      const names = edits.get(id) ?? [];
+      names.push(name);
+      edits.set(id, names);
+    }
+    index.set(file, { owners: new Set(held.map((entry) => entry.id)), first: held[0].id, named: owner.size > 0, edits });
+  }
+  scopeIndexes.set(chunks, index);
+  return index;
 }
 
 /** Plain only when YAML reads it back as the same string: `null`, `true`, `~` or `1.5` plain would not be. */
