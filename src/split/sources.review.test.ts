@@ -100,3 +100,25 @@ test("review: an exported class member, a plain export, and undeclared-export de
     { file: "r.ts", tier: "mid", why: "code changed" },
   ]);
 });
+
+interface BodyOptions {
+  z: number;
+}
+
+function body(suppressed: boolean, options: BodyOptions): string {
+  const lines = ["function f() {", "  // comment"];
+  if (suppressed) lines.push("  // @ts-ignore");
+  for (let k = 1; k <= 12; k++) lines.push(`  const v${k} = ${k};`);
+  lines.push(`  const z = ${options.z};`, "}", "");
+  return lines.join("\n");
+}
+
+test("review: only the hunk that adds a suppression is tiered for it", async () => {
+  const repo = repoWith({ "a.ts": body(false, { z: 1 }) });
+  write(repo, { "a.ts": body(true, { z: 2 }) });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ file: unit.file, tier: unit.tier, why: unit.why })), [
+    { file: "a.ts", tier: "high", why: "f: new suppression" },
+    { file: "a.ts", tier: "mid", why: "code changed" },
+  ]);
+});
