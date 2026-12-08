@@ -261,10 +261,11 @@ async function fileUnits(file: string, text: string): Promise<Unit[]> {
   for (const entity of tops) {
     const previous = spans.at(-1);
     const at = { start: entity.startLine, end: entity.endLine };
-    // Two declarations on one line (`const a = 1, b = 2`) share a unit.
-    if (previous && entity.endLine <= previous.end) {
+    // An entity that starts on the previous unit's last line (`} export function second() {`) shares its unit.
+    if (previous && entity.startLine <= previous.end) {
       previous.names.push(entity.path);
       previous.at[entity.path] = at;
+      previous.end = Math.max(previous.end, entity.endLine);
     } else spans.push({ start: previous ? previous.end + 1 : 1, end: entity.endLine, names: [entity.path], at: { [entity.path]: at } });
   }
   spans[spans.length - 1].end = lines.length;
