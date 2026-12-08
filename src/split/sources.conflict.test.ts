@@ -136,3 +136,44 @@ test("conflict: a merge that changes conflict-marker-size still finds its blocks
   assert.equal(removed.length, 1);
   assert.notEqual(removed[0].lines, undefined);
 });
+
+interface AdjacentBlocksOptions { conflictStyle: string }
+
+/** A repo left mid-merge: f.txt has two conflict blocks separated by one shared line (`keep`), as git writes them with diff3. */
+function adjacentBlocks(options: AdjacentBlocksOptions): string {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-conflict-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  git(repo, { args: ["config", "merge.conflictStyle", options.conflictStyle] });
+  writeFileSync(join(repo, "f.txt"), "X\nkeep\nY\n");
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  git(repo, { args: ["checkout", "-qb", "side"] });
+  writeFileSync(join(repo, "f.txt"), "X2\nkeep\nY2\n");
+  git(repo, { args: ["commit", "-qam", "side"] });
+  git(repo, { args: ["checkout", "-q", "main"] });
+  writeFileSync(join(repo, "f.txt"), "X1\nkeep\nY1\n");
+  git(repo, { args: ["commit", "-qam", "main"] });
+  git(repo, { args: ["merge", "-q", "side"] });
+  return repo;
+}
+
+test("conflict: a block's context stops at the neighbouring block", () => {
+  const repo = adjacentBlocks({ conflictStyle: "diff3" });
+  const blocks: [number, number][] = [[1, 7], [9, 15]]; // f.txt: block 1 is lines 1-7, `keep` is line 8, block 2 is lines 9-15
+  const units = conflictUnits(repo).filter((unit) => unit.file === "f.txt");
+  assert.equal(units.length, 2);
+  assert.deepEqual(units[0].lines, [1, 8]);
+  assert.deepEqual(units[1].lines, [8, 15]);
+  // No unit's context reaches into another block's lines.
+  for (const [index, unit] of units.entries()) {
+    const [from, last] = unit.lines ?? [0, 0];
+    for (const [other, [start, end]] of blocks.entries()) {
+      if (other === index) continue;
+      const unitNumber = index + 1;
+      const blockNumber = other + 1;
+      const unitLabel = `unit ${unitNumber} [${from},${last}]`;
+      const blockLabel = `block ${blockNumber} [${start},${end}]`;
+      assert.ok(last < start || from > end, `${unitLabel} overlaps ${blockLabel}`);
+    }
+  }
+});
