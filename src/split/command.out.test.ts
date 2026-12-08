@@ -282,3 +282,25 @@ test("args: an option value starting with a dash gets sarhad's own message", () 
   assert.equal(run.stderr.split("\n")[0], `sarhad: --max-tokens must be a positive whole number, not "-5"`);
   assert.match(run.stderr, /^usage: sarhad split /m);
 });
+
+test("json: says when --path matched none of what the mode found", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n" });
+  write(repo, { "a.ts": "export const a = 2;\n" });
+
+  const missReview = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--path", "nomatch/**", "--json"] });
+  assert.equal(missReview.status, 0, missReview.stderr);
+  assert.match(missReview.stdout, /\],\n  "pathMatchedNone": true\n\}\n$/);
+
+  const missImplement = sarhad(repo, { args: ["split", "implement", "--max-tokens", "2000", "--path", "scr/**", "--json"] });
+  assert.equal(missImplement.status, 0, missImplement.stderr);
+  assert.match(missImplement.stdout, /\],\n  "pathMatchedNone": true\n\}\n$/);
+
+  const matched = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--path", "a.ts", "--json"] });
+  assert.equal(matched.status, 0, matched.stderr);
+  assert.doesNotMatch(matched.stdout, /pathMatchedNone/);
+
+  const clean = repoWith({ "a.ts": "export const a = 1;\n" });
+  const nothing = sarhad(clean, { args: ["split", "review", "--max-tokens", "500", "--json"] });
+  assert.equal(nothing.status, 0, nothing.stderr);
+  assert.doesNotMatch(nothing.stdout, /pathMatchedNone/);
+});
