@@ -152,3 +152,25 @@ test("parts: an entity that starts on the previous entity's last line shares its
   const declaredUnits = declaredResult.chunks.flatMap((chunk) => chunk.units);
   assert.deepEqual(declaredUnits.map((unit) => unit.entities), [["a", "b"]]);
 });
+
+test("parts: a deleted or moved-away file is cut into parts within budget", () => {
+  const functions = Array.from({ length: 30 }, (_, index) => {
+    const number = String(index + 1).padStart(2, "0");
+    const ordinal = index + 1;
+    return `export function aVeryLongFunctionNameNumber${number}ThatKeepsGoing() {\n  return ${ordinal};\n}\n`;
+  }).join("");
+  const deleted = repoWith({ "a.ts": functions });
+  git(deleted, { args: ["rm", "-q", "a.ts"] });
+  const moved = repoWith({ "a.ts": functions });
+  git(moved, { args: ["mv", "a.ts", "b.ts"] });
+  write(moved, { "a.ts": "export const x = 1;\n" });
+  git(moved, { args: ["add", "-A"] });
+  for (const repo of [deleted, moved]) {
+    const run = sarhad(["split", "review", "--max-tokens", "300", "--json"], { cwd: repo });
+    assert.equal(run.status, 0, run.stderr);
+    const result: JsonReport = JSON.parse(run.stdout);
+    assert.deepEqual(result.warnings.filter((warning) => warning.includes("over --max-tokens")), []);
+    const count = result.chunks.length;
+    assert.ok(count < 20, `${count} chunks`);
+  }
+});
