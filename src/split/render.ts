@@ -1,4 +1,5 @@
 // A split's three outputs: a line per unit, JSON, and one markdown file per chunk to hand an agent.
+import { parse } from "yaml";
 import { type Chunk, lineRange, type Unit } from "./pack.ts";
 
 export type SplitMode = "review" | "conflict" | "implement";
@@ -30,27 +31,38 @@ function totalTokens(chunks: Chunk[]): number {
 }
 
 /**
- * What one implement chunk may change, as a .scopes file says it: `any` for a file the chunk holds whole;
- * otherwise `edit` for the entities whose first part it holds, and `add` for the chunk with the file's first unit.
+ * What one implement chunk may change, as a .scopes file says it: `any` for a file the chunk holds whole. A file spread
+ * over chunks gives each entity to the chunk with the first part that shows it (`edit`), and `add` to the chunk with
+ * the file's first line; a file with no entities is `any` for that chunk alone.
  */
 export function chunkScope(chunk: Chunk, options: { chunks: Chunk[] }): Record<string, ScopeRule> {
   const scope: Record<string, ScopeRule> = {};
-  for (const [file, units] of Map.groupBy(chunk.units, (unit) => unit.file)) {
-    const elsewhere = options.chunks.some((other) => other.id !== chunk.id && other.units.some((unit) => unit.file === file));
-    if (!elsewhere) {
+  for (const file of new Set(chunk.units.map((unit) => unit.file))) {
+    const held: { id: number; unit: Unit }[] = [];
+    for (const other of options.chunks) {
+      for (const unit of other.units) if (unit.file === file) held.push({ id: other.id, unit });
+    }
+    // A file's later run can fill an earlier chunk, so order its units by line, not by chunk.
+    held.sort((left, right) => (lineRange(left.unit)?.start ?? 0) - (lineRange(right.unit)?.start ?? 0));
+    if (held.every((entry) => entry.id === chunk.id)) {
       scope[file] = "any";
       continue;
     }
-    const edit = [...new Set(units.filter((unit) => (unit.part?.index ?? 1) === 1).flatMap((unit) => unit.entities))];
-    const firstHolder = options.chunks.find((other) => other.units.some((unit) => unit.file === file));
-    const add = firstHolder?.id === chunk.id;
-    if (edit.length > 0 || add) scope[file] = add ? { edit, add: true } : { edit };
+    const first = held[0].id === chunk.id;
+    const names = new Set(held.flatMap((entry) => entry.unit.entities));
+    if (names.size === 0) {
+      if (first) scope[file] = "any";
+      continue;
+    }
+    const edit = [...names].filter((name) => held.find((entry) => entry.unit.entities.includes(name))?.id === chunk.id);
+    if (edit.length > 0 || first) scope[file] = first ? { edit, add: true } : { edit };
   }
   return scope;
 }
 
+/** Plain only when YAML reads it back as the same string: `null`, `true`, `~` or `1.5` plain would not be. */
 function yamlScalar(text: string): string {
-  return /^[\w./-]+$/.test(text) && !/^[-.]/.test(text) ? text : JSON.stringify(text);
+  return /^[\w./-]+$/.test(text) && !/^[-.]/.test(text) && parse(text) === text ? text : JSON.stringify(text);
 }
 
 /** A chunk's scope as a .scopes file: one line per file, edit lists inline. */
@@ -154,7 +166,7 @@ function fenceFor(text: string): string {
 export const INTRO: Record<SplitMode, string> = {
   review: "Review these diff hunks. Lines start with + (added), - (removed) or a space (context).",
   conflict: "Resolve these merge conflicts in the working tree: keep what both sides meant, then remove every marker.",
-  implement: "You own the code below. Change only what your scope allows.",
+  implement: "Change only what the scope below allows; the rest is context.",
 };
 
 /** The markdown file for one chunk: its instructions, then each unit under a heading naming file, lines and entities. */

@@ -1,7 +1,7 @@
 // Where a split's units come from: a review's diff, a merge's conflicts, or the files an implementation touches.
 import { type Change, diffChanges } from "../diff.ts";
 import { type ConflictRegion, conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { extract, supported } from "../entities.ts";
 import { fileChanges, git, ignored, workingPatch } from "../git.ts";
 import { type Row, type Unit, unitOf } from "./pack.ts";
@@ -180,7 +180,8 @@ export async function implementUnits(repo: string, options: Selection): Promise<
   const units: Unit[] = [];
   for (const file of files) {
     const absolute = join(top, file);
-    if (!existsSync(absolute)) continue;
+    // Only regular files: a submodule or a link to a folder cannot be read, and a link to a file would show its code twice.
+    if (!lstatSync(absolute, { throwIfNoEntry: false })?.isFile()) continue;
     const text = readFileSync(absolute, "utf8");
     if (text.includes("\0")) continue;
     units.push(...(await fileUnits(file, text)));
@@ -198,16 +199,20 @@ async function fileUnits(file: string, text: string): Promise<Unit[]> {
     const rows = rowsOf(lines, { start: 1, end: lines.length });
     return [unitOf({ file, rows, entities: [] })];
   }
-  const spans: { start: number; end: number; names: string[] }[] = [];
+  // `at` holds each entity's own lines, so a part of the unit holding only the lines before it does not name it.
+  const spans: { start: number; end: number; names: string[]; at: Record<string, { start: number; end: number }> }[] = [];
   for (const entity of tops) {
     const previous = spans.at(-1);
+    const at = { start: entity.startLine, end: entity.endLine };
     // Two declarations on one line (`const a = 1, b = 2`) share a unit.
-    if (previous && entity.endLine <= previous.end) previous.names.push(entity.path);
-    else spans.push({ start: previous ? previous.end + 1 : 1, end: entity.endLine, names: [entity.path] });
+    if (previous && entity.endLine <= previous.end) {
+      previous.names.push(entity.path);
+      previous.at[entity.path] = at;
+    } else spans.push({ start: previous ? previous.end + 1 : 1, end: entity.endLine, names: [entity.path], at: { [entity.path]: at } });
   }
   spans[spans.length - 1].end = lines.length;
   return spans.map((span) => {
     const rows = rowsOf(lines, span);
-    return unitOf({ file, rows, entities: span.names });
+    return unitOf({ file, rows, entities: span.names, spans: span.at });
   });
 }

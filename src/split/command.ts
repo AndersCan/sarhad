@@ -51,9 +51,9 @@ function unitBudget(command: SplitCommand, options: { policy: TierPolicy }): num
   return command.maxTokens - CHUNK_OVERHEAD - estimateTokens(INTRO[command.mode]) - Math.max(...notes);
 }
 
-/** An implement unit also costs its line in the chunk's scope. */
+/** An implement unit also costs its line in the chunk's scope, quotes included. */
 function withScopeCost(units: Unit[]): Unit[] {
-  return units.map((unit) => ({ ...unit, tokens: unit.tokens + estimateTokens(`${unit.file}: { edit: [${unit.entities.join(", ")}] }`) }));
+  return units.map((unit) => ({ ...unit, tokens: unit.tokens + estimateTokens(scopeYaml({ [unit.file]: { edit: unit.entities } })) }));
 }
 
 async function unitsFor(command: SplitCommand, options: { repo: string; patterns: RegExp[]; policy: TierPolicy; base?: string }): Promise<Unit[]> {

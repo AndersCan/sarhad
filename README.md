@@ -133,8 +133,11 @@ result: 2 chunks, ~6401 tokens in 3 units, at most 8000 per chunk
   parses, untracked ones too), tiled by top-level entity; the lines before an entity
   (imports, comments) go with it. Each chunk also gets a scope, and `--out` writes it as
   `chunk-NN.yaml`: copy those into `.scopes/` and `sarhad scopes` finds no ERROR. A file a
-  chunk holds whole is `any`; a file spread over chunks gives each its entities in
-  `edit`, and `add` to the first.
+  chunk holds whole is `any`. A file spread over chunks gives each entity to one chunk,
+  the one with the first part that shows it, in `edit`, and `add` to the chunk with the
+  file's first lines; a file with no entities is `any` for that chunk alone. A chunk
+  holding only later parts of an entity may not change them: its file says so, and
+  shows that code for context. Symlinks and submodules are skipped.
 
 The budget covers the whole chunk file: instructions, headings and code. A file that fits
 stays in one chunk; a larger one is split between units, and a unit larger than the
