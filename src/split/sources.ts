@@ -190,8 +190,14 @@ async function fileConflictUnits(top: string, options: FileConflictUnitsOptions)
   if (regions.length === 0) return [noteUnit(file, "unmerged, no conflict markers: a delete/modify, mode or binary conflict")];
   const lines = linesOf(text);
   const tops = ((await extract(file, withoutMarkers(text, { regions }))) ?? []).filter((entity) => entity.parent === null && entity.path !== "<top-level>");
-  return regions.map((region) => {
-    const range = { start: Math.max(1, region.start - CONFLICT_CONTEXT), end: Math.min(lines.length, region.end + CONFLICT_CONTEXT) };
+  return regions.map((region, index) => {
+    // The context stops at the neighbouring blocks: a block one line away from the next would otherwise show its markers.
+    const previousEnd = regions[index - 1]?.end ?? 0;
+    const nextStart = regions[index + 1]?.start ?? lines.length + 1;
+    const range = {
+      start: Math.max(1, region.start - CONFLICT_CONTEXT, previousEnd + 1),
+      end: Math.min(lines.length, region.end + CONFLICT_CONTEXT, nextStart - 1),
+    };
     const rows = rowsOf(lines, range);
     const names = tops.filter((entity) => entity.startLine <= region.end && region.start <= entity.endLine)
       // Both sides of a block parse as definitions, so `b` shows twice (`b`, `b#2`): name it once.
