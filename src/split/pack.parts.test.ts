@@ -1,0 +1,94 @@
+import { cutUnit, unitOf } from "./pack.ts";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { EMPTY_POLICY } from "./tiers.ts";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { reviewUnits } from "./sources.ts";
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+import { tmpdir } from "node:os";
+
+const CLI = fileURLToPath(new URL("../cli.ts", import.meta.url));
+
+interface JsonReport { chunks: { units: { entities: string[] }[] }[]; warnings: string[] }
+
+interface SarhadOptions {
+  cwd: string;
+}
+
+interface GitOptions {
+  args: string[];
+}
+
+function sarhad(args: string[], options: SarhadOptions) {
+  return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd: options.cwd, timeout: 60_000 });
+}
+
+function git(cwd: string, options: GitOptions) {
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const run = spawnSync("git", options.args, { cwd, encoding: "utf8", timeout: 60_000, env });
+  return run.stdout.trim();
+}
+
+function repoWith(files: Record<string, string>): string {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-split-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  write(repo, files);
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  return repo;
+}
+
+function write(repo: string, files: Record<string, string>): void {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(repo, path, ".."), { recursive: true });
+    writeFileSync(join(repo, path), text);
+  }
+}
+
+test("parts: a hunk that deletes many entities is cut into parts within budget", () => {
+  const functions = Array.from({ length: 30 }, (_, index) => {
+    const number = String(index + 1).padStart(2, "0");
+    const ordinal = index + 1;
+    return `function aVeryLongFunctionNameNumber${number}ThatKeepsGoing() {\n  return ${ordinal};\n}\n`;
+  }).join("");
+  const repo = repoWith({ "a.ts": functions });
+  write(repo, { "a.ts": "export const x = 1;\n" });
+  const run = sarhad(["split", "review", "--max-tokens", "300", "--json"], { cwd: repo });
+  assert.equal(run.status, 0, run.stderr);
+  const result: JsonReport = JSON.parse(run.stdout);
+  assert.deepEqual(result.warnings.filter((warning) => warning.includes("over --max-tokens")), []);
+  const count = result.chunks.length;
+  assert.ok(count < 20, `${count} chunks`);
+  for (const chunk of result.chunks) {
+    for (const unit of chunk.units) {
+      const named = unit.entities.length;
+      assert.ok(named < 30, `${named} entities`);
+    }
+  }
+});
+
+test("parts: a hunk's removed entities pin the rows that remove each one", async () => {
+  const repo = repoWith({ "a.ts": "// keep one\n// keep two\nfunction one(): number {\n  return 1;\n}\nfunction two(): number {\n  return 2;\n}\nfunction after(): number {\n  return 3;\n}\n" });
+  write(repo, { "a.ts": "// keep one\n// keep two\nfunction after(): number {\n  return 4;\n}\n" });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.equal(units.length, 1);
+  assert.deepEqual(units[0].removedRows, { one: { start: 3, end: 5 }, two: { start: 6, end: 8 } });
+});
+
+test("parts: a part that holds only the last row removing an entity still names it", () => {
+  const rows = [
+    { text: "@@ -1,3 +1,0 @@" },
+    { text: " keep", line: 1 },
+    { text: "-line one" },
+    { text: "-line two" },
+    { text: "-line three" },
+  ];
+  const unit = unitOf({ file: "a.ts", rows, entities: ["one", "two"], removedRows: { one: { start: 2, end: 2 }, two: { start: 3, end: 4 } } });
+  const parts = cutUnit(unit, { budget: 1 });
+  const last = parts.find((part) => part.rows.some((row) => row.text === "-line three"));
+  assert.ok(last, "a part holds the last removing row");
+  const names = last.entities.join(", ");
+  assert.ok(last.entities.includes("two"), `part names ${names}`);
+});
