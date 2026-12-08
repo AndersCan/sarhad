@@ -126,6 +126,7 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   if (reviewed && !reviewed.ok) return { exit: 2, stderr: reviewed.message };
   const base = reviewed?.sha;
   const tracked = command.out === undefined ? new Set<string>() : trackedFilesOf(repo);
+  const outTracked = command.out === undefined ? new Set<string>() : trackedFilesAt(command.out);
   const kept = notChunkFileOf(repo, { out: command.out, tracked });
   async function found(patterns: RegExp[]): Promise<Unit[]> {
     return (await unitsFor(command, { repo, patterns, policy, base })).filter((unit) => kept(unit.file));
@@ -140,10 +141,10 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const measured = chunks.map((chunk) => measure(chunk, { result: draft }));
   const result: SplitResult = { ...draft, chunks: measured, warnings: warningsOf(measured, { maxTokens: command.maxTokens }) };
   if (command.out !== undefined) {
-    const clash = trackedWriteOf(result, { tracked, out: command.out });
+    const clash = trackedWriteOf(result, { tracked: outTracked, out: command.out });
     if (clash) return { exit: 2, stderr: `--out ${command.out}: ${clash} is tracked by git; choose a folder without tracked chunk files` };
   }
-  const files = command.out === undefined ? undefined : writeChunks(result, { tracked, out: command.out });
+  const files = command.out === undefined ? undefined : writeChunks(result, { tracked: outTracked, out: command.out });
   return { exit: 0, stdout: command.json ? renderJson(result, { files }) : renderText(result) + listFiles(files) };
 }
 
@@ -168,6 +169,17 @@ function warningsOf(chunks: Chunk[], options: { maxTokens: number }): string[] {
 function trackedFilesOf(repo: string): Set<string> {
   const top = realpathSync(git(repo, ["rev-parse", "--show-toplevel"]));
   return new Set(git(repo, ["ls-files", "--full-name", "--", ":/"]).split("\n").map((file) => join(top, file)));
+}
+
+/** The tracked files of the repository that holds `path`, or of the nearest existing ancestor's repository; none when that is in no repository. */
+function trackedFilesAt(path: string): Set<string> {
+  if (!existsSync(path)) return trackedFilesAt(dirname(path));
+  try {
+    return trackedFilesOf(path);
+  } catch {
+    // git exits non-zero outside any repository; nothing there is tracked.
+    return new Set<string>();
+  }
 }
 
 /** The real path of a path that may not exist yet: its nearest existing ancestor's real path, then the rest as named. */
