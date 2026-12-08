@@ -1,12 +1,12 @@
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { test } from "node:test";
-import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { HELP, parseArgs, USAGE } from "../src/args.ts";
+import assert from "node:assert/strict";
 import { estimateTokens } from "../src/split/tokens.ts";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+import { tmpdir } from "node:os";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
@@ -70,6 +70,11 @@ test("parseArgs: split refuses what it cannot run", () => {
   refused(["split", "implement", "--max-tokens", "9", "--tiers", "t.yaml"], "--tiers is for split review, not implement");
   refused(["split", "review", "a", "b", "--max-tokens", "9"], 'split takes one <repo>; extra argument "b"');
   assert.deepEqual(parseArgs(["check", "--max-tokens", "9"]), { ok: false, error: { message: 'unknown option "--max-tokens" for check', usage: USAGE.check } });
+});
+
+test("parseArgs: after --, the command word is what an unknown option is blamed against", () => {
+  // After --, "--json" is a positional: the command word, so it is an unknown command.
+  assert.deepEqual(parseArgs(["--bogus", "--", "--json"]), { ok: false, error: { message: 'unknown command "--json"', usage: USAGE.general } });
 });
 
 test("split review: tiers first, every chunk within budget, untracked files included", () => {
@@ -228,9 +233,29 @@ test("split --out inside the repo: a rerun does not split the chunk files it wro
   assert.deepEqual(implement.chunks.flatMap((chunk) => chunk.units.map((unit) => unit.file)), ["a.ts"]);
 });
 
+test("split --out: a tracked chunk file is the repo's own and a run leaves it, an untracked one goes", () => {
+  const repo = repoWith({ "docs/chunk-07.md": "kept\n" });
+  write(repo, { "docs/chunk-08.md": "leftover\n" });
+  const run = sarhad(["split", "review", "--max-tokens", "500", "--out", "docs", "--json"], repo);
+  assert.equal(run.status, 0);
+  assert.deepEqual(readdirSync(join(repo, "docs")).sort(), ["chunk-07.md"]);
+  assert.equal(readFileSync(join(repo, "docs", "chunk-07.md"), "utf8"), "kept\n");
+});
+
+test("split --out .: a rerun at the repo root does not split the chunk files it wrote", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n" });
+  write(repo, { "a.ts": "export const a = 2;\n" });
+  for (let run = 0; run < 2; run++) {
+    const files = report(sarhad(["split", "review", "--max-tokens", "500", "--out", ".", "--json"], repo)).chunks.flatMap((chunk) => chunk.units.map((unit) => unit.file));
+    assert.deepEqual(files, ["a.ts"]);
+  }
+});
+
 test("split: nothing to split says when --path matched none of what there was", () => {
   const repo = repoWith({ "a.ts": "export const a = 1;\n" });
-  const nothing = (mode: string) => sarhad(["split", mode, "--max-tokens", "500", "--path", "nomatch/**"], repo).stdout;
+  function nothing(mode: string) {
+    return sarhad(["split", mode, "--max-tokens", "500", "--path", "nomatch/**"], repo).stdout;
+  }
   assert.equal(nothing("review"), "result: nothing to split (no changes since the base)\n");
   assert.equal(nothing("conflict"), "result: nothing to split (no unmerged files)\n");
   assert.equal(nothing("implement"), "result: nothing to split (--path matched no non-empty text file)\n");
@@ -251,6 +276,13 @@ test("split conflict: --path matching no unmerged file says so", () => {
   assert.equal(run.stdout, "result: nothing to split (--path matched none of the unmerged files)\n");
 });
 
+test("split review --base: a rev git cannot resolve is git's own error, exit 2", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n" });
+  const run = sarhad(["split", "review", "--max-tokens", "500", "--base", "nosuch"], repo);
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /Not a valid object name nosuch/);
+});
+
 test("split review --base: a rev with no common history is a usage error", () => {
   const repo = repoWith({ "a.ts": "export const a = 1;\n" });
   git(repo, ["checkout", "-q", "--orphan", "lone"]);
@@ -258,6 +290,11 @@ test("split review --base: a rev with no common history is a usage error", () =>
   const run = sarhad(["split", "review", "--max-tokens", "500", "--base", "main"], repo);
   assert.equal(run.status, 2);
   assert.equal(run.stderr, "sarhad: --base main shares no history with HEAD\n");
+});
+
+test("split implement: with no --path and no files, nothing to split names no files, not --path", () => {
+  const repo = repoWith({ "empty.txt": "" });
+  assert.equal(sarhad(["split", "implement", "--max-tokens", "500"], repo).stdout, "result: nothing to split (no files selected)\n");
 });
 
 test("split --help: implement covers untracked files too", () => {
