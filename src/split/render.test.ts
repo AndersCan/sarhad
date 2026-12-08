@@ -80,6 +80,24 @@ test("renderText: says nothing to split for zero chunks", () => {
   assert.match(text, /nothing to split/);
 });
 
+interface EmptyCase {
+  mode: SplitResult["mode"];
+  pathMatchedNone?: true;
+}
+
+function emptyLine(options: EmptyCase): string | undefined {
+  return renderText({ ...resultOf([]), ...options }).trimEnd().split("\n").at(-1);
+}
+
+test("renderText: an empty result names --path only when --path left out what the mode found", () => {
+  assert.equal(emptyLine({ mode: "review" }), "result: nothing to split (no changes since the base)");
+  assert.equal(emptyLine({ mode: "review", pathMatchedNone: true }), "result: nothing to split (--path matched none of the changes since the base)");
+  assert.equal(emptyLine({ mode: "conflict" }), "result: nothing to split (no unmerged files)");
+  assert.equal(emptyLine({ mode: "conflict", pathMatchedNone: true }), "result: nothing to split (--path matched none of the unmerged files)");
+  assert.equal(emptyLine({ mode: "implement" }), "result: nothing to split (no files selected)");
+  assert.equal(emptyLine({ mode: "implement", pathMatchedNone: true }), "result: nothing to split (--path matched no non-empty text file)");
+});
+
 test("renderChunk: uses a fence longer than any backtick run in the unit text", () => {
   const body = unit({ file: "src/a.ts", rows: [{ text: "+const s = ```x```;", line: 1 }] });
   const out = renderChunk(chunk(1, [body]), { result: resultOf([chunk(1, [body])]) });

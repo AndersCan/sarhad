@@ -39,8 +39,8 @@ commands:
              review     the diff from --base to the working tree, by hunk,
                         tiered high/mid/low; a chunk holds one tier
              conflict   each conflict block of the unmerged files
-             implement  tracked files, by top-level entity; each chunk
-                        gets a .scopes rule
+             implement  tracked and untracked files, by top-level
+                        entity; each chunk gets a .scopes rule
 
 options:
   --json       check, scopes and split: print the report as JSON on stdout
@@ -52,7 +52,8 @@ options:
                     chunk of that tier carries)
   --path <glob>     split: only files matching; repeat for more
   --out <dir>       split: write chunk-NN.md per chunk (implement: and
-                    chunk-NN.yaml, a scope to copy into .scopes/)
+                    chunk-NN.yaml, a scope to copy into .scopes/), first
+                    removing the chunk files a run before left there
   -h, --help   show this help and exit
   --version    print the version and exit
 
@@ -68,6 +69,7 @@ exit status:
 
 const COMMANDS = ["start", "check", "scopes", "split"];
 const SPLIT_MODES = ["review", "conflict", "implement"] as const;
+// Every split option takes a value.
 const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out"];
 
 type Values = ReturnType<typeof nodeParseArgs>["values"];
@@ -90,6 +92,17 @@ function unsafeNodeParse(argv: string[]): Raw {
 
 function unknownOptionOf(message: string): string | undefined {
   return /Unknown option '([^']+)'/.exec(message)?.[1];
+}
+
+/** The command word: the first argument that is neither an option nor an option's value. */
+function commandWordOf(argv: string[]): string | undefined {
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    if (arg === "--") return argv[index + 1];
+    if (!arg.startsWith("-")) return arg;
+    if (SPLIT_OPTIONS.includes(arg.slice(2))) index++;
+  }
+  return undefined;
 }
 
 function usageOf(name: string | undefined): string {
@@ -137,6 +150,7 @@ function splitOf(flags: Flags): Parsed {
   const raw = flags.values["max-tokens"];
   if (typeof raw !== "string") return splitError("split needs --max-tokens <n>");
   if (!/^[1-9]\d*$/.test(raw)) return splitError(`--max-tokens must be a positive whole number, not "${raw}"`);
+  if (!Number.isSafeInteger(Number(raw))) return splitError(`--max-tokens must be at most ${Number.MAX_SAFE_INTEGER}`);
   const { base, tiers, out, path } = flags.values;
   if (mode !== "review" && base !== undefined) return splitError(`--base is for split review, not ${mode}`);
   if (mode !== "review" && tiers !== undefined) return splitError(`--tiers is for split review, not ${mode}`);
@@ -154,7 +168,7 @@ export function parseArgs(argv: string[]): Parsed {
   if (argv.length === 0) return { ok: false, error: { message: "no command given", usage: USAGE.general } };
   if (argv.includes("--help") || argv.includes("-h")) return { ok: true, cmd: { kind: "help" } };
   if (argv.includes("--version")) return { ok: true, cmd: { kind: "version" } };
-  const word = argv.find((arg) => !arg.startsWith("-"));
+  const word = commandWordOf(argv);
   const raw = unsafeNodeParse(argv);
   if (!raw.ok) return brokenArgs({ word, unknownOption: unknownOptionOf(raw.message), message: raw.message.split("\n")[0] });
   return commandOf({ json: raw.parsed.values.json === true, positionals: raw.parsed.positionals, values: raw.parsed.values });

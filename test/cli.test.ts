@@ -39,6 +39,7 @@ test("parseArgs: usage errors name the problem and the usage line", () => {
   assert.deepEqual(parseArgs(["check", "a", "b"]), usageErr('check takes one <repo>; extra argument "b"', USAGE.check));
   assert.deepEqual(parseArgs(["--json"]), usageErr("no command given", USAGE.general));
   assert.deepEqual(parseArgs(["scopes", "--jsn"]), usageErr('unknown option "--jsn" for scopes', USAGE.scopes));
+  assert.deepEqual(parseArgs(["--max-tokens", "2000", "--bogus", "split", "review"]), usageErr('unknown option "--bogus" for split', USAGE.split));
 });
 
 test("parseArgs: valid commands", () => {

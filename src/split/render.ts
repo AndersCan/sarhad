@@ -12,6 +12,7 @@ export interface SplitResult {
   notes: Partial<Record<"high" | "mid" | "low", string>>;
   chunks: Chunk[];
   warnings: string[];
+  pathMatchedNone?: true; // nothing to split only because --path left out what the mode found
 }
 
 function where(unit: Unit): string {
@@ -98,17 +99,18 @@ export function renderText(result: SplitResult): string {
   for (const warning of result.warnings) out.push(`WARN ${warning}`);
   const units = result.chunks.reduce((count, chunk) => count + chunk.units.length, 0);
   out.push(result.chunks.length === 0
-    ? `result: nothing to split (${emptyReason(result.mode)})`
+    ? `result: nothing to split (${emptyReason(result)})`
     : `result: ${result.chunks.length} ${result.chunks.length === 1 ? "chunk" : "chunks"}, ~${totalTokens(result.chunks)} tokens in ${units} ${units === 1 ? "unit" : "units"}, at most ${result.maxTokens} per chunk`);
   return `${out.join("\n")}\n`;
 }
 
-function emptyReason(mode: SplitMode): string {
-  switch (mode) {
-    case "review": return "no changes since the base";
-    case "conflict": return "no unmerged files";
-    case "implement": return "no files selected";
-    default: return isNever(mode);
+function emptyReason(result: SplitResult): string {
+  const missed = result.pathMatchedNone === true;
+  switch (result.mode) {
+    case "review": return missed ? "--path matched none of the changes since the base" : "no changes since the base";
+    case "conflict": return missed ? "--path matched none of the unmerged files" : "no unmerged files";
+    case "implement": return missed ? "--path matched no non-empty text file" : "no files selected";
+    default: return isNever(result.mode);
   }
 }
 
