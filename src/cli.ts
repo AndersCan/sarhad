@@ -371,6 +371,13 @@ function version(): string {
 }
 
 async function main(): Promise<void> {
+  /**
+   * A reader that closes the pipe early (`| head -1`) makes the next write fail with EPIPE.
+   * That is the reader's choice, so stop quietly and keep the exit code main sets.
+   */
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+  });
   const parsed = parseArgs(process.argv.slice(2));
   if (!parsed.ok) {
     console.error(`sarhad: ${parsed.error.message}`);
