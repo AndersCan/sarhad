@@ -416,6 +416,17 @@ test("split implement: an entity after a long header is edited by the chunk that
   assert.deepEqual(checked(repo), { "calc.ts::calc": [holder] });
 });
 
+test("split implement: two declarations on one line after a long header are edited by the chunk that shows that line", () => {
+  const header = Array.from({ length: 14 }, (_, index) => `// License line ${index}: permission is hereby granted, free of charge, to any person.\n`).join("");
+  const repo = repoWith({ "consts.ts": `${header}\nexport const a = 1, b = 2;\n` });
+  const result = planned(repo, { args: ["--max-tokens", "400"] });
+  const declarationLine = 14 + 2; // 14 header lines, a blank line, then the declarations
+  const holder = holderOf(result, { file: "consts.ts", line: declarationLine });
+  assert.notEqual(holder, holderOf(result, { file: "consts.ts", line: 1 }), "the header and the declarations land in different chunks");
+  write(repo, { "consts.ts": readFileSync(join(repo, "consts.ts"), "utf8").replace("b = 2", "b = 3") });
+  assert.deepEqual(checked(repo)["consts.ts::b"], [holder]);
+});
+
 test("split implement --path: a file with no entities spread over chunks is edited by the chunk with its first lines", () => {
   const notes = Array.from({ length: 40 }, (_, index) => `Line ${index} of the notes, with several words to cost tokens.\n`).join("");
   const repo = repoWith({ "NOTES.md": notes });
