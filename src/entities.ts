@@ -117,7 +117,7 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
     const body = d.def.childForFieldName("body");
     const e: Entity = {
       path, name, kind: d.kind, parent: parent?.path ?? null,
-      exported: spec.exported(d.outer, name, parent ? parent.exported : null),
+      exported: spec.exported(d.outer, { name, parent: parent ? parent.exported : undefined }),
       text: d.outer.text,
       startLine: d.outer.startPosition.row + 1, endLine: d.outer.endPosition.row + 1,
       tokens: h(toks.map((t) => t.text).join("\u0001")),
@@ -131,15 +131,17 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
   // Code outside every definition (imports, top-level statements) is one pseudo-entity per file,
   // so a changed import or side effect is never invisible.
   const tops = out.filter((e) => !e.parent).map((e) => defs.find((d) => d.outer.startPosition.row + 1 === e.startLine)!.outer);
-  const rest = leaves(tree.rootNode, { keep: spec.suppression }).filter((t) => !tops.some((o) => t.startIndex >= o.startIndex && t.endIndex <= o.endIndex));
+  const rest = leaves(tree.rootNode, { keep: spec.suppression }).filter((token) => !tops.some((o) => token.startIndex >= o.startIndex && token.endIndex <= o.endIndex));
   if (rest.length) {
     const toks = rest.map((t) => t.text).join("\u0001");
     // Every row a top-level token spans, not only where it starts or ends: a multi-line string is one token.
     const codeRows = new Set<number>();
-    for (const t of rest) for (let row = t.startPosition.row; row <= t.endPosition.row; row++) codeRows.add(row);
+    for (const token of rest) for (let row = token.startPosition.row; row <= token.endPosition.row; row++) codeRows.add(row);
     const rows = [...codeRows].sort((a, b) => a - b);
+    const textLines = text.split("\n");
+    const rowTexts = rows.map((row) => textLines[row]);
     out.push({ path: "<top-level>", name: "<top-level>", kind: "module", parent: null, exported: false,
-      text: rows.map((r) => text.split("\n")[r]).join("\n"), startLine: rows[0] + 1, endLine: rows[rows.length - 1] + 1,
+      text: rowTexts.join("\n"), startLine: rows[0] + 1, endLine: rows[rows.length - 1] + 1,
       lines: rows.map((r) => r + 1),
       tokens: h(toks), shape: h(toks), header: "", suppressions: suppressionsOf(rest) });
   }

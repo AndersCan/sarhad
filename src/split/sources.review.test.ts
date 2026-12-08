@@ -82,6 +82,22 @@ test("review: a declaration exported by an export list or a shared export const 
   ]);
 });
 
+test("review: a declaration exported by export default name is exported", async () => {
+  const repo = repoWith({
+    "a.ts": "function f(a: number): number {\n  return a;\n}\nexport default f;\n",
+    "b.ts": "function g(a: number): number {\n  return a;\n}\nexport default other;\n",
+  });
+  write(repo, {
+    "a.ts": 'function f(a: string): number {\n  return 0;\n}\nexport default f;\n',
+    "b.ts": 'function g(a: string): number {\n  return 0;\n}\nexport default other;\n',
+  });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ file: unit.file, tier: unit.tier, why: unit.why })), [
+    { file: "a.ts", tier: "high", why: "f: exported, declaration changed" },
+    { file: "b.ts", tier: "mid", why: "code changed" },
+  ]);
+});
+
 test("review: an exported class member, a plain export, and undeclared-export declarators are tiered by export", async () => {
   const repo = repoWith({
     "e.ts": "export function e(a: number): number {\n  return a;\n}\n",
@@ -158,4 +174,11 @@ test("review: an edit inside a multi-line top-level literal is named <top-level>
   assert.deepEqual(units.map((unit) => ({ entities: unit.entities, tier: unit.tier, why: unit.why })), [
     { entities: ["<top-level>"], tier: "mid", why: "code changed" },
   ]);
+});
+
+test("review: with --path, a changed file outside the pattern is left out", async () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n", "b.ts": "export const b = 1;\n" });
+  write(repo, { "a.ts": "export const a = 2;\n", "b.ts": "export const b = 2;\n" });
+  const units = await reviewUnits(repo, { patterns: [/^a\.ts$/], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => unit.file), ["a.ts"]);
 });
