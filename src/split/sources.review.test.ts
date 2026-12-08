@@ -113,6 +113,34 @@ function body(suppressed: boolean, options: BodyOptions): string {
   return lines.join("\n");
 }
 
+interface CallOptions {
+  arg: number;
+}
+
+function callFile(second: boolean, options: CallOptions): string {
+  const arg = options.arg;
+  const lines = ["function f() {", `  g(${arg}); // @ts-ignore`];
+  for (let k = 1; k <= 12; k++) lines.push(`  const v${k} = ${k};`);
+  if (second) lines.push("  // @ts-ignore");
+  lines.push("  const z = 1;", "}", "");
+  return lines.join("\n");
+}
+
+test("review: a hunk is tiered for a suppression only when it adds one", async () => {
+  const block = repoWith({ "a.ts": "export function f() {\n  return 1;\n}\n" });
+  write(block, { "a.ts": "export function f() {\n  /* eslint-disable\n     no-console */\n  return 1;\n}\n" });
+  const blockUnits = await reviewUnits(block, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(blockUnits.map((unit) => ({ tier: unit.tier, why: unit.why })), [{ tier: "high", why: "f: new suppression" }]);
+
+  const readded = repoWith({ "a.ts": callFile(false, { arg: 1 }) });
+  write(readded, { "a.ts": callFile(true, { arg: 2 }) });
+  const units = await reviewUnits(readded, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ tier: unit.tier, why: unit.why })), [
+    { tier: "mid", why: "code changed" },
+    { tier: "high", why: "f: new suppression" },
+  ]);
+});
+
 test("review: only the hunk that adds a suppression is tiered for it", async () => {
   const repo = repoWith({ "a.ts": body(false, { z: 1 }) });
   write(repo, { "a.ts": body(true, { z: 2 }) });
