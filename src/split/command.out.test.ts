@@ -1,9 +1,10 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import { once } from "node:events";
 import { parseArgs } from "../args.ts";
-import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 
@@ -303,4 +304,25 @@ test("json: says when --path matched none of what the mode found", () => {
   const nothing = sarhad(clean, { args: ["split", "review", "--max-tokens", "500", "--json"] });
   assert.equal(nothing.status, 0, nothing.stderr);
   assert.doesNotMatch(nothing.stdout, /pathMatchedNone/);
+});
+
+test("cli: a reader that closes the pipe early gets no stack trace", { timeout: 30_000 }, async () => {
+  const base = Array.from({ length: 1500 }, (_, index) => `export const v${index} = 1;\n\n\n\n\n\n\n\n`).join("");
+  const repo = repoWith({ "a.ts": base });
+  write(repo, { "a.ts": base.replaceAll("= 1;", "= 2;") });
+
+  const child = spawn(process.execPath, [CLI, "split", "review", "--max-tokens", "3000", "--json"], { cwd: repo });
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+  const exited = once(child, "exit");
+  const [first]: Buffer[] = await once(child.stdout, "data");
+  assert.ok(first.length > 0, "the report starts to print");
+  child.stdout.destroy();
+
+  const [code]: number[] = await exited;
+  assert.doesNotMatch(stderr, /EPIPE|Error/);
+  assert.equal(code, 0, stderr);
 });
