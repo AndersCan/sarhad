@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import { parseArgs } from "../args.ts";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
@@ -208,4 +209,42 @@ test("out: a file or an unwritable folder as --out is refused in plain words", (
   } finally {
     chmodSync(readOnly, 0o755);
   }
+});
+
+interface ArgvOptions {
+  argv: string[];
+}
+
+/** The message parseArgs refuses the arguments with, or undefined when it accepts them. */
+function refusalOf(options: ArgvOptions): string | undefined {
+  const parsed = parseArgs(options.argv);
+  return parsed.ok ? undefined : parsed.error.message;
+}
+
+test("args: an empty --out, --base, --tiers or --path is a usage error", () => {
+  const repo = repoWith({
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  write(repo, {
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+    "chunk-03.md": "# left by an earlier run\n",
+  });
+
+  for (const args of [["--out", ""], ["--out="]]) {
+    const run = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", ...args] });
+    assert.equal(run.status, 2, run.stderr);
+    assert.equal(run.stdout, "");
+    assert.equal(run.stderr.split("\n")[0], "sarhad: --out needs a value");
+    assert.match(run.stderr, /^usage: sarhad split /m);
+  }
+  assert.equal(readFileSync(join(repo, "chunk-03.md"), "utf8"), "# left by an earlier run\n", "an untracked chunk file is not removed");
+  assert.equal(existsSync(join(repo, "chunk-01.md")), false, "nothing is written to the repository root");
+
+  assert.equal(refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--out", ""] }), "--out needs a value");
+  assert.equal(refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--base", ""] }), "--base needs a value");
+  assert.equal(refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--tiers", ""] }), "--tiers needs a value");
+  assert.equal(refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--path", ""] }), "--path needs a value");
+  assert.equal(refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--path", "src/**", "--path", ""] }), "--path needs a value");
+  assert.equal(refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--path", "src/**", "--path", "lib/**", "--out", "docs"] }), undefined);
+  assert.equal(refusalOf({ argv: ["split", "review", "--max-tokens", "500", "--base", "main", "--tiers", "tiers.json", "--out", "docs"] }), undefined);
 });
