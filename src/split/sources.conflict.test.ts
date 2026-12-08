@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -217,6 +217,69 @@ test("conflict: a block cut into parts names only the entities each part shows",
   const lastNames = last.entities.join(", ");
   assert.ok(last.entities.includes("handler12"), `last part names ${lastNames}`);
   assert.ok(!last.entities.includes("handler1"), `last part names ${lastNames}`);
+});
+
+/** A repo left mid-merge: rr.txt is renamed to main.txt on main and to side.txt on side, so git reports a rename/rename conflict. */
+function renameConflict(): string {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-conflict-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  writeFileSync(join(repo, "rr.txt"), "rename me please\nline two\nline three\n");
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  git(repo, { args: ["checkout", "-qb", "side"] });
+  git(repo, { args: ["mv", "rr.txt", "side.txt"] });
+  git(repo, { args: ["commit", "-qm", "side"] });
+  git(repo, { args: ["checkout", "-q", "main"] });
+  git(repo, { args: ["mv", "rr.txt", "main.txt"] });
+  git(repo, { args: ["commit", "-qm", "main"] });
+  git(repo, { args: ["merge", "-q", "side"] });
+  return repo;
+}
+
+interface NotesOptions { files: string[] }
+
+/** Runs `split conflict --out` in the repo and returns the note written under each of the given files. */
+function notesOf(repo: string, options: NotesOptions): Map<string, string> {
+  const out = mkdtempSync(join(tmpdir(), "sarhad-out-"));
+  const run = sarhad(["split", "conflict", "--max-tokens", "2000", "--out", out], { cwd: repo });
+  assert.equal(run.status, 0, run.stderr);
+  const notes = new Map<string, string>();
+  for (const chunk of readdirSync(out)) {
+    let file = "";
+    for (const line of readFileSync(join(out, chunk), "utf8").split("\n")) {
+      if (line.startsWith("## ")) {
+        file = line.slice(3);
+        continue;
+      }
+      const isNote = file !== "" && !notes.has(file) && line !== "" && line !== "```";
+      if (isNote) notes.set(file, line);
+    }
+  }
+  return new Map(options.files.map((file) => [file, notes.get(file) ?? ""]));
+}
+
+test("conflict: a rename on both sides gets notes that match it", () => {
+  const renamed = notesOf(renameConflict(), { files: ["rr.txt", "main.txt", "side.txt"] });
+  assert.equal(renamed.get("rr.txt"), "deleted on both sides (each side renamed it): remove it (git rm) once the new names are resolved");
+  assert.equal(renamed.get("main.txt"), "added on one side only (a rename on that side): keep it (git add) or remove it (git rm)");
+  assert.equal(renamed.get("side.txt"), "added on one side only (a rename on that side): keep it (git add) or remove it (git rm)");
+
+  // A plain delete/modify conflict (stages 1 and 3 only) keeps the note it always had.
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-conflict-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  writeFileSync(join(repo, "gone.txt"), "base\n");
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  git(repo, { args: ["checkout", "-qb", "side"] });
+  git(repo, { args: ["rm", "-q", "gone.txt"] });
+  git(repo, { args: ["commit", "-qm", "side"] });
+  git(repo, { args: ["checkout", "-q", "main"] });
+  writeFileSync(join(repo, "gone.txt"), "main edit\n");
+  git(repo, { args: ["commit", "-qam", "main"] });
+  git(repo, { args: ["merge", "-q", "side"] });
+  rmSync(join(repo, "gone.txt"));
+  const gone = notesOf(repo, { files: ["gone.txt"] });
+  assert.equal(gone.get("gone.txt"), "deleted in the working tree on one side: keep it (git add) or remove it (git rm)");
 });
 
 interface EdgeSideOptions { close: string; header: string }
