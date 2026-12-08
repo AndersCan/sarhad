@@ -263,7 +263,8 @@ function writeChunks(result: SplitResult, options: WriteOptions): Map<number, st
   const { tracked } = options;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
-    const isChunkFile = entry.isFile() && CHUNK_FILE.test(entry.name);
+    // A link is removed as itself: rmSync does not follow it, so its target is left alone.
+    const isChunkFile = (entry.isFile() || entry.isSymbolicLink()) && CHUNK_FILE.test(entry.name);
     // A chunk file under version control is the repo's own file, not a leftover of a run.
     const isLeftover = isChunkFile && !tracked.has(path);
     if (isLeftover) rmSync(path);
