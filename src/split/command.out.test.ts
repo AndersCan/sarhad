@@ -340,3 +340,62 @@ test("cli: a bare repository or a .git folder is refused with what to give inste
     assert.match(run.stderr, /is a bare repository or a \.git folder, not a work tree/);
   }
 });
+
+test("out: tracked chunk files are found under a folder named in another case or with non-ASCII letters", () => {
+  const probe = mkdtempSync(join(tmpdir(), "sarhad-case-"));
+  writeFileSync(join(probe, "x"), "x");
+  const caseInsensitive = existsSync(join(probe, "X"));
+  if (caseInsensitive) {
+    const repo = repoWith({
+      "docs/chunk-01.md": "# my notes\n",
+      "docs/chunk-07.md": "# my other notes\n",
+      "f.ts": "export function f() {\n  return 1;\n}\n",
+    });
+    write(repo, { "f.ts": "export function f() {\n  return 2;\n}\n" });
+
+    const upper = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "DOCS"] });
+    assert.equal(upper.status, 2, upper.stderr);
+    assert.equal(upper.stdout, "");
+    assert.equal(readFileSync(join(repo, "docs/chunk-01.md"), "utf8"), "# my notes\n");
+    assert.equal(readFileSync(join(repo, "docs/chunk-07.md"), "utf8"), "# my other notes\n");
+
+    const onlySeven = repoWith({
+      "docs/chunk-07.md": "# my other notes\n",
+      "f.ts": "export function f() {\n  return 1;\n}\n",
+    });
+    write(onlySeven, { "f.ts": "export function f() {\n  return 2;\n}\n", "docs/chunk-01.md": "# left by an earlier run\n" });
+    const oneChunk = sarhad(onlySeven, { args: ["split", "review", "--max-tokens", "500", "--out", "DOCS"] });
+    assert.equal(oneChunk.status, 0, oneChunk.stderr);
+    assert.equal(readFileSync(join(onlySeven, "docs/chunk-07.md"), "utf8"), "# my other notes\n", "a tracked chunk file that no write clashes with is kept");
+  }
+
+  const repo = repoWith({
+    "ø/chunk-01.md": "# my notes\n",
+    "ø/chunk-05.md": "# my notes, five\n",
+    "ø/chunk-07.md": "# my other notes\n",
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  write(repo, {
+    "ø/chunk-05.md": "# my notes, five, edited\n",
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+  });
+
+  const accented = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "ø"] });
+  assert.equal(accented.status, 2, accented.stderr);
+  assert.equal(accented.stdout, "");
+  assert.equal(readFileSync(join(repo, "ø/chunk-01.md"), "utf8"), "# my notes\n");
+  assert.equal(readFileSync(join(repo, "ø/chunk-07.md"), "utf8"), "# my other notes\n");
+
+  const edited = repoWith({
+    "ø/chunk-05.md": "# my notes, five\n",
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  write(edited, {
+    "ø/chunk-05.md": "# my notes, five, edited\n",
+    "ø/chunk-01.md": "# left by an earlier run\n",
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+  });
+  const reviewed = reviewedFiles(edited, { args: ["--out", "ø"] });
+  assert.ok(reviewed.has("ø/chunk-05.md"), "the modified tracked chunk file is reviewed");
+  assert.equal(existsSync(join(edited, "ø/chunk-01.md")), true, "the run's chunk is written");
+});
