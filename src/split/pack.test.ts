@@ -123,3 +123,14 @@ test("cutUnit: a unit with no rows over the budget is kept, not dropped", () => 
   const unit: Unit = { file: "empty.ts", rows: [], tokens: 40, entities: [] };
   assert.deepEqual(cutUnit(unit, { budget: 10 }), [unit]);
 });
+
+test("cutUnit: cost added on top of rows and heading carries to every part", () => {
+  const rows = Array.from({ length: 40 }, (_, index) => ({ text: `line ${index + 1} with some words in it`, line: index + 1 }));
+  const plain = unitOf({ file: "a.ts", rows, entities: ["a"] });
+  const parts = cutUnit({ ...plain, tokens: plain.tokens + 50 }, { budget: Math.ceil(plain.tokens / 2) + 60 });
+  assert.ok(parts.length >= 2);
+  for (const part of parts) {
+    assert.equal(part.tokens, unitOf(part).tokens + 50);
+    assert.ok(part.tokens <= Math.ceil(plain.tokens / 2) + 60);
+  }
+});

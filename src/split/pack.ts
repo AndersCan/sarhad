@@ -60,7 +60,7 @@ export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
   const groups: Row[][] = [];
   let current: Row[] = [];
   // Summing rows one by one never undercounts the joined text, so no part runs over.
-  const heading = headingTokens(unit);
+  const heading = headingTokens(unit) + Math.max(0, unit.tokens - unitOf(unit).tokens);
   let running = heading;
   for (const row of unit.rows) {
     const cost = estimateTokens(`${row.text}\n`);
@@ -73,9 +73,12 @@ export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
     running += cost;
   }
   if (current.length > 0) groups.push(current);
+  // Cost the caller added on top of rows and heading (an implement unit's scope line) carries to every part.
+  const extra = Math.max(0, unit.tokens - unitOf(unit).tokens);
   return groups.map((rows, index) => {
     const entities = entitiesShown(unit, { rows });
-    return { ...unitOf({ ...unit, rows, entities }), part: { index: index + 1, count: groups.length } };
+    const part = unitOf({ ...unit, rows, entities });
+    return { ...part, tokens: part.tokens + extra, part: { index: index + 1, count: groups.length } };
   });
 }
 

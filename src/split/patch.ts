@@ -26,9 +26,11 @@ function unquote(path: string): string {
   const body = path.slice(1, -1);
   const simple: Record<string, string> = { n: "\n", t: "\t", "\"": "\"", "\\": "\\", a: "\u0007", b: "\b", f: "\f", r: "\r", v: "\v" };
   for (let index = 0; index < body.length; index++) {
-    const char = body[index];
+    const char = String.fromCodePoint(body.codePointAt(index) ?? 0);
     if (char !== "\\") {
+      // By code point, so a character outside the BMP is not split into two halves.
       bytes.push(...Buffer.from(char, "utf8"));
+      index += char.length - 1;
       continue;
     }
     const octal = /^[0-7]{3}/.exec(body.slice(index + 1));

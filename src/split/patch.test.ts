@@ -198,3 +198,8 @@ test("parsePatch: an empty new file has no hunks and status added", () => {
   const [patch] = parsePatch(["diff --git a/empty.txt b/empty.txt", "new file mode 100644", "index 0000000..e69de29", ""].join("\n"));
   assert.deepEqual(patch, { file: "empty.txt", binary: false, status: "added", hunks: [] });
 });
+
+test("parsePatch: a quoted path keeps a character outside the BMP whole", () => {
+  const [patch] = parsePatch(['diff --git "a/x\\"🎉.txt" "b/x\\"🎉.txt"', "new file mode 100644", ""].join("\n"));
+  assert.equal(patch.file, 'x"🎉.txt');
+});
