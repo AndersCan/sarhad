@@ -176,6 +176,21 @@ test("cutUnit: a removed line is named by the entity its replacement sits in", (
   for (const part of parts) assert.equal(part.whole, unit);
 });
 
+test("cutUnit: removed lines with no added line after them are named by the line the run sits at", () => {
+  const rows: Row[] = [{ text: "+x = 1;", line: 1 }, { text: "-a = 2;" }, { text: "-b = 3;" }, { text: " ctx", line: 2 }];
+  const spans = { f: { start: 1, end: 1 }, g: { start: 2, end: 2 } };
+  const unit = unitOf({ file: "p.ts", rows, entities: ["f", "g"], spans });
+  const parts = cutUnit(unit, { budget: 1 });
+  assert.deepEqual(parts.map((part) => part.entities), [["f"], ["g"], ["g"], ["g"]]);
+});
+
+test("cutUnit: a part that exactly fills the budget is not cut", () => {
+  const rows: Row[] = Array.from({ length: 6 }, (_, index) => ({ text: "x = 1;", line: index + 1 }));
+  const unit = unitOf({ file: "e.ts", rows, entities: [] });
+  // Two rows cost exactly 36 tokens with this file's frame, so a 36-token budget holds two rows per part.
+  assert.deepEqual(cutUnit(unit, { budget: 36 }).map((part) => part.rows.length), [2, 2, 2]);
+});
+
 test("pack: a file's later run never goes to a chunk before its earlier one", () => {
   const units: Unit[] = [["a.ts", 250], ["z.ts", 165], ["z.ts", 165], ["z.ts", 165]].map(([file, tokens]) => ({ file: String(file), rows: [], tokens: Number(tokens), entities: [] }));
   const chunks = pack(units, { budget: 437 });
