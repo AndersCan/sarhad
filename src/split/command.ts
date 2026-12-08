@@ -4,7 +4,7 @@ import { CHUNK_OVERHEAD, type Chunk, pack, type Unit } from "./pack.ts";
 import { chunkFileName, chunkScope, INTRO, renderChunk, scopeYaml, renderJson, renderText, type SplitMode, type SplitResult, splitEntityWarnings } from "./render.ts";
 import { conflictUnits, implementUnits, reviewUnits } from "./sources.ts";
 import { EMPTY_POLICY, parseTierPolicy, TIERS, type TierPolicy } from "./tiers.ts";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { estimateTokens } from "./tokens.ts";
 import { git } from "../git.ts";
 import { globRe } from "../scopes.ts";
@@ -114,6 +114,25 @@ function isFileAt(path: string): boolean {
   return existsSync(path) && !statSync(path).isDirectory();
 }
 
+/** The nearest of `path` and its parents that exists, if any. */
+function nearestExisting(path: string): string | undefined {
+  if (existsSync(path)) return path;
+  const parent = dirname(path);
+  return parent === path ? undefined : nearestExisting(parent);
+}
+
+/** Why `--out` cannot be written as a folder, in words; undefined when it can. */
+function outProblemOf(out: string): string | undefined {
+  const absolute = resolve(out);
+  // existsSync is false for a path under a file, so the check starts from the nearest existing parent.
+  const parent = nearestExisting(dirname(absolute));
+  if (parent !== undefined && isFileAt(parent)) return `--out ${out}: a parent of it is a file; give a folder`;
+  // existsSync follows links, so a link whose target is missing reads as absent; lstat sees the link itself.
+  const link = lstatSync(absolute, { throwIfNoEntry: false });
+  if (link?.isSymbolicLink() && !existsSync(absolute)) return `--out ${out} is a link to nothing; give a folder`;
+  return undefined;
+}
+
 /** Why a write failed because the folder refuses it, in words; undefined for any other failure. */
 function unwritableReason(error: unknown): string | undefined {
   if (!(error instanceof Error) || !("code" in error)) return undefined;
@@ -136,6 +155,8 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const least = command.maxTokens - tightest + 50;
   if (tightest < 50) return { exit: 2, stderr: `--max-tokens ${command.maxTokens} leaves no room for code after the chunk's instructions; use at least ${least}` };
   if (command.out !== undefined && isFileAt(command.out)) return { exit: 2, stderr: `--out ${command.out} is a file; give a folder` };
+  const outProblem = command.out === undefined ? undefined : outProblemOf(command.out);
+  if (outProblem !== undefined) return { exit: 2, stderr: outProblem };
   const reviewed = command.mode === "review" ? reviewBase(repo, { base: command.base }) : undefined;
   if (reviewed && !reviewed.ok) return { exit: 2, stderr: reviewed.message };
   const base = reviewed?.sha;
