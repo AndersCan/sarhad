@@ -173,14 +173,28 @@ test("conflictRegions: two blocks with base section and separator", () => {
     "",
   ].join("\n");
   assert.deepEqual(conflictRegions(text), [
-    { start: 2, end: 8 },
-    { start: 10, end: 14 },
+    { start: 2, end: 8, markers: [2, 4, 6, 8] },
+    { start: 10, end: 14, markers: [10, 12, 14] },
   ]);
 });
 
 test("conflictRegions: unclosed block runs to the last line", () => {
   const text = ["a", "<<<<<<< HEAD", "b", "c"].join("\n");
-  assert.deepEqual(conflictRegions(text), [{ start: 2, end: 4 }]);
+  assert.deepEqual(conflictRegions(text), [{ start: 2, end: 4, markers: [2] }]);
+});
+
+test("conflictRegions: a marker is exactly the marker size long, then a space or the line's end", () => {
+  const text = ["<<<<<<< literal", "x", ">>>>>>> literal", "<<<<<<<<<< HEAD", "a", "==========", "b", ">>>>>>>>>> other", "<<<<<<<<<<<< too long", ""].join("\n");
+  assert.deepEqual(conflictRegions(text, { markerSize: 10 }), [{ start: 4, end: 8, markers: [4, 6, 8] }]);
+  assert.deepEqual(conflictRegions(text), [{ start: 1, end: 3, markers: [1, 3] }]);
+  const short = ["<<<<< HEAD", "a", "=====", "b", ">>>>> other"].join("\n");
+  assert.deepEqual(conflictRegions(short, { markerSize: 5 }), [{ start: 1, end: 5, markers: [1, 3, 5] }]);
+  assert.deepEqual(conflictRegions(short), []);
+});
+
+test("conflictRegions: a marker line may end in CR, as in a CRLF file", () => {
+  const text = ["a", "<<<<<<<\r", "x", "=======\r", "y", ">>>>>>>\r", ""].join("\n");
+  assert.deepEqual(conflictRegions(text), [{ start: 2, end: 6, markers: [2, 4, 6] }]);
 });
 
 test("conflictRegions: no markers gives no regions", () => {

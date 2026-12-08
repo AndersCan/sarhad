@@ -172,6 +172,70 @@ test("split conflict: one unit per conflict block, named by the entities it sits
   assert.match(text.stdout, /result: 1 chunk, ~\d+ tokens in 2 units, at most 2000 per chunk/);
 });
 
+interface Merge {
+  files: Record<string, string>; // the base commit
+  mine: Record<string, string>;  // committed on main
+  other: Record<string, string>; // committed on a branch, then merged into main
+  config?: Record<string, string>;
+}
+
+/** A repo left mid-merge, its conflicts unresolved. */
+function conflicted(merge: Merge): string {
+  const repo = repoWith(merge.files);
+  for (const [key, value] of Object.entries(merge.config ?? {})) git(repo, ["config", key, value]);
+  git(repo, ["checkout", "-qb", "other"]);
+  write(repo, merge.other);
+  git(repo, ["commit", "-qam", "other"]);
+  git(repo, ["checkout", "-q", "main"]);
+  write(repo, merge.mine);
+  git(repo, ["commit", "-qam", "mine"]);
+  git(repo, ["merge", "-q", "other"]);
+  return repo;
+}
+
+function conflictUnits(repo: string): JsonUnit[] {
+  return report(sarhad(["split", "conflict", "--max-tokens", "2000", "--json"], repo)).chunks.flatMap((chunk) => chunk.units);
+}
+
+/** A text file holding a literal 7-character `<<<<<<<` … `>>>>>>>` example before the line that conflicts. */
+function markerExample(line: string): string {
+  return `intro\n<<<<<<< literal example\nx\n>>>>>>> literal end\n\nline1\n${line}\nline3\nkeep\nkeep2\nkeep3\nkeep4\n`;
+}
+
+function pythonModule(value: number): string {
+  return `import os\n\n\ndef f(x):\n    y = x + 1\n    z = y * ${value}\n    return z\n\n\ndef g():\n    return 2\n`;
+}
+
+function typescriptModule(value: number): string {
+  return `export function a(): number {\n  return 1;\n}\n\nexport const LAST = ${value};\n`;
+}
+
+test("split conflict: markers are as long as the file's conflict-marker-size attribute", () => {
+  for (const size of [10, 5]) {
+    const attributes = `a.txt conflict-marker-size=${size}\n`;
+    const repo = conflicted({ files: { ".gitattributes": attributes, "a.txt": markerExample("line2") }, mine: { "a.txt": markerExample("MAIN") }, other: { "a.txt": markerExample("OTHER") } });
+    assert.deepEqual(conflictUnits(repo).map((unit) => unit.lines), [[4, 14]], `size ${size}`);
+  }
+});
+
+test("split conflict: a conflict-marker-size of 0 or a bare `set` keeps the default size", () => {
+  const plain = conflictUnits(conflicted({ files: { "a.txt": markerExample("line2") }, mine: { "a.txt": markerExample("MAIN") }, other: { "a.txt": markerExample("OTHER") } }));
+  for (const attribute of ["a.txt conflict-marker-size=0\n", "a.txt conflict-marker-size\n"]) {
+    const repo = conflicted({ files: { ".gitattributes": attribute, "a.txt": markerExample("line2") }, mine: { "a.txt": markerExample("MAIN") }, other: { "a.txt": markerExample("OTHER") } });
+    assert.deepEqual(conflictUnits(repo), plain, attribute);
+  }
+});
+
+test("split conflict: a block is named by the definition it sits in, whatever the conflict style", () => {
+  const python = conflicted({ files: { "m.py": pythonModule(2) }, mine: { "m.py": pythonModule(4) }, other: { "m.py": pythonModule(3) } });
+  assert.deepEqual(conflictUnits(python).map((unit) => unit.entities), [["f"]]);
+  for (const style of ["merge", "diff3", "zdiff3"]) {
+    const config = { "merge.conflictStyle": style };
+    const repo = conflicted({ files: { "calc.ts": typescriptModule(1) }, mine: { "calc.ts": typescriptModule(2) }, other: { "calc.ts": typescriptModule(3) }, config });
+    assert.deepEqual(conflictUnits(repo).map((unit) => unit.entities), [["LAST"]], style);
+  }
+});
+
 test("split conflict: no unmerged files is nothing to split, exit 0", () => {
   const repo = repoWith({ "a.ts": "export const a = 1;\n" });
   const run = sarhad(["split", "conflict", "--max-tokens", "500"], repo);
