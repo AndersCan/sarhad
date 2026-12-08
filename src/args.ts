@@ -94,6 +94,21 @@ function unknownOptionOf(message: string): string | undefined {
   return /Unknown option '([^']+)'/.exec(message)?.[1];
 }
 
+interface DashValueOptions {
+  argv: string[];
+}
+
+/** node's "ambiguous" refusal means the option's value starts with a dash; say so in sarhad's words. */
+function dashValueMessageOf(message: string, options: DashValueOptions): string | undefined {
+  const option = /^Option '--([\w-]+)' argument is ambiguous/.exec(message)?.[1];
+  if (option === undefined) return undefined;
+  const index = options.argv.indexOf(`--${option}`);
+  if (index === -1 || options.argv[index + 1] === undefined) return undefined;
+  const dashWord = options.argv[index + 1];
+  if (option === "max-tokens" && /^-\d/.test(dashWord)) return `--max-tokens must be a positive whole number, not "${dashWord}"`;
+  return `--${option} needs a value (to give one that starts with a dash, write --${option}=<value>)`;
+}
+
 /** The command word: the first argument that is neither an option nor an option's value. */
 function commandWordOf(argv: string[]): string | undefined {
   for (let index = 0; index < argv.length; index++) {
@@ -178,6 +193,9 @@ export function parseArgs(argv: string[]): Parsed {
   if (argv.includes("--version")) return { ok: true, cmd: { kind: "version" } };
   const word = commandWordOf(argv);
   const raw = unsafeNodeParse(argv);
-  if (!raw.ok) return brokenArgs({ word, unknownOption: unknownOptionOf(raw.message), message: raw.message.split("\n")[0] });
+  if (!raw.ok) {
+    const message = dashValueMessageOf(raw.message, { argv }) ?? raw.message.split("\n")[0];
+    return brokenArgs({ word, unknownOption: unknownOptionOf(raw.message), message });
+  }
   return commandOf({ json: raw.parsed.values.json === true, positionals: raw.parsed.positionals, values: raw.parsed.values });
 }
