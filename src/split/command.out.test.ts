@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -398,4 +398,35 @@ test("out: tracked chunk files are found under a folder named in another case or
   const reviewed = reviewedFiles(edited, { args: ["--out", "ø"] });
   assert.ok(reviewed.has("ø/chunk-05.md"), "the modified tracked chunk file is reviewed");
   assert.equal(existsSync(join(edited, "ø/chunk-01.md")), true, "the run's chunk is written");
+});
+
+test("out: a path under a file or a dangling link as --out is refused in plain words", () => {
+  const repo = repoWith({
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  const nowhere = join(mkdtempSync(join(tmpdir(), "sarhad-nowhere-")), "gone");
+  write(repo, {
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+    "afile": "not a folder\n",
+  });
+  symlinkSync(nowhere, join(repo, "dangling"));
+
+  const underFile = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "afile/sub"] });
+  assert.equal(underFile.status, 2, underFile.stderr);
+  assert.equal(underFile.stdout, "");
+  assert.match(underFile.stderr, /--out afile\/sub: a parent of it is a file; give a folder/);
+  assert.equal(existsSync(join(repo, "afile/sub")), false, "no folder is made under the file");
+
+  const dangling = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "dangling"] });
+  assert.equal(dangling.status, 2, dangling.stderr);
+  assert.equal(dangling.stdout, "");
+  assert.match(dangling.stderr, /--out dangling is a link to nothing; give a folder/);
+  assert.equal(existsSync(nowhere), false, "nothing is made at the link's target");
+
+  assert.doesNotMatch(underFile.stderr, /ENOTDIR|ENOENT/);
+  assert.doesNotMatch(dangling.stderr, /ENOTDIR|ENOENT/);
+
+  const fresh = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "docs/new"] });
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.equal(existsSync(join(repo, "docs/new/chunk-01.md")), true, "a missing folder under a real folder is made and written");
 });
