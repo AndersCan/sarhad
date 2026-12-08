@@ -177,3 +177,75 @@ test("conflict: a block's context stops at the neighbouring block", () => {
     }
   }
 });
+
+/** A repo left mid-merge: h.ts has one conflict block over twelve four-line functions, changed on both sides. */
+function handlerConflict(): string {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-conflict-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  const base = Array.from({ length: 12 }, (_, index) => {
+    const number = index + 1;
+    return `export function handler${number}() {\n  return ${number};\n}\n\n`;
+  }).join("");
+  writeFileSync(join(repo, "h.ts"), base);
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  git(repo, { args: ["checkout", "-qb", "side"] });
+  writeFileSync(join(repo, "h.ts"), base.replace(/return (\d+);/g, "return $1 + 1;"));
+  git(repo, { args: ["commit", "-qam", "side"] });
+  git(repo, { args: ["checkout", "-q", "main"] });
+  writeFileSync(join(repo, "h.ts"), base.replace(/return (\d+);/g, "return $1 * 2;"));
+  git(repo, { args: ["commit", "-qam", "main"] });
+  git(repo, { args: ["merge", "-q", "side"] });
+  return repo;
+}
+
+test("conflict: a block cut into parts names only the entities each part shows", () => {
+  const repo = handlerConflict();
+  const run = sarhad(["split", "conflict", "--max-tokens", "200", "--json"], { cwd: repo });
+  assert.equal(run.status, 0, run.stderr);
+  const report: JsonReport = JSON.parse(run.stdout);
+  const units: JsonUnit[] = [];
+  for (const chunk of report.chunks) for (const unit of chunk.units) if (unit.file === "h.ts") units.push(unit);
+  assert.ok(units.length > 1, "the block is cut into parts");
+  // The first part shows the top of the block, where handler1 is; handler12 is at the far end and must not be named there.
+  const first = units[0];
+  const firstNames = first.entities.join(", ");
+  assert.deepEqual(first.lines?.[0], 1);
+  assert.ok(first.entities.includes("handler1"), `first part names ${firstNames}`);
+  assert.ok(!first.entities.includes("handler12"), `first part names ${firstNames}`);
+  const last = units[units.length - 1];
+  const lastNames = last.entities.join(", ");
+  assert.ok(last.entities.includes("handler12"), `last part names ${lastNames}`);
+  assert.ok(!last.entities.includes("handler1"), `last part names ${lastNames}`);
+});
+
+interface EdgeSideOptions { close: string; header: string }
+
+/** e.ts: the block covers f's closing brace and g's header, so it runs from inside f to inside g; before and after lie outside it. */
+function edgeSide(options: EdgeSideOptions): string {
+  return `export function before() {\n  return 0;\n}\n\nexport function f() {\n  return 1;\n${options.close}\n${options.header}\n  return 2;\n}\n\nexport function after() {\n  return 3;\n}\n`;
+}
+
+function edgeConflict(): string {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-conflict-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  writeFileSync(join(repo, "e.ts"), edgeSide({ close: "}", header: "export function g() {" }));
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  git(repo, { args: ["checkout", "-qb", "side"] });
+  writeFileSync(join(repo, "e.ts"), edgeSide({ close: "} // a", header: "export function g() { // a" }));
+  git(repo, { args: ["commit", "-qam", "side"] });
+  git(repo, { args: ["checkout", "-q", "main"] });
+  writeFileSync(join(repo, "e.ts"), edgeSide({ close: "} // b", header: "export function g() { // b" }));
+  git(repo, { args: ["commit", "-qam", "main"] });
+  git(repo, { args: ["merge", "-q", "side"] });
+  return repo;
+}
+
+test("conflict: a block names the definitions it touches at its edges", () => {
+  const repo = edgeConflict();
+  const names: string[] = [];
+  for (const unit of conflictUnits(repo)) if (unit.file === "e.ts") names.push(...unit.entities);
+  // f ends inside the block and g starts inside it; before and after are wholly outside, one above the block and one below.
+  assert.deepEqual(names.sort(), ["f", "g"]);
+});
