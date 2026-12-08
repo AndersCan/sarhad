@@ -40,6 +40,7 @@ sarhad scopes <repo> [--json]     # after writing .scopes: exit 1 if two agents'
 sarhad start <repo>               # before the swarm: records the base, checks it once
 # ... agents work ...
 sarhad check <repo> [--json]      # after: report; exit 1 on any CREEP or new compiler error
+sarhad rebase <onto> <repo>       # after a git rebase onto <onto>: move the base there
 sarhad split <mode> <repo> --max-tokens <n>   # cut a review, conflicts, an implementation or call sites into chunks
 ```
 
@@ -52,6 +53,18 @@ A bare `sarhad` with no command is a usage error (exit 2), so a gate that runs i
 untracked files included, without touching HEAD, the index or the stash. Since the tree
 is the base at that moment, it runs the language plugins in place and caches their result
 in `.git/sarhad/`, so `check` only compiles the current tree.
+
+## Rebase
+
+When the branch moves onto a newer upstream mid-swarm (`git rebase main`), the base
+`start` recorded is behind it, and `check` would report every upstream commit as the
+agents' work. `sarhad rebase main` moves the base onto `main`, compiles it from a
+checkout of that commit, and keeps the scopes `start` recorded. Running `start` again
+instead would take the agents' own commits as the base and report clean.
+
+It refuses (exit 2) unless `<onto>` holds the old base and HEAD is on `<onto>`, so the
+base only moves forward onto a commit the branch really sits on, and when `start` took
+the base with uncommitted edits, which no rebase carries: run `check` before rebasing then.
 
 ## Scopes
 

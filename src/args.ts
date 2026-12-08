@@ -7,6 +7,7 @@ export type Command =
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "start"; repo: string }
+  | { kind: "rebase"; onto: string; repo: string }
   | { kind: "check"; repo: string; json: boolean }
   | { kind: "scopes"; repo: string; json: boolean }
   | ({ kind: "split" } & SplitCommand);
@@ -14,9 +15,10 @@ export type UsageError = { message: string; usage: string };
 export type Parsed = { ok: true; cmd: Command } | { ok: false; error: UsageError };
 
 export const USAGE = {
-  general: "usage: sarhad start [<repo>] | sarhad check [<repo>] [--json] | sarhad scopes [<repo>] [--json] | sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n>",
+  general: "usage: sarhad start [<repo>] | sarhad check [<repo>] [--json] | sarhad rebase <onto> [<repo>] | sarhad scopes [<repo>] [--json] | sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n>",
   start: "usage: sarhad start [<repo>]",
   check: "usage: sarhad check [<repo>] [--json]",
+  rebase: "usage: sarhad rebase <onto> [<repo>]",
   scopes: "usage: sarhad scopes [<repo>] [--json]",
   split: "usage: sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--symbol <file>::<name>] [--path <glob>]... [--out <dir>] [--json]",
 };
@@ -35,6 +37,9 @@ commands:
   start    record the base commit and check it once; run before the agents
            work (prints the scopes findings too, without failing)
   check    report what changed since the base; run after each batch of edits
+  rebase   after the agents' commits were rebased onto <onto> (a commit
+           that holds the base), move the base there, keeping the scopes
+           recorded by start, so the commits it brings in are not CREEP
   split    cut work into chunks of at most --max-tokens (an estimate, not a
            tokenizer count), one per agent:
              review     the diff from --base to the working tree, by hunk,
@@ -74,7 +79,7 @@ exit status:
   2  usage error, or the command could not run
 `;
 
-const COMMANDS = ["start", "check", "scopes", "split"];
+const COMMANDS = ["start", "check", "rebase", "scopes", "split"];
 const SPLIT_MODES = ["review", "conflict", "implement", "callers"] as const;
 // Every split option takes a value.
 const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out", "symbol"];
@@ -131,6 +136,7 @@ function commandWordOf(argv: string[]): string | undefined {
 function usageOf(name: string | undefined): string {
   if (name === "start") return USAGE.start;
   if (name === "check") return USAGE.check;
+  if (name === "rebase") return USAGE.rebase;
   if (name === "scopes") return USAGE.scopes;
   if (name === "split") return USAGE.split;
   return USAGE.general;
@@ -151,12 +157,26 @@ function commandOf(flags: Flags): Parsed {
   if (name === "split") return splitOf({ ...flags, positionals: rest });
   const splitOption = SPLIT_OPTIONS.find((option) => flags.values[option] !== undefined);
   if (splitOption !== undefined) return { ok: false, error: { message: `unknown option "--${splitOption}" for ${name}`, usage: usageOf(name) } };
+  if (name === "rebase") return rebaseOf(flags);
   const isStart = name === "start";
   if (isStart && flags.json) return { ok: false, error: { message: `unknown option "--json" for start`, usage: USAGE.start } };
   if (rest.length > 1) return { ok: false, error: { message: `${name} takes one <repo>; extra argument "${rest[1]}"`, usage: usageOf(name) } };
   const repo = rest[0] ?? ".";
   if (isStart) return { ok: true, cmd: { kind: "start", repo } };
   return { ok: true, cmd: { kind: name === "scopes" ? "scopes" : "check", repo, json: flags.json } };
+}
+
+function rebaseError(message: string): Parsed {
+  return { ok: false, error: { message, usage: USAGE.rebase } };
+}
+
+/** `rebase <onto> [<repo>]`; positionals here still start with the command word. */
+function rebaseOf(flags: Flags): Parsed {
+  const [, onto, repo, extra] = flags.positionals;
+  if (flags.json) return rebaseError(`unknown option "--json" for rebase`);
+  if (onto === undefined) return rebaseError("rebase needs <onto>: the commit the branch was rebased onto");
+  if (extra !== undefined) return rebaseError(`rebase takes one <repo>; extra argument "${extra}"`);
+  return { ok: true, cmd: { kind: "rebase", onto, repo: repo ?? "." } };
 }
 
 function splitError(message: string): Parsed {
