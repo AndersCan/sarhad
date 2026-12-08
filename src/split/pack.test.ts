@@ -118,3 +118,8 @@ test("cutUnit: a part names only the entities whose lines it shows", () => {
   assert.deepEqual(parts[0].entities, ["early", "gone"]);
   assert.deepEqual(parts.at(-1)!.entities, ["late", "gone"]);
 });
+
+test("cutUnit: a unit with no rows over the budget is kept, not dropped", () => {
+  const unit: Unit = { file: "empty.ts", rows: [], tokens: 40, entities: [] };
+  assert.deepEqual(cutUnit(unit, { budget: 10 }), [unit]);
+});

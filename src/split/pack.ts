@@ -54,9 +54,9 @@ export function lineRange(unit: Pick<Unit, "rows">): { start: number; end: numbe
   return range;
 }
 
-/** Cuts a unit over the budget into consecutive parts by rows; a single row over the budget stays one part. */
+/** Cuts a unit over the budget into consecutive parts by rows; a single row, or a unit with no rows, over the budget stays one part. */
 export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
-  if (unit.tokens <= options.budget) return [unit];
+  if (unit.tokens <= options.budget || unit.rows.length === 0) return [unit];
   const groups: Row[][] = [];
   let current: Row[] = [];
   // Summing rows one by one never undercounts the joined text, so no part runs over.

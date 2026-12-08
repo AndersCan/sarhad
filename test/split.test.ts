@@ -205,3 +205,19 @@ test("split implement --path: any file type, untracked included", () => {
   assert.deepEqual(result.chunks.flatMap((chunk) => chunk.units.map((unit) => unit.file)), ["draft.md", "notes.md"]);
   assert.deepEqual(result.chunks[0].scope, { "draft.md": "any", "notes.md": "any" });
 });
+
+test("split review: a suppression comment alone is high", () => {
+  const repo = repoWith({ "a.ts": "export function f(): number {\n  return 1;\n}\n" });
+  write(repo, { "a.ts": "export function f(): number {\n  // @ts-ignore\n  return 1;\n}\n" });
+  const result = report(sarhad(["split", "review", "--max-tokens", "500", "--json"], repo));
+  assert.deepEqual(result.chunks.map((chunk) => chunk.units.map((unit) => [unit.tier, unit.why])), [[["high", "f: new suppression"]]]);
+});
+
+test("split review: a deletion-only hunk is not named by the entity above the gap", () => {
+  const filler = Array.from({ length: 12 }, (_, index) => `// note ${index}`).join("\n");
+  const repo = repoWith({ "a.ts": `export function a(): number {\n  return 1;\n}\n${filler}\n// stale\n// stale\n` });
+  write(repo, { "a.ts": `export function a(): number {\n  return 2;\n}\n${filler}\n` });
+  const units = report(sarhad(["split", "review", "--max-tokens", "2000", "--json"], repo)).chunks.flatMap((chunk) => chunk.units);
+  assert.equal(units.length, 2);
+  assert.deepEqual(units.map((unit) => unit.entities), [["a"], []]);
+});

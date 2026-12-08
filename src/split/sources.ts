@@ -41,8 +41,9 @@ function uniqueNames(names: string[]): string[] {
 }
 
 function overlaps(change: Change, hunk: Hunk): boolean {
+  // A side with count 0 shows no lines there: git's start names the line before the gap, which belongs to a neighbour.
   const touches = (span: { startLine: number; endLine: number } | undefined, start: number, count: number) =>
-    span !== undefined && span.startLine <= start + Math.max(count, 1) - 1 && start <= span.endLine;
+    span !== undefined && count > 0 && span.startLine <= start + count - 1 && start <= span.endLine;
   return touches(change.after, hunk.newStart, hunk.newCount) || touches(change.before, hunk.oldStart, hunk.oldCount);
 }
 
