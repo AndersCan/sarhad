@@ -1,0 +1,103 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+import { tmpdir } from "node:os";
+
+const CLI = fileURLToPath(new URL("../cli.ts", import.meta.url));
+
+interface JsonUnit { file: string; lines?: [number, number]; entities: string[] }
+interface JsonReport { chunks: { units: JsonUnit[] }[] }
+
+interface SarhadOptions { cwd: string }
+interface GitOptions { args: string[] }
+interface PointOptions { target: string; text: string }
+interface LinkConflict {
+  files: Record<string, string>; // the base commit, besides t.txt and link
+  link: { base: string; side: string; main: string }; // where `link` points on each side
+}
+
+function sarhad(args: string[], options: SarhadOptions) {
+  return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd: options.cwd, timeout: 60_000 });
+}
+
+function git(cwd: string, options: GitOptions): void {
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  spawnSync("git", options.args, { cwd, encoding: "utf8", timeout: 60_000, env });
+}
+
+/** Runs `split conflict --json` in the repo and returns the units of every chunk. */
+function conflictUnits(repo: string): JsonUnit[] {
+  const run = sarhad(["split", "conflict", "--max-tokens", "2000", "--json"], { cwd: repo });
+  assert.equal(run.status, 0, run.stderr);
+  const report: JsonReport = JSON.parse(run.stdout);
+  return report.chunks.flatMap((chunk) => chunk.units);
+}
+
+/** A repo left mid-merge: `link` and t.txt conflict between main and side. */
+function linkConflict(conflict: LinkConflict): string {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-conflict-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  for (const [path, text] of Object.entries({ ...conflict.files, "t.txt": "base" })) {
+    mkdirSync(join(repo, path, ".."), { recursive: true });
+    writeFileSync(join(repo, path), text);
+  }
+  symlinkSync(conflict.link.base, join(repo, "link"));
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  git(repo, { args: ["checkout", "-qb", "side"] });
+  point(repo, { target: conflict.link.side, text: "side" });
+  git(repo, { args: ["commit", "-qam", "side"] });
+  git(repo, { args: ["checkout", "-q", "main"] });
+  point(repo, { target: conflict.link.main, text: "main" });
+  git(repo, { args: ["commit", "-qam", "main"] });
+  git(repo, { args: ["merge", "-q", "side"] });
+  return repo;
+}
+
+function point(repo: string, options: PointOptions): void {
+  rmSync(join(repo, "link"));
+  symlinkSync(options.target, join(repo, "link"));
+  writeFileSync(join(repo, "t.txt"), options.text);
+}
+
+test("conflict: a symlink conflict is a note and the other files still split", () => {
+  const folder = linkConflict({ files: { "d1/k": "", "d2/k": "", "d3/k": "" }, link: { base: "d1", side: "d2", main: "d3" } });
+  const folderUnits = conflictUnits(folder);
+  assert.ok(folderUnits.some((unit) => unit.file === "t.txt" && unit.lines !== undefined));
+  const folderLink = folderUnits.filter((unit) => unit.file === "link");
+  assert.equal(folderLink.length, 1);
+  assert.equal(folderLink[0].lines, undefined);
+  assert.deepEqual(folderLink[0].entities, []);
+
+  const file = linkConflict({ files: { "other.txt": "other" }, link: { base: "other.txt", side: "t.txt", main: "./t.txt" } });
+  const fileUnits = conflictUnits(file);
+  assert.ok(fileUnits.some((unit) => unit.file === "t.txt" && unit.lines !== undefined));
+  const fileLink = fileUnits.filter((unit) => unit.file === "link");
+  assert.equal(fileLink.length, 1);
+  assert.equal(fileLink[0].lines, undefined);
+  assert.deepEqual(fileLink[0].entities, []);
+});
+
+test("conflict: a path deleted on one side keeps the deleted note", () => {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-conflict-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  writeFileSync(join(repo, "gone.txt"), "base\n");
+  writeFileSync(join(repo, "keep.txt"), "keep\n");
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  git(repo, { args: ["checkout", "-qb", "side"] });
+  git(repo, { args: ["rm", "-q", "gone.txt"] });
+  git(repo, { args: ["commit", "-qm", "side"] });
+  git(repo, { args: ["checkout", "-q", "main"] });
+  writeFileSync(join(repo, "gone.txt"), "main edit\n");
+  git(repo, { args: ["commit", "-qam", "main"] });
+  git(repo, { args: ["merge", "-q", "side"] });
+  rmSync(join(repo, "gone.txt"));
+
+  const gone = conflictUnits(repo).filter((unit) => unit.file === "gone.txt");
+  assert.equal(gone.length, 1);
+  assert.equal(gone[0].lines, undefined);
+});
