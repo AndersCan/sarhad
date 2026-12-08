@@ -134,3 +134,51 @@ test("cutUnit: cost added on top of rows and heading carries to every part", () 
     assert.ok(part.tokens <= Math.ceil(plain.tokens / 2) + 60);
   }
 });
+
+test("cutUnit: a part costs only the entities it names, so a hunk naming many is not cut row by row", () => {
+  const lines = Array.from({ length: 400 }, (_, index) => index + 1);
+  const rows = lines.map((line) => ({ text: `+  method${line}(): number { return ${line}; }`, line }));
+  const entities = lines.map((line) => `Klass::method${line}`);
+  const spans = Object.fromEntries(entities.map((name, index) => [name, { start: index + 1, end: index + 1 }]));
+  const parts = cutUnit(unitOf({ file: "klass.ts", rows, entities, spans }), { budget: 800 });
+  assert.ok(parts.length < 40, `${parts.length} parts`);
+  for (const part of parts) assert.ok(part.tokens <= 800, `${part.tokens} tokens`);
+  assert.deepEqual(parts.flatMap((part) => part.entities), entities);
+});
+
+test("cutUnit: a hunk header is never a part on its own", () => {
+  const long = "a".repeat(4000);
+  const rows: Row[] = [{ text: "@@ -1 +1 @@" }, { text: `-var m=${long}` }, { text: `+var n=${long}`, line: 1 }];
+  const parts = cutUnit(unitOf({ file: "min.js", rows, entities: [] }), { budget: 200 });
+  assert.deepEqual(parts.map((part) => part.rows.map((row) => row.text.slice(0, 6))), [["@@ -1 ", "-var m"], ["+var n"]]);
+});
+
+test("cutUnit: a removed line is named by the entity its replacement sits in", () => {
+  const ones = "1 + ".repeat(20);
+  const twos = "2 + ".repeat(20);
+  const rows: Row[] = [
+    { text: "@@ -1,4 +1,4 @@" },
+    ...["a", "b", "c", "d"].map((name) => ({ text: `-function ${name}() { return ${ones}1; }` })),
+    ...["a", "b", "c", "d"].map((name, index) => ({ text: `+function ${name}() { return ${twos}2; }`, line: index + 1 })),
+  ];
+  const spans = { a: { start: 1, end: 1 }, b: { start: 2, end: 2 }, c: { start: 3, end: 3 }, d: { start: 4, end: 4 } };
+  const unit = unitOf({ file: "a.ts", rows, entities: ["a", "b", "c", "d"], spans });
+  const parts = cutUnit(unit, { budget: Math.ceil(unit.tokens / 2) });
+  assert.ok(parts.length >= 2);
+  assert.deepEqual(parts[0].entities, ["a", "b", "c", "d"].filter((name) => parts[0].rows.some((row) => row.text.startsWith(`-function ${name}`) || row.text.startsWith(`+function ${name}`))));
+  for (const part of parts) assert.equal(part.whole, unit);
+});
+
+test("pack: a file's later run never goes to a chunk before its earlier one", () => {
+  const units: Unit[] = [["a.ts", 250], ["z.ts", 165], ["z.ts", 165], ["z.ts", 165]].map(([file, tokens]) => ({ file: String(file), rows: [], tokens: Number(tokens), entities: [] }));
+  const chunks = pack(units, { budget: 437 });
+  const holders = units.slice(1).map((unit) => chunks.find((chunk) => chunk.units.includes(unit))?.id ?? 0);
+  assert.deepEqual(holders, [...holders].sort((left, right) => left - right));
+});
+
+test("pack: a tier's note narrows only its own chunks", () => {
+  const units = ["h1", "h2", "m1", "m2"].map((file) => makeUnit(`${file}.ts`, 4, { tier: file.startsWith("h") ? "high" : "mid" }));
+  const budget = units[0].tokens * 2;
+  const chunks = pack(units, { budget, notes: { high: 10 } });
+  assert.deepEqual(chunks.map((chunk) => [chunk.tier, chunk.units.length]), [["high", 1], ["high", 1], ["mid", 2]]);
+});

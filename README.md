@@ -141,8 +141,10 @@ result: 2 chunks, ~6401 tokens in 3 units, at most 8000 per chunk
 
 The budget covers the whole chunk file: instructions, headings and code. A file that fits
 stays in one chunk; a larger one is split between units, and a unit larger than the
-budget is cut into line ranges (`part 1/3`), with a WARN when one entity spreads over
-chunks. Chunks are filled in path order, each unit going to the first one with room.
+budget is cut into line ranges (`part 1/3`), with a WARN for each entity that spreads over
+chunks. A tier's note counts only against its own chunks. Chunks are filled in path
+order, each file going to the first one with room; a file spread over chunks keeps its
+line order, so its later units never go before its earlier ones.
 
 Token counts are an estimate, with no tokenizer: a token per four letters of a word,
 three digits, each symbol, and each line break or indentation run. Code lands near three

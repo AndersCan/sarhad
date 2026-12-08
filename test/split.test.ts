@@ -490,3 +490,28 @@ test("split review: a changed file whose name ends in a space keeps the name", (
   const files = report(sarhad(["split", "review", ".", "--max-tokens", "4000", "--json"], repo)).chunks.flatMap((chunk) => chunk.units.map((unit) => unit.file));
   assert.deepEqual(files.sort(), ["a.ts", "z.ts "]);
 });
+
+test("split --out: each chunk file is as many tokens as its title says", () => {
+  const rows = Array.from({ length: 75 }, () => "foo(1, 2); // ab").join("\n");
+  const backticks = "`".repeat(40);
+  const repo = repoWith({ "a.ts": `export const fence = '${backticks}';\n${rows}\n` });
+  const out = mkdtempSync(join(tmpdir(), "sarhad-split-out-"));
+  const result = report(sarhad(["split", "implement", "--max-tokens", "1022", "--out", out, "--json"], repo));
+  for (const chunk of result.chunks) {
+    const text = readFileSync(chunk.file ?? "", "utf8");
+    assert.equal(estimateTokens(text), chunk.tokens, chunk.file);
+    assert.match(text, new RegExp(`^# Chunk ${chunk.id} of \\d+, ~${chunk.tokens} tokens\\n`));
+  }
+});
+
+test("split review --tiers: a long note on one tier does not shrink the other tiers' chunks", () => {
+  const note = Array.from({ length: 300 }, () => "word").join(" ");
+  const repo = repoWith({ "src/util.ts": "export function add(a: number, b: number): number {\n  return a + b;\n}\n" });
+  write(repo, {
+    "src/util.ts": "export function add(a: number, b: number): number {\n  // adds two numbers\n  return a + b;\n}\n",
+    "tiers.yaml": `high:\n  paths: ["src/auth/**"]\n  note: ${note}\n`,
+  });
+  const result = report(sarhad(["split", "review", "--max-tokens", "430", "--tiers", "tiers.yaml", "--path", "src/**", "--json"], repo));
+  assert.deepEqual(result.chunks.map((chunk) => chunk.units.map((unit) => [unit.file, unit.part])), [[["src/util.ts", undefined]]]);
+  assert.deepEqual(result.warnings, []);
+});

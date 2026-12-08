@@ -19,6 +19,8 @@ export interface Unit {
   part?: { index: number; count: number };
   /** File lines of each named entity, so a part can name only the ones it shows; an entity with none stays on every part. */
   spans?: Record<string, { start: number; end: number }>;
+  /** For a part, the unit it was cut from. */
+  whole?: Unit;
 }
 
 export interface Chunk {
@@ -28,19 +30,36 @@ export interface Chunk {
   units: Unit[];
 }
 
-/** The fence lines and blank lines around every unit when written out. */
+/** The 3-backtick fence lines and blank lines around every unit when written out. */
 export const UNIT_OVERHEAD = 8;
 /** The chunk's title line and spacing, before any note. */
 export const CHUNK_OVERHEAD = 30;
 
-/** The cost of a unit's heading (file, widest line range, entities, part), so the budget holds for the written file. */
-function headingTokens(unit: Pick<Unit, "file" | "entities">): number {
-  return estimateTokens(`## ${unit.file}:99999-99999: ${unit.entities.join(", ")} (part 99/99)`) + UNIT_OVERHEAD;
+/** A fence longer than any backtick run in the text, so the text cannot close it. */
+export function fenceFor(text: string): string {
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((match) => match[0].length));
+  return "`".repeat(Math.max(3, longest + 1));
 }
 
-/** A unit with its cost: its rows plus its heading. */
+/** The cost of a unit's heading (file, widest line range, part) and the fence around `text`, before its entity names. */
+function frameTokens(file: string, options: { text: string }): number {
+  // Each backtick is a token, twice: the opening and the closing fence.
+  return estimateTokens(`## ${file}:99999-99999: (part 99/99)`) + UNIT_OVERHEAD + 2 * (fenceFor(options.text).length - 3);
+}
+
+/** An entity's cost in a heading: its name and the comma after it. */
+function nameTokens(name: string): number {
+  return estimateTokens(name) + 1;
+}
+
+function sumNames(names: string[]): number {
+  return names.reduce((total, name) => total + nameTokens(name), 0);
+}
+
+/** A unit with its cost: its rows plus its heading and fence. */
 export function unitOf(parts: Omit<Unit, "tokens">): Unit {
-  return { ...parts, tokens: estimateTokens(parts.rows.map((row) => row.text).join("\n")) + headingTokens(parts) };
+  const text = parts.rows.map((row) => row.text).join("\n");
+  return { ...parts, tokens: estimateTokens(text) + frameTokens(parts.file, { text }) + sumNames(parts.entities) };
 }
 
 /** First and last file line a unit shows, or undefined when it shows none (a binary file, a pure deletion). */
@@ -54,66 +73,130 @@ export function lineRange(unit: Pick<Unit, "rows">): { start: number; end: numbe
   return range;
 }
 
-/** Cuts a unit over the budget into consecutive parts by rows; a single row, or a unit with no rows, over the budget stays one part. */
+/** A diff's `@@` row: it says where the hunk is, so a part never holds it alone. */
+function isHunkHeader(row: Row): boolean {
+  return row.line === undefined && row.text.startsWith("@@");
+}
+
+/**
+ * Where each row sits in the file: its line. A run of rows with none (a hunk header, removed lines) pairs with the
+ * added lines after it, the k-th removed with the k-th added, as a diff lists lines before their replacement; with
+ * no added line after, the run sits at the next line, else the previous. Every row has a place unless none has a line.
+ */
+function placesOf(rows: Row[]): (number | undefined)[] {
+  const places = rows.map((row) => row.line);
+  let index = 0;
+  while (index < rows.length) {
+    if (places[index] !== undefined) {
+      index++;
+      continue;
+    }
+    let end = index;
+    while (end < rows.length && rows[end].line === undefined) end++;
+    let added = end;
+    while (added < rows.length && rows[added].line !== undefined && rows[added].text.startsWith("+")) added++;
+    let paired = 0;
+    for (let at = index; at < end; at++) {
+      places[at] = added > end ? rows[Math.min(end + paired, added - 1)].line : rows.at(end)?.line ?? places[index - 1];
+      if (!isHunkHeader(rows[at])) paired++;
+    }
+    index = end;
+  }
+  return places;
+}
+
+/** The names of the unit's spanned entities that each place sits in. */
+function namesAt(unit: Unit, options: { places: number[] }): Map<number, string[]> {
+  const spans = unit.spans ?? {};
+  const spanned = unit.entities.flatMap((name) => (spans[name] ? [{ name, ...spans[name] }] : [])).sort((left, right) => left.start - right.start);
+  const names = new Map<number, string[]>();
+  let next = 0;
+  let open: typeof spanned = [];
+  for (const place of [...new Set(options.places)].sort((left, right) => left - right)) {
+    for (; next < spanned.length && spanned[next].start <= place; next++) open.push(spanned[next]);
+    open = open.filter((span) => span.end >= place);
+    names.set(place, open.map((span) => span.name));
+  }
+  return names;
+}
+
+/**
+ * Cuts a unit over the budget into consecutive parts by rows; a single row (with the hunk header before it), or a
+ * unit with no rows, over the budget stays one part. A part names, and costs, only the entities its rows sit in and
+ * those with no span, so a hunk naming many entities is not cut row by row.
+ */
 export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
   if (unit.tokens <= options.budget || unit.rows.length === 0) return [unit];
-  const groups: Row[][] = [];
-  let current: Row[] = [];
-  // Summing rows one by one never undercounts the joined text, so no part runs over.
-  const heading = headingTokens(unit) + Math.max(0, unit.tokens - unitOf(unit).tokens);
-  let running = heading;
-  for (const row of unit.rows) {
-    const cost = estimateTokens(`${row.text}\n`);
-    if (current.length > 0 && running + cost > options.budget) {
-      groups.push(current);
-      current = [];
-      running = heading;
-    }
-    current.push(row);
-    running += cost;
-  }
-  if (current.length > 0) groups.push(current);
   // Cost the caller added on top of rows and heading (an implement unit's scope line) carries to every part.
   const extra = Math.max(0, unit.tokens - unitOf(unit).tokens);
-  return groups.map((rows, index) => {
-    const entities = entitiesShown(unit, { rows });
+  const places = placesOf(unit.rows);
+  const { spans } = unit;
+  // With no spans, or no row with a line, every part names every entity.
+  const named = spans && places[0] !== undefined ? namesAt(unit, { places: places.map((place) => place ?? 0) }) : undefined;
+  function always(name: string): boolean {
+    return named === undefined || spans?.[name] === undefined;
+  }
+  // A part's fence is never wider than the whole unit's.
+  const fixed = frameTokens(unit.file, { text: unit.rows.map((row) => row.text).join("\n") }) + sumNames(unit.entities.filter(always)) + extra;
+  const parts: { start: number; end: number; shown: Set<string> }[] = [];
+  let current = { start: 0, shown: new Set<string>() };
+  let running = fixed;
+  for (const [index, row] of unit.rows.entries()) {
+    // Summing rows one by one never undercounts the joined text, so no part runs over.
+    const cost = estimateTokens(`${row.text}\n`);
+    const names = named?.get(places[index] ?? 0) ?? [];
+    const headerOnly = index - current.start === 1 && isHunkHeader(unit.rows[current.start]);
+    const full = running + cost + newNameTokens(names, { shown: current.shown }) > options.budget;
+    const cut = index > current.start && !headerOnly && full;
+    if (cut) {
+      parts.push({ ...current, end: index });
+      current = { start: index, shown: new Set<string>() };
+      running = fixed;
+    }
+    running += cost + newNameTokens(names, { shown: current.shown });
+    for (const name of names) current.shown.add(name);
+  }
+  parts.push({ ...current, end: unit.rows.length });
+  if (parts.length === 1) return [unit];
+  return parts.map((bound, index) => {
+    const rows = unit.rows.slice(bound.start, bound.end);
+    const entities = unit.entities.filter((name) => always(name) || bound.shown.has(name));
     const part = unitOf({ ...unit, rows, entities });
-    return { ...part, tokens: part.tokens + extra, part: { index: index + 1, count: groups.length } };
+    return { ...part, tokens: part.tokens + extra, part: { index: index + 1, count: parts.length }, whole: unit };
   });
 }
 
-/** The unit's entities a part of it shows: each whose span meets the part's lines, and each with no span. */
-function entitiesShown(unit: Unit, options: { rows: Row[] }): string[] {
-  const range = lineRange(options);
-  const { spans } = unit;
-  if (!range || !spans) return unit.entities;
-  return unit.entities.filter((name) => {
-    const span = spans[name];
-    return span === undefined || (span.start <= range.end && range.start <= span.end);
-  });
+/** What the names a row sits in add to a part's heading: those it does not name yet. */
+function newNameTokens(names: string[], options: { shown: Set<string> }): number {
+  return sumNames(names.filter((name) => !options.shown.has(name)));
 }
 
 const TIER_ORDER: (Tier | undefined)[] = ["high", "mid", "low", undefined];
 
 /**
- * Units in, chunks out, each at most `budget` tokens unless one row alone is larger. Chunks never mix tiers,
- * so each can go to a different reviewer. A file that fits stays in one chunk; a larger one is split between
- * units, in order. Files are placed in the order given, each into the first chunk with room.
+ * Units in, chunks out, each at most `budget` tokens, less its tier's note, unless one row alone is larger. Chunks
+ * never mix tiers, so each can go to a different reviewer. A file that fits stays in one chunk; a larger one is split
+ * between units, in order. Files are placed in the order given, each into the first chunk with room, never before
+ * the chunk holding the file's previous units.
  */
-export function pack(units: Unit[], options: { budget: number }): Chunk[] {
-  const { budget } = options;
-  const cut = units.flatMap((unit) => cutUnit(unit, { budget }));
+export function pack(units: Unit[], options: { budget: number; notes?: Partial<Record<Tier, number>> }): Chunk[] {
   const chunks: Chunk[] = [];
   for (const tier of TIER_ORDER) {
+    const budget = options.budget - (tier ? options.notes?.[tier] ?? 0 : 0);
     const tierChunks: Chunk[] = [];
-    const ofTier = cut.filter((unit) => unit.tier === tier);
+    const ofTier = units.filter((unit) => unit.tier === tier).flatMap((unit) => cutUnit(unit, { budget }));
+    // Where each file's last run went, so its later runs keep line order across chunks.
+    const lastHome = new Map<string, number>();
     for (const item of fileItems(ofTier, { budget })) {
       const tokens = sumTokens(item);
-      const home = tierChunks.find((chunk) => chunk.tokens + tokens <= budget);
-      if (home) {
-        home.units.push(...item);
-        home.tokens += tokens;
+      const { file } = item[0];
+      const from = lastHome.get(file) ?? 0;
+      const home = tierChunks.findIndex((chunk, index) => index >= from && chunk.tokens + tokens <= budget);
+      if (home >= 0) {
+        tierChunks[home].units.push(...item);
+        tierChunks[home].tokens += tokens;
       } else tierChunks.push({ id: 0, ...(tier ? { tier } : {}), tokens, units: [...item] });
+      lastHome.set(file, home >= 0 ? home : tierChunks.length - 1);
     }
     chunks.push(...tierChunks);
   }

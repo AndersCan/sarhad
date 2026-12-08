@@ -1,6 +1,6 @@
 // A split's three outputs: a line per unit, JSON, and one markdown file per chunk to hand an agent.
 import { parse } from "yaml";
-import { type Chunk, lineRange, type Unit } from "./pack.ts";
+import { type Chunk, fenceFor, lineRange, type Unit } from "./pack.ts";
 
 export type SplitMode = "review" | "conflict" | "implement";
 
@@ -79,21 +79,32 @@ export function scopeYaml(scope: Record<string, ScopeRule>): string {
   return lines.length > 0 ? `${lines.join("\n")}\n` : "{}\n";
 }
 
-/** Entities cut into parts across chunks: no one chunk can own their whole text. */
+/**
+ * Each entity of a unit cut into parts whose parts sit in more than one chunk, with every chunk that shows it: no one
+ * chunk can own its whole text. A unit that names no entity is warned about by its lines.
+ */
 export function splitEntityWarnings(chunks: Chunk[]): string[] {
-  const holders = new Map<string, Set<number>>();
+  const holders = new Map<Unit, Map<string, Set<number>>>();
   for (const chunk of chunks) {
     for (const unit of chunk.units) {
-      if (!unit.part) continue;
-      const key = `${unit.file}::${unit.entities.join(", ") || "(no entity)"}`;
-      const ids = holders.get(key) ?? new Set<number>();
-      ids.add(chunk.id);
-      holders.set(key, ids);
+      if (!unit.whole) continue;
+      const byName = holders.get(unit.whole) ?? new Map<string, Set<number>>();
+      for (const name of unit.whole.entities.length > 0 ? unit.entities : [""]) {
+        const ids = byName.get(name) ?? new Set<number>();
+        ids.add(chunk.id);
+        byName.set(name, ids);
+      }
+      holders.set(unit.whole, byName);
     }
   }
   const warnings: string[] = [];
-  for (const [key, ids] of holders) {
-    if (ids.size > 1) warnings.push(`${key} is larger than the budget and spread over chunks ${[...ids].join(", ")}`);
+  for (const [whole, byName] of holders) {
+    for (const [name, ids] of byName) {
+      if (ids.size < 2) continue;
+      const what = name === "" ? `${where(whole)} is larger than the budget and` : `${name} in ${whole.file} is`;
+      const holding = [...ids].sort((left, right) => left - right).join(", ");
+      warnings.push(`${what} spread over chunks ${holding}`);
+    }
   }
   return warnings;
 }
@@ -155,12 +166,6 @@ export function renderJson(result: SplitResult, options: { files?: Map<number, s
   const report = { mode: result.mode, maxTokens: result.maxTokens, ...(result.base ? { base: result.base } : {}),
     totalTokens: totalTokens(result.chunks), chunks, warnings: result.warnings };
   return `${JSON.stringify(report, undefined, 2)}\n`;
-}
-
-/** A fence longer than any backtick run in the text, so the text cannot close it. */
-function fenceFor(text: string): string {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((match) => match[0].length));
-  return "`".repeat(Math.max(3, longest + 1));
 }
 
 export const INTRO: Record<SplitMode, string> = {

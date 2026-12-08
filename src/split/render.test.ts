@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parse } from "yaml";
-import type { Chunk, Unit } from "./pack.ts";
+import { type Chunk, type Unit, unitOf } from "./pack.ts";
 import {
   chunkFileName, chunkScope, renderChunk, renderText, scopeYaml, splitEntityWarnings, type SplitResult,
 } from "./render.ts";
 import type { ScopeRule } from "./render.ts";
+import { estimateTokens } from "./tokens.ts";
 
 function unit(overrides: Partial<Unit> & { file: string }): Unit {
   return {
@@ -101,12 +102,33 @@ test("scopeYaml: parses back to the same object and quotes <top-level>", () => {
 });
 
 test("splitEntityWarnings: names an entity whose parts are in two chunks", () => {
-  const first = chunk(1, [unit({ file: "src/a.ts", entities: ["big"], part: { index: 1, count: 2 } })]);
-  const second = chunk(2, [unit({ file: "src/a.ts", entities: ["big"], part: { index: 2, count: 2 } })]);
-  const warnings = splitEntityWarnings([first, second]);
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /src\/a\.ts::big/);
-  assert.match(warnings[0], /chunks 1, 2/);
+  const whole = unit({ file: "src/a.ts", entities: ["big"] });
+  const first = chunk(1, [unit({ file: "src/a.ts", entities: ["big"], part: { index: 1, count: 2 }, whole })]);
+  const second = chunk(2, [unit({ file: "src/a.ts", entities: ["big"], part: { index: 2, count: 2 }, whole })]);
+  assert.deepEqual(splitEntityWarnings([first, second]), ["big in src/a.ts is spread over chunks 1, 2"]);
+});
+
+test("splitEntityWarnings: warns per entity of the unit cut, though its parts name different entities", () => {
+  const whole = unit({ file: "a.ts", entities: ["a", "b", "c"] });
+  const first = chunk(1, [unit({ file: "a.ts", entities: ["a", "b"], part: { index: 1, count: 3 }, whole })]);
+  const second = chunk(2, [unit({ file: "a.ts", entities: ["b"], part: { index: 2, count: 3 }, whole })]);
+  const third = chunk(3, [unit({ file: "a.ts", entities: ["b", "c"], part: { index: 3, count: 3 }, whole })]);
+  assert.deepEqual(splitEntityWarnings([first, second, third]), ["b in a.ts is spread over chunks 1, 2, 3"]);
+});
+
+test("splitEntityWarnings: two units with no entity in one file are not one", () => {
+  const top = unit({ file: "a.md", entities: [], rows: [{ text: "+x", line: 1 }, { text: "+y", line: 2 }] });
+  const bottom = unit({ file: "a.md", entities: [], rows: [{ text: "+x", line: 50 }, { text: "+y", line: 51 }] });
+  function part(whole: Unit, options: { index: number }): Unit {
+    const { index } = options;
+    return unit({ file: "a.md", entities: [], rows: whole.rows.slice(index - 1, index), part: { index, count: 2 }, whole });
+  }
+  const first = chunk(1, [part(top, { index: 1 }), part(top, { index: 2 })]);
+  const second = chunk(2, [part(bottom, { index: 1 }), part(bottom, { index: 2 })]);
+  assert.deepEqual(splitEntityWarnings([first, second]), []);
+  const spread = chunk(3, [part(bottom, { index: 2 })]);
+  assert.deepEqual(splitEntityWarnings([first, chunk(2, [part(bottom, { index: 1 })]), spread]),
+    ["a.md:50-51 is larger than the budget and spread over chunks 2, 3"]);
 });
 
 test("renderText: ends with a result line", () => {
@@ -148,6 +170,14 @@ test("renderChunk: uses a fence longer than any backtick run in the unit text", 
   const fence = fenceLines[0].match(/^`+/)![0];
   assert.ok(fence.length > 3, `fence ${fence} should be longer than 3`);
   assert.ok(out.includes("+const s = ```x```;"));
+});
+
+test("renderChunk: a unit's cost covers the wider fence its backticks need", () => {
+  const backticks = "`".repeat(60);
+  const body = unitOf({ file: "src/a.ts", rows: [{ text: `const fence = '${backticks}';`, line: 1 }], entities: [] });
+  const result = resultOf([chunk(1, [body])], { mode: "implement" });
+  const written = estimateTokens(renderChunk(chunk(1, [body]), { result })) - estimateTokens(renderChunk(chunk(1, []), { result }));
+  assert.ok(written <= body.tokens, `written ${written}, costed ${body.tokens}`);
 });
 
 test("renderChunk: uses a diff fence for review mode", () => {
