@@ -121,12 +121,17 @@ result: 2 chunks, ~6401 tokens in 3 units, at most 8000 per chunk
 
   ```yaml
   high:
-    paths: ["src/auth/**"]
+    paths: ["src/**/*.ts", "!**/*.test.ts"]
     note: Read every caller of a changed signature; check each error path.
   low:
     paths: ["docs/**", "**/*.md"]
     note: Skim for typos and broken links only.
   ```
+
+  A glob starting with `!` takes paths away from its tier: a path is in a tier when one
+  of its plain globs matches and none of its `!` globs does, in any order. A tier with
+  only `!` globs is refused. A path named by several tiers goes to `high`, then `low`,
+  then `mid`. `!` is for tiers files only, not `.scopes`.
 
 - **conflict**: each `<<<<<<<` … `>>>>>>>` block in the unmerged files (markers as long
   as the file's `conflict-marker-size` attribute), with three lines around it, named by

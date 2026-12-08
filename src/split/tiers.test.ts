@@ -40,7 +40,7 @@ test("parseTierPolicy: a full policy parses and the note is trimmed", () => {
   assert.equal(parsed.policy.high.patterns.length, 2);
   assert.deepEqual(parsed.policy.low.globs, ["docs/**"]);
   assert.equal(parsed.policy.low.note, undefined);
-  assert.deepEqual(parsed.policy.mid, { globs: [], patterns: [] });
+  assert.deepEqual(parsed.policy.mid, { globs: [], patterns: [], exclusions: [] });
 });
 
 test("parseTierPolicy: refuses an unknown tier and names the file", () => {
@@ -83,6 +83,37 @@ test("parseTierPolicy: refuses a glued ** glob", () => {
   assert.match(parsed.message, /\*\* must be a whole path segment/);
 });
 
+test("parseTierPolicy: a ! glob is kept apart from the plain globs, in any order", () => {
+  const parsed = parseTierPolicy("high:\n  paths: [\"!**/*.test.ts\", \"**/*.ts\"]\n", { fileName: "tiers.yml" });
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.deepEqual(parsed.policy.high.globs, ["**/*.ts"]);
+  assert.equal(parsed.policy.high.patterns.length, 1);
+  assert.equal(parsed.policy.high.exclusions.length, 1);
+});
+
+test("parseTierPolicy: refuses a tier whose paths are all ! globs", () => {
+  const parsed = parseTierPolicy("low:\n  paths: [\"!**/*.md\"]\n", { fileName: "tiers.yml" });
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  assert.match(parsed.message, /^tiers\.yml: low: /);
+  assert.match(parsed.message, /only ! globs, so it matches nothing/);
+});
+
+test("parseTierPolicy: refuses a ! with no glob after it", () => {
+  const parsed = parseTierPolicy("high:\n  paths: [\"**/*.ts\", \"!\"]\n", { fileName: "tiers.yml" });
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  assert.match(parsed.message, /^tiers\.yml: high: glob "!": /);
+});
+
+test("parseTierPolicy: refuses a ! before a glued ** glob", () => {
+  const parsed = parseTierPolicy("high:\n  paths: [\"**/*.ts\", \"!src/a**/x.ts\"]\n", { fileName: "tiers.yml" });
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  assert.match(parsed.message, /glob "!src\/a\*\*\/x\.ts": \*\* must be a whole path segment/);
+});
+
 test("parseTierPolicy: refuses invalid YAML and names the file", () => {
   const parsed = parseTierPolicy("high: [\n  paths: x\n", { fileName: "tiers.yml" });
   assert.equal(parsed.ok, false);
@@ -104,6 +135,34 @@ test("tierOf: a low glob beats an exported signature change", () => {
     changes: [change({ type: "modified", file: "gen/x.ts", exported: true, headerChanged: true })],
   }, { policy });
   assert.equal(result.tier, "low");
+});
+
+test("tierOf: a ! glob takes a path out of its tier, and the reason names the plain glob", () => {
+  const policy = policyWith("high", ["!**/*.test.ts", "**/*.ts"]);
+  const source = tierOf({ file: "src/a.ts", changes: [change({ type: "cosmetic" })] }, { policy });
+  assert.deepEqual(source, { tier: "high", why: "path matches **/*.ts" });
+  const tested = tierOf({ file: "src/a.test.ts", changes: [change({ type: "cosmetic", file: "src/a.test.ts" })] }, { policy });
+  assert.deepEqual(tested, { tier: "low", why: "formatting or comments only" });
+});
+
+test("tierOf: a path a tier's ! glob takes away goes to the next tier that names it", () => {
+  const parsed = parseTierPolicy([
+    "high:",
+    "  paths: [\"**/*.ts\", \"!**/*.test.ts\"]",
+    "mid:",
+    "  paths: [\"**/*.contract.test.ts\"]",
+    "low:",
+    "  paths: [\"**/*.test.ts\", \"!**/*.contract.test.ts\"]",
+    "",
+  ].join("\n"), { fileName: "tiers.yml" });
+  assert.ok(parsed.ok);
+  const { policy } = parsed;
+  function tiered(file: string) {
+    return tierOf({ file, changes: [] }, { policy });
+  }
+  assert.deepEqual(tiered("src/a.ts"), { tier: "high", why: "path matches **/*.ts" });
+  assert.deepEqual(tiered("src/a.test.ts"), { tier: "low", why: "path matches **/*.test.ts" });
+  assert.deepEqual(tiered("src/a.contract.test.ts"), { tier: "mid", why: "path matches **/*.contract.test.ts" });
 });
 
 test("tierOf: an exported modified entity with a changed header is high", () => {
