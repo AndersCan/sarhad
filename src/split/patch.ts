@@ -7,6 +7,8 @@ export interface Hunk {
   newStart: number;
   newCount: number;
   rows: Row[];
+  removed: number[]; // old-file lines of its `-` rows
+  added: number[];   // new-file lines of its `+` rows
 }
 
 export interface FilePatch {
@@ -74,6 +76,7 @@ export function parsePatch(text: string): FilePatch[] {
   let current: FilePatch | undefined;
   let hunk: Hunk | undefined;
   let nextLine = 0;
+  let nextOldLine = 0;
   const lines = text.split("\n");
   if (lines.at(-1) === "") lines.pop();
   for (const line of lines) {
@@ -91,9 +94,10 @@ export function parsePatch(text: string): FilePatch[] {
       hunk = {
         oldStart: Number(header[1]), oldCount: header[2] === undefined ? 1 : Number(header[2]),
         newStart: Number(header[3]), newCount: header[4] === undefined ? 1 : Number(header[4]),
-        rows: [{ text: line }],
+        rows: [{ text: line }], removed: [], added: [],
       };
       nextLine = hunk.newStart;
+      nextOldLine = hunk.oldStart;
       current.hunks.push(hunk);
       continue;
     }
@@ -101,9 +105,15 @@ export function parsePatch(text: string): FilePatch[] {
       metadata(current, line);
       continue;
     }
-    if (line.startsWith("-") || line.startsWith("\\")) hunk.rows.push({ text: line });
-    else {
+    if (line.startsWith("\\")) hunk.rows.push({ text: line });
+    else if (line.startsWith("-")) {
+      hunk.rows.push({ text: line });
+      hunk.removed.push(nextOldLine);
+      nextOldLine += 1;
+    } else {
       hunk.rows.push({ text: line, line: nextLine });
+      if (line.startsWith("+")) hunk.added.push(nextLine);
+      else nextOldLine += 1;
       nextLine += 1;
     }
   }

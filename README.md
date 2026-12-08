@@ -111,8 +111,10 @@ result: 2 chunks, ~6401 tokens in 3 units, at most 8000 per chunk
 
 - **review**: the diff from the merge base of `--base` and HEAD to the working tree
   (untracked files included; no `--base` means uncommitted changes), one unit per hunk,
-  named by the entities it touches. Each unit gets a tier: `high` when an exported
-  declaration changed, went away or moved, or a suppression comment was added; `low`
+  named by the entities whose lines it adds or removes (its context lines do not count;
+  an entity moved to another file names the hunks in both). Each unit gets a tier from
+  those: `high` when it changes an exported declaration, removes or moves an exported
+  entity, or adds a suppression comment; `low`
   when only formatting or comments changed; `mid` otherwise. A chunk holds one tier, so
   each can go to a different reviewer. `--tiers` takes a YAML file that forces tiers by
   path and gives each tier the instruction its chunks carry:

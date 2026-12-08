@@ -41,6 +41,16 @@ function newSuppressionsOf(change: Change): string[] {
   return fresh;
 }
 
+function finalNewlineChanged(fileChange: FileChange): boolean {
+  const { before, after } = fileChange;
+  return before !== null && after !== null && before.endsWith("\n") !== after.endsWith("\n");
+}
+
+/** The number of a text's last line; a final newline starts no line. */
+function lastLine(text: string): number {
+  return text.replace(/\n$/, "").split("\n").length;
+}
+
 export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
   const out: Change[] = [];
   const dels: Change[] = [], adds: Change[] = [];
@@ -62,6 +72,8 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
       else if (be.text === ae.text) {
         // Same text in another file: the file was moved, so the entity moved with it.
         if (fc.oldFile && fc.oldFile !== fc.file) out.push({ ...mk(p, "moved", be, ae), oldPath: p });
+        // The newline after the last line is no entity's text, yet it changes that line: a cosmetic edit of the entity there.
+        else if (finalNewlineChanged(fc) && ae.endLine === lastLine(fc.after ?? "")) out.push(mk(p, "cosmetic", be, ae));
         continue;
       }
       else out.push(mk(p, be.tokens === ae.tokens ? "cosmetic" : "modified", be, ae));
