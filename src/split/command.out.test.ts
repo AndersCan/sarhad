@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -125,4 +125,40 @@ test("out: a tracked chunk-NN.yaml refuses only in implement mode", () => {
   const review = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", "docs"] });
   assert.equal(review.status, 0, review.stderr);
   assert.equal(readFileSync(join(repo, "docs/chunk-01.yaml"), "utf8"), "scopes: {}\n");
+});
+
+test("out: a chunk file tracked by the repository that holds --out is kept", () => {
+  const repo = repoWith({
+    "f.ts": "export function f() {\n  return 1;\n}\n",
+  });
+  const other = repoWith({
+    "docs/chunk-07.md": "# keep me\n",
+  });
+  write(repo, {
+    "f.ts": "export function f() {\n  return 2;\n}\n",
+  });
+  write(other, {
+    "docs/chunk-03.md": "# left by an earlier run\n",
+  });
+  const out = join(other, "docs");
+
+  const run = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", out] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(readFileSync(join(other, "docs/chunk-07.md"), "utf8"), "# keep me\n");
+  assert.equal(existsSync(join(other, "docs/chunk-03.md")), false, "an untracked chunk file of the other repository is removed");
+  assert.equal(existsSync(join(other, "docs/chunk-01.md")), true, "the run's chunk is written");
+
+  const tracked = repoWith({
+    "docs/chunk-01.md": "# tracked in the other repository\n",
+  });
+  const refused = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", join(tracked, "docs")] });
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.equal(refused.stdout, "");
+  assert.match(refused.stderr, /chunk-01\.md is tracked by git/);
+  assert.equal(readFileSync(join(tracked, "docs/chunk-01.md"), "utf8"), "# tracked in the other repository\n");
+
+  const loose = join(mkdtempSync(join(tmpdir(), "sarhad-loose-")), "docs");
+  const outside = sarhad(repo, { args: ["split", "review", "--max-tokens", "500", "--out", loose] });
+  assert.equal(outside.status, 0, outside.stderr);
+  assert.equal(existsSync(join(loose, "chunk-01.md")), true, "a folder in no repository is written");
 });
