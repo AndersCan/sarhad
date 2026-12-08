@@ -334,3 +334,31 @@ test("conflict: markers sized by an untracked .gitattributes are still found", (
   assert.equal(units.length, 1);
   assert.notEqual(units[0].lines, undefined);
 });
+
+/** A repo left mid-merge: a.ts is renamed to b.ts on main and to c.ts on side, and both sides edit the same line. */
+function renameEditConflict(): string {
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-conflict-"));
+  git(repo, { args: ["init", "-q", "-b", "main"] });
+  writeFileSync(join(repo, "a.ts"), "export function a() {\n  return 1;\n}\n");
+  git(repo, { args: ["add", "-A"] });
+  git(repo, { args: ["commit", "-qm", "base"] });
+  git(repo, { args: ["checkout", "-qb", "side"] });
+  git(repo, { args: ["mv", "a.ts", "c.ts"] });
+  writeFileSync(join(repo, "c.ts"), "export function a() {\n  return 3;\n}\n");
+  git(repo, { args: ["commit", "-qam", "side"] });
+  git(repo, { args: ["checkout", "-q", "main"] });
+  git(repo, { args: ["mv", "a.ts", "b.ts"] });
+  writeFileSync(join(repo, "b.ts"), "export function a() {\n  return 2;\n}\n");
+  git(repo, { args: ["commit", "-qam", "main"] });
+  git(repo, { args: ["merge", "-q", "side"] });
+  return repo;
+}
+
+test("conflict: a rename on both sides with an edit on both shows its blocks", () => {
+  const units = conflictUnits(renameEditConflict());
+  for (const file of ["b.ts", "c.ts"]) {
+    const blocks = units.filter((unit) => unit.file === file);
+    assert.ok(blocks.length > 0, `${file} has no unit`);
+    assert.ok(blocks.every((unit) => unit.lines !== undefined), `${file} shows a note, not its block`);
+  }
+});
