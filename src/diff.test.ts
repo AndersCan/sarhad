@@ -66,3 +66,26 @@ test("an equal-text rename inside one agent's scope is claimed by that agent", a
   const verdict = claims(move, scopesOf({ "alpha.yaml": "src/**: any\n" }));
   assert.deepEqual(verdict.agents, ["alpha"]);
 });
+
+const TWO_ENDS = "export function f(): number {\n  return 1;\n}\n\nexport const last = 42;\n";
+
+test("removing only the final newline makes the entity on the last line cosmetic", async () => {
+  const changes = await diffChanges([{ file: "src/m.ts", before: TWO_ENDS, after: TWO_ENDS.replace(/\n$/, "") }]);
+  assert.deepEqual(changes.map((change) => [change.path, change.type]), [["last", "cosmetic"]]);
+});
+
+test("adding only the final newline makes the entity on the last line cosmetic", async () => {
+  const changes = await diffChanges([{ file: "src/m.ts", before: TWO_ENDS.replace(/\n$/, ""), after: TWO_ENDS }]);
+  assert.deepEqual(changes.map((change) => [change.path, change.type]), [["last", "cosmetic"]]);
+});
+
+test("a final-newline change whose last line ends no entity names nothing", async () => {
+  const text = "export const x = 1;\n\n// trailing comment\n";
+  const changes = await diffChanges([{ file: "src/m.ts", before: text, after: text.replace(/\n$/, "") }]);
+  assert.deepEqual(changes, []);
+});
+
+test("an unchanged entity on the last line is not named when another entity changes", async () => {
+  const changes = await diffChanges([{ file: "src/m.ts", before: TWO_ENDS, after: TWO_ENDS.replace("return 1", "return 2") }]);
+  assert.deepEqual(changes.map((change) => [change.path, change.type]), [["f", "modified"]]);
+});

@@ -43,6 +43,46 @@ test("parsePatch: modified file with two hunks numbers new-file lines", () => {
   assert.equal(second.rows.at(-1)?.text, "\\ No newline at end of file");
 });
 
+test("parsePatch: a hunk lists the old lines it removes and the new lines it adds, not its context", () => {
+  const patch = [
+    "diff --git a/a.ts b/a.ts",
+    "--- a/a.ts",
+    "+++ b/a.ts",
+    "@@ -4,5 +4,5 @@",
+    " four",
+    "-five",
+    "-six",
+    "+FIVE",
+    " seven",
+    "+inserted",
+    " eight",
+    "-nine",
+    "",
+  ].join("\n");
+  const [hunk] = parsePatch(patch)[0].hunks;
+  assert.deepEqual(hunk.removed, [5, 6, 9]);
+  assert.deepEqual(hunk.added, [5, 7]);
+});
+
+test("parsePatch: a no-newline marker does not move the line numbers that follow it", () => {
+  const patch = [
+    "diff --git a/a.ts b/a.ts",
+    "--- a/a.ts",
+    "+++ b/a.ts",
+    "@@ -1,2 +1,3 @@",
+    " one",
+    "-two",
+    "\\ No newline at end of file",
+    "+TWO",
+    "\\ No newline at end of file",
+    "+three",
+    "",
+  ].join("\n");
+  const [hunk] = parsePatch(patch)[0].hunks;
+  assert.deepEqual(hunk.removed, [2]);
+  assert.deepEqual(hunk.added, [2, 3]);
+});
+
 test("parsePatch: hunk header without counts means count 1", () => {
   const patch = [
     "diff --git a/x.ts b/x.ts",

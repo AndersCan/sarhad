@@ -1,8 +1,8 @@
 // Where a split's units come from: a review's diff, a merge's conflicts, or the files an implementation touches.
 import { type Change, diffChanges } from "../diff.ts";
 import { type ConflictRegion, conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
+import { type Entity, extract, supported } from "../entities.ts";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { extract, supported } from "../entities.ts";
 import { fileChanges, git, ignored, workingPatch } from "../git.ts";
 import { type Row, type Unit, unitOf } from "./pack.ts";
 import { type TierPolicy, tierOf } from "./tiers.ts";
@@ -40,11 +40,33 @@ function uniqueNames(names: string[]): string[] {
   return [...new Set(names)];
 }
 
-function overlaps(change: Change, hunk: Hunk): boolean {
-  // A side with count 0 shows no lines there: git's start names the line before the gap, which belongs to a neighbour.
-  const touches = (span: { startLine: number; endLine: number } | undefined, start: number, count: number) =>
-    span !== undefined && count > 0 && span.startLine <= start + count - 1 && start <= span.endLine;
-  return touches(change.after, hunk.newStart, hunk.newCount) || touches(change.before, hunk.oldStart, hunk.oldCount);
+/** Whether any of `lines` falls in `span`. */
+interface HitsOptions {
+  lines: number[];
+}
+
+function hits(span: { startLine: number; endLine: number } | undefined, options: HitsOptions): boolean {
+  return span !== undefined && options.lines.some((line) => span.startLine <= line && line <= span.endLine);
+}
+
+/** The lines of an entity's declaration: its text up to the body, which `header` holds with whitespace collapsed. */
+function headerSpan(entity: Entity): { startLine: number; endLine: number } {
+  const wanted = entity.header.replace(/\s/g, "").length;
+  let seen = 0;
+  let end = 0;
+  for (; seen < wanted; end += 1) if (!/\s/.test(entity.text[end])) seen += 1;
+  return { startLine: entity.startLine, endLine: entity.startLine + entity.text.slice(0, end).split("\n").length - 1 };
+}
+
+/**
+ * The change as one hunk sees it, by the lines the hunk removes and adds (context lines change nothing):
+ * undefined when it changes none of the entity's lines, and a changed declaration only when it changes a line of that.
+ */
+function seenBy(change: Change, hunk: Hunk): Change | undefined {
+  if (!hits(change.after, { lines: hunk.added }) && !hits(change.before, { lines: hunk.removed })) return undefined;
+  if (!change.headerChanged) return change;
+  const header = hits(change.after && headerSpan(change.after), { lines: hunk.added }) || hits(change.before && headerSpan(change.before), { lines: hunk.removed });
+  return header ? change : { ...change, headerChanged: false };
 }
 
 export interface ReviewOptions extends Selection {
@@ -59,6 +81,7 @@ export async function reviewUnits(repo: string, options: ReviewOptions): Promise
   const units: Unit[] = [];
   for (const patch of patches) {
     const ofFile = changes.filter((change) => change.file === patch.file);
+    const movedAway = changes.filter((change) => change.oldFile === patch.file && change.file !== patch.file);
     if (patch.binary || patch.hunks.length === 0) {
       const what = noHunkNote(patch);
       const rows = [{ text: what }];
@@ -67,9 +90,16 @@ export async function reviewUnits(repo: string, options: ReviewOptions): Promise
       continue;
     }
     for (const hunk of patch.hunks) {
-      const touched = ofFile.filter((change) => overlaps(change, hunk));
+      const here: Change[] = [];
+      for (const change of ofFile) {
+        const seen = seenBy(change, hunk);
+        if (seen) here.push(seen);
+      }
+      const touched = [...here];
+      // An entity moved to another file left from this one: its removal here is named by its old path.
+      for (const change of movedAway) if (hits(change.before, { lines: hunk.removed })) touched.push({ ...change, path: change.oldPath ?? change.path });
       const tiered = tierOf({ file: patch.file, changes: touched }, options);
-      units.push(unitOf({ file: patch.file, rows: hunk.rows, entities: entityNames(touched), spans: spansOf(touched), ...tiered }));
+      units.push(unitOf({ file: patch.file, rows: hunk.rows, entities: entityNames(touched), spans: spansOf(here), ...tiered }));
     }
   }
   return units;

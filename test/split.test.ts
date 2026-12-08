@@ -524,3 +524,41 @@ test("split review --tiers: a long note on one tier does not shrink the other ti
   assert.deepEqual(result.chunks.map((chunk) => chunk.units.map((unit) => [unit.file, unit.part])), [[["src/util.ts", undefined]]]);
   assert.deepEqual(result.warnings, []);
 });
+
+function reviewed(repo: string): [string[], string | undefined, string | undefined][] {
+  const units = report(sarhad(["split", "review", "--max-tokens", "2000", "--json"], repo)).chunks.flatMap((chunk) => chunk.units);
+  units.sort((left, right) => (left.lines?.[0] ?? 0) - (right.lines?.[0] ?? 0));
+  return units.map((unit) => [unit.entities, unit.tier, unit.why]);
+}
+
+test("split review: an entity only a hunk's context lines show does not name or tier it", () => {
+  const body = Array.from({ length: 12 }, (_, index) => `  const v${index} = ${index};`).join("\n");
+  const repo = repoWith({ "x.ts": `export function a(x: number) {\n${body}\n  return x;\n}\nfunction b() {\n  return 1;\n}\n` });
+  write(repo, { "x.ts": `export function a(x: string) {\n${body}\n  return x;\n}\nfunction b() {\n  return 2;\n}\n` });
+  assert.deepEqual(reviewed(repo), [[["a"], "high", "a: exported, declaration changed"], [["b"], "mid", "code changed"]]);
+});
+
+test("split review: a hunk in the body of a function whose declaration also changed is not high", () => {
+  const body = Array.from({ length: 10 }, (_, index) => `  const v${index} = a + ${index};`).join("\n");
+  const repo = repoWith({ "f.ts": `export function f(a: number): number {\n${body}\n  return a;\n}\n` });
+  const edited = body.replace("a + 9", "a * 9");
+  write(repo, { "f.ts": `export function f(a: number, b: number): number {\n${edited}\n  return a;\n}\n` });
+  assert.deepEqual(reviewed(repo), [[["f"], "high", "f: exported, declaration changed"], [["f"], "mid", "code changed"]]);
+});
+
+test("split review: the hunk that removes a moved entity from its old file is named by it and high", () => {
+  const repo = repoWith({ "del.ts": "export function gone(a: number) {\n  return a * 7;\n}\n", "keep.ts": "export function stay() {\n  return 1;\n}\n" });
+  git(repo, ["rm", "-q", "del.ts"]);
+  write(repo, { "keep.ts": "export function stay() {\n  return 1;\n}\nexport function gone(a: number) {\n  return a * 7;\n}\n" });
+  const units = report(sarhad(["split", "review", "--max-tokens", "2000", "--json"], repo)).chunks.flatMap((chunk) => chunk.units);
+  assert.deepEqual(units.map((unit) => [unit.file, unit.entities, unit.tier, unit.why]), [
+    ["del.ts", ["gone"], "high", "gone: exported, moved"],
+    ["keep.ts", ["gone"], "high", "gone: exported, moved"],
+  ]);
+});
+
+test("split review: removing only the final newline names the entity on the last line", () => {
+  const repo = repoWith({ "m.ts": "export function f(): number {\n  return 1;\n}\n\nexport const last = 42;\n" });
+  write(repo, { "m.ts": "export function f(): number {\n  return 1;\n}\n\nexport const last = 42;" });
+  assert.deepEqual(reviewed(repo), [[["last"], "low", "formatting or comments only"]]);
+});
