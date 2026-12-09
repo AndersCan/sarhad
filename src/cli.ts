@@ -6,7 +6,7 @@
 // sarhad --help | --version
 import { claims, inAnyScope, parseScopes, readScopeFiles } from "./scopes.ts";
 import { type Command, HELP, parseArgs } from "./args.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -180,6 +180,105 @@ function linkNodeModules(checkouts: Checkouts): void {
   }
 }
 
+interface CommitSnapshot {
+  repo: string;
+  commit: string;
+  plugins: Plugin[];
+}
+
+/** The plugins' snapshots of a commit, from a checkout of it, with paths relative to `repo` as start writes them. */
+async function snapshotOfCommit(at: CommitSnapshot): Promise<Snapshot[]> {
+  const prefix = git(at.repo, ["rev-parse", "--show-prefix"]);
+  const worktree = mkdtempSync(join(tmpdir(), "swarm-base-"));
+  try {
+    git(at.repo, ["worktree", "add", "--detach", "-q", worktree, at.commit]);
+    try {
+      linkNodeModules({ repo: at.repo, worktree });
+      // Snapshot the same subdirectory of the commit that `repo` is, so paths line up; absent there means an empty base.
+      if (existsSync(join(worktree, prefix))) return await snapshotAll(join(worktree, prefix), at.plugins);
+      return at.plugins.map((p): Snapshot => ({ plugin: p.id, api: [], diags: [], ms: 0 }));
+    } finally { git(at.repo, ["worktree", "remove", "--force", worktree]); }
+  } finally { rmSync(worktree, { recursive: true, force: true }); }
+}
+
+interface IsAncestorOptions {
+  older: string;
+  newer: string;
+}
+
+function isAncestor(repo: string, options: IsAncestorOptions): boolean {
+  return spawnSync("git", ["-C", repo, "merge-base", "--is-ancestor", options.older, options.newer]).status === 0;
+}
+
+interface Rebase {
+  onto: string;
+  repo: string;
+}
+
+/**
+ * After the agents' commits were rebased onto `onto`, the base moves there, so the commits it brings in are not
+ * reported as the agents' work. The scopes stay as start recorded them; a re-run start would instead take the
+ * agents' own commits as the base and report clean whatever they did.
+ */
+async function rebase(cmd: Rebase): Promise<number> {
+  const repo = preflight(cmd.repo);
+  const state = stateDir(repo);
+  const baseFile = join(state, "base");
+  if (!existsSync(baseFile)) {
+    console.error(`sarhad: no base for ${repo}; run 'sarhad start ${repo}' first`);
+    return 2;
+  }
+  const base = readFileSync(baseFile, "utf8").trim();
+  const baseShort = base.slice(0, 12);
+  const recordedScopes = join(state, "cache", base, "scopes.json");
+  if (!existsSync(recordedScopes)) {
+    console.error(`sarhad: no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again`);
+    return 2;
+  }
+  // Edits left uncommitted at start live only in the snapshot commit, which no rebase carries along.
+  if (git(repo, ["log", "-1", "--format=%s", base]) === SNAPSHOT_MESSAGE) {
+    console.error(`sarhad: base ${baseShort} holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check ${repo}' before rebasing`);
+    return 2;
+  }
+  const resolved = spawnSync("git", ["-C", repo, "rev-parse", "--verify", "-q", `${cmd.onto}^{commit}`], { encoding: "utf8" });
+  if (resolved.status !== 0) {
+    console.error(`sarhad: ${cmd.onto} names no commit`);
+    return 2;
+  }
+  const onto = resolved.stdout.trim();
+  const ontoShort = onto.slice(0, 12);
+  // Forward only: a base moved back, or sideways, would report the commits between as the agents' work, or hide them.
+  if (!isAncestor(repo, { older: base, newer: onto })) {
+    console.error(`sarhad: ${cmd.onto} (${ontoShort}) does not hold base ${baseShort}; the base only moves forward, onto the commit the branch was rebased onto`);
+    return 2;
+  }
+  if (!isAncestor(repo, { older: onto, newer: "HEAD" })) {
+    console.error(`sarhad: HEAD is not on ${cmd.onto} (${ontoShort}); run 'git rebase ${cmd.onto}' first`);
+    return 2;
+  }
+  if (onto === base) {
+    console.log(`base ${baseShort} is already ${cmd.onto}; nothing to move`);
+    return 0;
+  }
+  const cacheDir = join(state, "cache", onto);
+  mkdirSync(cacheDir, { recursive: true });
+  const plugins = PLUGINS.filter((p) => p.applies(repo));
+  // One snapshot per plugin, in the order the plugins were given.
+  const snapshots = await snapshotOfCommit({ repo, commit: onto, plugins });
+  for (const [index, plugin] of plugins.entries()) {
+    const snapshot = snapshots[index];
+    writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(snapshot));
+    console.log(`${plugin.id}: new base has ${snapshot.diags.length} errors, ${snapshot.api.length} public declarations (${snapshot.ms} ms)`);
+  }
+  // The first record wins over any start run at the new base, so moving the base never widens a scope.
+  const ontoScopes = join(cacheDir, "scopes.json");
+  if (!existsSync(ontoScopes)) copyFileSync(recordedScopes, ontoScopes);
+  writeFileSync(baseFile, onto + "\n");
+  const brought = git(repo, ["rev-list", "--count", `${base}..${onto}`]);
+  console.log(`base moved ${baseShort} -> ${ontoShort} (${brought} commits brought in), scopes kept from ${baseShort}; run 'sarhad check ${repo}'`);
+  return 0;
+}
+
 async function check(input: string, asJson: boolean): Promise<number> {
   const repo = preflight(input);
   const state = stateDir(repo);
@@ -220,18 +319,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const nowSnaps = (await snapshotAll(repo, plugins)).map(rootRel);
   if (missing.length) {
     console.error(`WARN no cached base for ${baseShort}; rebuilding it from git, without untracked or ignored files. Run 'sarhad start' before the edits for an exact base`);
-    const wt = mkdtempSync(join(tmpdir(), "swarm-base-"));
-    try {
-      git(repo, ["worktree", "add", "--detach", "-q", wt, base]);
-      try {
-        linkNodeModules({ repo, worktree: wt });
-        // Snapshot the same subdirectory of the base tree that `repo` is, so paths line up; absent there means an empty base.
-        const missingSnaps = existsSync(join(wt, prefix))
-          ? await snapshotAll(join(wt, prefix), missing)
-          : missing.map((p): Snapshot => ({ plugin: p.id, api: [], diags: [], ms: 0 }));
-        for (const snap of missingSnaps) baseSnaps.push(rootRel(snap));
-      } finally { git(repo, ["worktree", "remove", "--force", wt]); }
-    } finally { rmSync(wt, { recursive: true, force: true }); }
+    for (const snap of await snapshotOfCommit({ repo, commit: base, plugins: missing })) baseSnaps.push(rootRel(snap));
   }
 
   type ApiChange = { plugin: string; file: string; path: string; before?: string; after?: string };
@@ -363,6 +451,7 @@ function run(cmd: Command): Promise<number> {
   if (cmd.kind === "help") { process.stdout.write(HELP); return Promise.resolve(0); }
   if (cmd.kind === "version") { console.log(`sarhad ${version()}`); return Promise.resolve(0); }
   if (cmd.kind === "start") return start(cmd.repo);
+  if (cmd.kind === "rebase") return rebase(cmd);
   if (cmd.kind === "scopes") return Promise.resolve(scopesCommand(cmd));
   if (cmd.kind === "split") return splitCommand(cmd);
   return check(cmd.repo, cmd.json);
