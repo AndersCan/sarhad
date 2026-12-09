@@ -1,7 +1,8 @@
 // One entry per language: grammar, definitions query, and what "exported" means.
 // A new language is one entry here plus a .scm file; no other code changes.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import type { Node } from "web-tree-sitter";
@@ -14,6 +15,13 @@ function grammar(specifier: string): string {
   return existsSync(bundled) ? bundled : req.resolve(specifier);
 }
 const queryText = (name: string) => readFileSync(new URL(`../queries/${name}.scm`, import.meta.url), "utf8");
+/** Digest of every query file. A base snapshot cached under another revision holds entities this one would not produce. */
+export const QUERY_REVISION: string = (() => {
+  const dir = new URL("../queries/", import.meta.url);
+  const hash = createHash("sha256");
+  for (const name of readdirSync(dir).sort()) hash.update(name).update("\0").update(readFileSync(new URL(name, dir)));
+  return hash.digest("hex").slice(0, 12);
+})();
 
 export type LangSpec = {
   id: string;
