@@ -4,7 +4,7 @@
 // sarhad scopes [repo] [--json] check scopes against each other; exit 1 on an ERROR
 // sarhad split <mode> [repo] --max-tokens <n>  cut a review, conflicts or an implementation into chunks
 // sarhad --help | --version
-import { claims, inAnyScope, parseScopes, readScopeFiles } from "./scopes.ts";
+import { claims, inAnyScope, parseScopes, readScopeFiles, type Scope } from "./scopes.ts";
 import { type Command, HELP, parseArgs } from "./args.ts";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -119,6 +119,16 @@ function recordScopes(options: ScopeRecord): void {
   renameSync(temporary, scopesFile);
 }
 
+/** The scopes as written; `unreadable` when scope files exist but do not read or parse. */
+function scopesAsWritten(repo: string): { scopes: Scope[] } | { unreadable: string } {
+  try {
+    const parsed = parseScopes(readScopeFiles(repo));
+    return parsed.ok ? { scopes: parsed.scopes } : { unreadable: parsed.message };
+  } catch (error: unknown) {
+    return { unreadable: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 async function start(input: string): Promise<number> {
   const repo = preflight(input);
   /** A planning bug is cheapest to fix now; start still records the base, so it fails on neither one nor an unreadable scope file. */
@@ -151,6 +161,29 @@ async function start(input: string): Promise<number> {
     const editsPending = base !== head && git(repo, ["rev-parse", `${base}^{tree}`]) !== git(repo, ["rev-parse", `${previous}^{tree}`]);
     if (headUnmoved && editsPending) {
       console.error(`working tree changed since base ${previousShort}; run 'sarhad check ${repo}', then commit or discard the changes before 'sarhad start' again`);
+      return 2;
+    }
+  }
+  // Pending edits outside every scope would be folded into the base unchecked: refuse, so they are committed or scoped first.
+  const tip = git(repo, ["rev-parse", "HEAD"]);
+  const hasPendingEdits = base !== tip;
+  const written = hasPendingEdits ? scopesAsWritten(repo) : { scopes: [] };
+  if ("unreadable" in written) {
+    console.error(`uncommitted edits cannot be checked: the scopes do not read (${written.unreadable}); fix them, or commit or discard the edits, then run 'sarhad start ${repo}' again`);
+    return 2;
+  }
+  const scopes = written.scopes;
+  if (scopes.length > 0) {
+    const outside = new Set<string>();
+    for (const change of fileChanges(repo, "HEAD")) {
+      for (const file of [change.file, change.oldFile]) {
+        if (file !== undefined && !inAnyScope(file, scopes)) outside.add(file);
+      }
+    }
+    if (outside.size > 0) {
+      const sorted = [...outside].sort();
+      const listed = sorted.join(", ");
+      console.error(`uncommitted edits outside every scope: ${listed}; commit or discard them, or add them to a scope, then run 'sarhad start ${repo}' again`);
       return 2;
     }
   }

@@ -1,6 +1,6 @@
 // One test per hand-tested edge case: a real git repo in a temp dir, `start`, an edit, `check --json`.
 import { after, test } from "node:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git as gitIn, snapshotCommit, stateDir } from "./git.ts";
 import { QUERY_REVISION } from "./lang.ts";
@@ -353,7 +353,7 @@ test("start run again over pending edits, with HEAD unmoved, exits 2 and the edi
 });
 
 test("start run again over pending edits, when the recorded base is itself a snapshot, exits 2", () => {
-  const dir = init({ g: "src/a.ts: any\n" });
+  const dir = init({ g: "src/a.ts: any\nsrc/b.ts: any\n" });
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
   assert.equal(cli(["start", dir]).status, 0);
   edit(dir, { file: "src/b.ts", before: "= 2", after: "= 3" });
@@ -363,7 +363,7 @@ test("start run again over pending edits, when the recorded base is itself a sna
 });
 
 test("start run again with the recorded base pruned exits 2 and keeps the base file", () => {
-  const dir = init({ g: "src/a.ts: any\n" });
+  const dir = init({ g: "src/a.ts: any\nsrc/b.ts: any\n" });
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
   assert.equal(cli(["start", dir]).status, 0);
   const gitDir = spawnSync("git", ["-C", dir, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).stdout.trim();
@@ -380,7 +380,7 @@ test("start run again with the recorded base pruned exits 2 and keeps the base f
 });
 
 test("start run again after the pending edits are discarded exits 0: the recorded base is a snapshot, not the tree", () => {
-  const dir = init({ g: "src/a.ts: any\n" });
+  const dir = init({ g: "src/a.ts: any\nsrc/b.ts: any\n" });
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
   assert.equal(cli(["start", dir]).status, 0);
   edit(dir, { file: "src/b.ts", before: "= 2", after: "= 1" });
@@ -404,7 +404,7 @@ function git(options: GitCall): string {
 }
 
 test("same dirty tree under another author: the second start records the same base", () => {
-  const dir = init({ g: "src/a.ts: any\n" });
+  const dir = init({ g: "src/a.ts: any\nsrc/b.ts: any\n" });
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
   assert.equal(cli(["start", dir]).status, 0);
   const gitDir = git({ dir, args: ["rev-parse", "--absolute-git-dir"] });
@@ -417,7 +417,7 @@ test("same dirty tree under another author: the second start records the same ba
 });
 
 test("base recorded before the pinned identity: start on the same dirty tree still works", () => {
-  const dir = init({ g: "src/a.ts: any\n" });
+  const dir = init({ g: "src/a.ts: any\nsrc/b.ts: any\n" });
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
   const gitDir = git({ dir, args: ["rev-parse", "--absolute-git-dir"] });
   // The snapshot an older sarhad wrote: same tree, author and committer from the git config.
@@ -433,7 +433,7 @@ test("base recorded before the pinned identity: start on the same dirty tree sti
 });
 
 test("dirty tree with no user.name or user.email anywhere: start still succeeds", () => {
-  const dir = init({ g: "src/a.ts: any\n" });
+  const dir = init({ g: "src/a.ts: any\nsrc/b.ts: any\n" });
   git({ dir, args: ["config", "--unset", "user.name"] });
   git({ dir, args: ["config", "--unset", "user.email"] });
   const home = mkdtempSync(join(tmpdir(), "sarhad-home-"));
@@ -455,13 +455,84 @@ test("start run again after a commit re-baselines: the committed edit is no long
 });
 
 test("start run again after a commit, with other edits still pending, re-baselines and exits 0", () => {
-  const dir = repo({ g: "src/a.ts: any\n" });
+  const dir = repo({ g: "src/a.ts: any\nsrc/b.ts: any\n" });
   assert.equal(cli(["start", dir]).status, 0);
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
   write(dir, { "NOTES.md": "moved\n" });
   for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
   assert.equal(cli(["start", dir]).status, 0);
   check(dir).exitIs(0);
+});
+
+test("start over an edit outside every scope, after an unrelated commit, exits 2 and the base file is unchanged; check still CREEP", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  const baseFile = join(git({ dir, args: ["rev-parse", "--absolute-git-dir"] }), "sarhad", "base");
+  const before = readFileSync(baseFile, "utf8");
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  write(dir, { "NOTES.md": "moved\n" });
+  for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2, restarted.stderr);
+  assert.match(restarted.stderr, /^uncommitted edits outside every scope: src\/b\.ts; commit or discard them, or add them to a scope, then run 'sarhad start .+' again$/m);
+  assert.equal(readFileSync(baseFile, "utf8"), before);
+  const checked = check(dir);
+  assert.equal(checked.row("src/b.ts::x").creep, true);
+  checked.exitIs(1);
+});
+
+test("start over a file renamed outside every scope exits 2 and names both paths", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  assert.equal(spawnSync("mv", [join(dir, "src/b.ts"), join(dir, "src/stray.ts")]).status, 0);
+  write(dir, { "NOTES.md": "moved\n" });
+  for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2, restarted.stderr);
+  assert.match(restarted.stderr, /^uncommitted edits outside every scope: src\/b\.ts, src\/stray\.ts; /m);
+});
+
+test("start over an in-scope edit after an unrelated commit exits 0", () => {
+  const dir = repo({ g: "src/a.ts: any\nsrc/b.ts: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  write(dir, { "NOTES.md": "moved\n" });
+  for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  check(dir).exitIs(0);
+});
+
+test("start over an edit with no scopes written exits 0", () => {
+  const dir = init({});
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  assert.equal(cli(["start", dir]).status, 0);
+});
+
+test("start over an out-of-scope edit when a scope file does not parse exits 2 and the base file is unchanged", () => {
+  const dir = repo({ g: "'src/a**/util.ts': any\n" });
+  const baseFile = join(git({ dir, args: ["rev-parse", "--absolute-git-dir"] }), "sarhad", "base");
+  const before = readFileSync(baseFile, "utf8");
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  write(dir, { "NOTES.md": "moved\n" });
+  for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2, restarted.stderr);
+  assert.match(restarted.stderr, /^uncommitted edits cannot be checked: the scopes do not read \(scope glob "src\/a\*\*\/util\.ts" .*\); fix them, or commit or discard the edits, then run 'sarhad start .+' again$/m);
+  assert.equal(readFileSync(baseFile, "utf8"), before);
+});
+
+test("start over an out-of-scope edit when a scope file cannot be read exits 2", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  mkdirSync(join(dir, ".scopes", "unreadable.yaml"));
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  write(dir, { "NOTES.md": "moved\n" });
+  for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2, restarted.stderr);
+  assert.match(restarted.stderr, /^uncommitted edits cannot be checked: the scopes do not read \(/m);
+});
+
+test("start on a clean tree with a scope file that does not parse exits 0 and records the base", () => {
+  const dir = init({ g: "'src/a**/util.ts': any\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  assert.ok(existsSync(join(git({ dir, args: ["rev-parse", "--absolute-git-dir"] }), "sarhad", "base")));
 });
 
 test("repo given as a subdirectory: start and check read its files by repo-root path, not doubled", () => {

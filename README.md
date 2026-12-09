@@ -54,6 +54,8 @@ untracked files included, without touching HEAD, the index or the stash. Since t
 is the base at that moment, it runs the language plugins in place and caches their result
 in `.git/sarhad/`, so `check` only compiles the current tree.
 
+`start` refuses (exit 2) when the tree has uncommitted edits to files no scope covers, since they would be folded into the base unchecked. Commit or discard them, or add them to a scope, then run `start` again. With no scopes written, or only in-scope edits pending, `start` runs as before.
+
 ## Rebase
 
 When the branch moves onto a newer upstream mid-swarm (`git rebase main`), the base
