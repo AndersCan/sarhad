@@ -1,6 +1,7 @@
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs, USAGE } from "../src/args.ts";
 import assert from "node:assert/strict";
+import { split } from "../src/split/command.ts";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -184,4 +185,10 @@ test("split callers: two cases of a suite whose title holds :: share one scope n
   for (const name of yamls) cpSync(join(out, name), join(repo, ".scopes", name));
   const scopes = sarhad(["scopes", "."], { cwd: repo });
   assert.equal(scopes.status, 0, scopes.stdout + scopes.stderr);
+});
+
+test("split callers without a symbol is a usage error, not a crash", async () => {
+  const repo = repoWith(FILES);
+  const outcome = await split({ mode: "callers", repo: ".", maxTokens: 4000, json: false, paths: [] }, { repo });
+  assert.deepEqual(outcome, { exit: 2, stderr: "split callers needs --symbol <file>::<name>" });
 });
