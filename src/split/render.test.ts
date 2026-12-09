@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parse } from "yaml";
 import { type Chunk, type Unit, unitOf } from "./pack.ts";
 import {
-  chunkFileName, chunkScope, renderChunk, renderText, scopeYaml, splitEntityWarnings, type SplitResult,
+  chunkFileName, chunkScope, INTRO, renderChunk, renderJson, renderText, scopeYaml, splitEntityWarnings, type SplitResult,
 } from "./render.ts";
 import type { ScopeRule } from "./render.ts";
 import { estimateTokens } from "./tokens.ts";
@@ -210,4 +210,42 @@ test("chunkFileName: pads to two digits", () => {
 test("chunkFileName: widens past 99", () => {
   assert.equal(chunkFileName(chunk(7, []), { count: 150 }), "chunk-007");
   assert.equal(chunkFileName(chunk(100, []), { count: 150 }), "chunk-100");
+});
+
+function callersChunk(): Chunk {
+  const rows = [{ text: "  export function status(): string {", line: 5 }, { text: '>   return git(["status"]);', line: 6 }, { text: "  }", line: 7 }];
+  return chunk(1, [{ file: "src/app.ts", rows, tokens: 40, entities: ["status"] }, { file: "src/app.ts", rows: [{ text: '> import { git } from "./git.ts";', line: 1 }], tokens: 20, entities: ["<top-level>"] }]);
+}
+
+test("renderChunk callers: the symbol line and a scope of exactly the chunk's entities follow the intro", () => {
+  const callers = callersChunk();
+  const text = renderChunk(callers, { result: resultOf([callers], { mode: "callers", symbol: "src/git.ts::git" }) });
+  assert.equal(text, [
+    "# Chunk 1 of 1, ~60 tokens", "", INTRO.callers, "", "Symbol: src/git.ts::git", "", "Scope:", "", "```yaml", "src/app.ts: { edit: [status] }", "```",
+    "", "## src/app.ts:5-7: status", "", "```", "  export function status(): string {", '>   return git(["status"]);', "  }", "```",
+    "", "## src/app.ts:1: <top-level>", "", "```", '> import { git } from "./git.ts";', "```", "",
+  ].join("\n"));
+});
+
+test("renderJson callers: the report names the symbol, and each chunk carries its scope", () => {
+  const callers = callersChunk();
+  const report = JSON.parse(renderJson(resultOf([callers], { mode: "callers", symbol: "src/git.ts::git" }), {}));
+  assert.deepEqual(report, {
+    mode: "callers", maxTokens: 1000, symbol: "src/git.ts::git", totalTokens: 60, warnings: [],
+    chunks: [{
+      id: 1, tokens: 60, scope: { "src/app.ts": { edit: ["status"] } },
+      units: [
+        { file: "src/app.ts", lines: [5, 7], entities: ["status"], tokens: 40 },
+        { file: "src/app.ts", lines: [1, 1], entities: ["<top-level>"], tokens: 20 },
+      ],
+    }],
+  });
+});
+
+test("renderText callers: an empty result says why, --path or no caller", () => {
+  const texts = [renderText(resultOf([], { mode: "callers" })), renderText(resultOf([], { mode: "callers", pathMatchedNone: true }))];
+  assert.deepEqual(texts, [
+    "result: nothing to split (nothing names the symbol outside its definition)\n",
+    "result: nothing to split (--path matched none of the files that name the symbol)\n",
+  ]);
 });

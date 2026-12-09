@@ -60,8 +60,8 @@ test("parseArgs: split takes a mode, a repo and its options", () => {
 
 test("parseArgs: split refuses what it cannot run", () => {
   const refused = (argv: string[], message: string) => assert.deepEqual(parseArgs(argv), { ok: false, error: { message, usage: USAGE.split } });
-  refused(["split", "--max-tokens", "9"], "split needs a mode: review, conflict or implement");
-  refused(["split", "merge", "--max-tokens", "9"], 'unknown split mode "merge" (use review, conflict or implement)');
+  refused(["split", "--max-tokens", "9"], "split needs a mode: review, conflict, implement or callers");
+  refused(["split", "merge", "--max-tokens", "9"], 'unknown split mode "merge" (use review, conflict, implement or callers)');
   refused(["split", "review"], "split needs --max-tokens <n>");
   refused(["split", "review", "--max-tokens", "1e3"], '--max-tokens must be a positive whole number, not "1e3"');
   refused(["split", "review", "--max-tokens", "0"], '--max-tokens must be a positive whole number, not "0"');

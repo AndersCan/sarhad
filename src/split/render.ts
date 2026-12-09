@@ -1,8 +1,10 @@
 // A split's three outputs: a line per unit, JSON, and one markdown file per chunk to hand an agent.
-import { parse } from "yaml";
 import { type Chunk, fenceFor, lineRange, type Unit } from "./pack.ts";
+import { callerScope } from "../callers/chunks.ts";
+import { MENTION_MARK } from "../callers/units.ts";
+import { parse } from "yaml";
 
-export type SplitMode = "review" | "conflict" | "implement";
+export type SplitMode = "review" | "conflict" | "implement" | "callers";
 
 export type ScopeRule = "any" | { edit: string[]; add?: true };
 
@@ -10,6 +12,8 @@ export interface SplitResult {
   mode: SplitMode;
   maxTokens: number;
   base?: string;
+  /** callers: the `--symbol` value, `<file>::<name>`. */
+  symbol?: string;
   notes: Partial<Record<"high" | "mid" | "low", string>>;
   chunks: Chunk[];
   warnings: string[];
@@ -101,6 +105,18 @@ function scopeIndexOf(chunks: Chunk[]): Map<string, FileScope> {
   return index;
 }
 
+interface ScopeOfOptions {
+  result: SplitResult;
+}
+
+/** What a chunk may change, for the modes that write a scope: implement and callers. */
+export function scopeOf(chunk: Chunk, options: ScopeOfOptions): Record<string, ScopeRule> | undefined {
+  const { result } = options;
+  if (result.mode === "implement") return chunkScope(chunk, { chunks: result.chunks });
+  if (result.mode === "callers") return callerScope(chunk);
+  return undefined;
+}
+
 /** Plain only when YAML reads it back as the same string: `null`, `true`, `~` or `1.5` plain would not be. */
 function yamlScalar(text: string): string {
   return /^[\w./-]+$/.test(text) && !/^[-.]/.test(text) && parse(text) === text ? text : JSON.stringify(text);
@@ -179,6 +195,7 @@ function emptyReason(result: SplitResult): string {
     case "review": return missed ? "--path matched none of the changes since the base" : "no changes since the base";
     case "conflict": return missed ? "--path matched none of the unmerged files" : "no unmerged files";
     case "implement": return missed ? "--path matched no non-empty text file" : "no files selected";
+    case "callers": return missed ? "--path matched none of the files that name the symbol" : "nothing names the symbol outside its definition";
     default: return isNever(result.mode);
   }
 }
@@ -193,23 +210,27 @@ export function chunkFileName(chunk: Chunk, options: { count: number }): string 
 }
 
 export function renderJson(result: SplitResult, options: { files?: Map<number, string> }): string {
-  const chunks = result.chunks.map((chunk) => ({
-    id: chunk.id,
-    ...(chunk.tier ? { tier: chunk.tier } : {}),
-    ...(chunk.tier && result.notes[chunk.tier] ? { note: result.notes[chunk.tier] } : {}),
-    tokens: chunk.tokens,
-    ...(options.files?.has(chunk.id) ? { file: options.files.get(chunk.id) } : {}),
-    ...(result.mode === "implement" ? { scope: chunkScope(chunk, { chunks: result.chunks }) } : {}),
-    units: chunk.units.map((unit) => {
-      const range = lineRange(unit);
-      return {
-        file: unit.file, lines: range ? [range.start, range.end] : undefined, entities: unit.entities, tokens: unit.tokens,
-        ...(unit.tier ? { tier: unit.tier, why: unit.why } : {}),
-        ...(unit.part ? { part: `${unit.part.index}/${unit.part.count}` } : {}),
-      };
-    }),
-  }));
+  const chunks = result.chunks.map((chunk) => {
+    const scope = scopeOf(chunk, { result });
+    return {
+      id: chunk.id,
+      ...(chunk.tier ? { tier: chunk.tier } : {}),
+      ...(chunk.tier && result.notes[chunk.tier] ? { note: result.notes[chunk.tier] } : {}),
+      tokens: chunk.tokens,
+      ...(options.files?.has(chunk.id) ? { file: options.files.get(chunk.id) } : {}),
+      ...(scope ? { scope } : {}),
+      units: chunk.units.map((unit) => {
+        const range = lineRange(unit);
+        return {
+          file: unit.file, lines: range ? [range.start, range.end] : undefined, entities: unit.entities, tokens: unit.tokens,
+          ...(unit.tier ? { tier: unit.tier, why: unit.why } : {}),
+          ...(unit.part ? { part: `${unit.part.index}/${unit.part.count}` } : {}),
+        };
+      }),
+    };
+  });
   const report = { mode: result.mode, maxTokens: result.maxTokens, ...(result.base ? { base: result.base } : {}),
+    ...(result.symbol ? { symbol: result.symbol } : {}),
     totalTokens: totalTokens(result.chunks), chunks, warnings: result.warnings,
     ...(result.pathMatchedNone ? { pathMatchedNone: true } : {}) };
   return `${JSON.stringify(report, undefined, 2)}\n`;
@@ -219,7 +240,13 @@ export const INTRO: Record<SplitMode, string> = {
   review: "Review these diff hunks. Lines start with + (added), - (removed) or a space (context).",
   conflict: "Resolve these merge conflicts in the working tree: keep what both sides meant, then remove every marker.",
   implement: "Change only what the scope below allows; the rest is context.",
+  callers: `Update these call sites of the symbol below. A line starting with "${MENTION_MARK.trim()}" names it; the first two characters of each line are not in the file. Change only what the scope below allows; the rest is context.`,
 };
+
+/** The line a callers chunk names its symbol on. */
+export function symbolLine(symbol: string): string {
+  return `Symbol: ${symbol}`;
+}
 
 /** The markdown file for one chunk: its instructions, then each unit under a heading naming file, lines and entities. */
 export function renderChunk(chunk: Chunk, options: { result: SplitResult }): string {
@@ -229,10 +256,9 @@ export function renderChunk(chunk: Chunk, options: { result: SplitResult }): str
   out.push(`# Chunk ${chunk.id} of ${result.chunks.length}${tier}, ~${chunk.tokens} tokens`, "", INTRO[result.mode]);
   const note = chunk.tier ? result.notes[chunk.tier] : undefined;
   if (note) out.push("", note);
-  if (result.mode === "implement") {
-    const scope = scopeYaml(chunkScope(chunk, { chunks: result.chunks })).trimEnd();
-    out.push("", "Scope:", "", "```yaml", scope, "```");
-  }
+  if (result.symbol) out.push("", symbolLine(result.symbol));
+  const scope = scopeOf(chunk, { result });
+  if (scope) out.push("", "Scope:", "", "```yaml", scopeYaml(scope).trimEnd(), "```");
   const language = result.mode === "review" ? "diff" : "";
   for (const unit of chunk.units) {
     const names = unit.entities.length > 0 ? `: ${unit.entities.join(", ")}` : "";

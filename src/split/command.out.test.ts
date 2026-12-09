@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { once } from "node:events";
 import { parseArgs } from "../args.ts";
+import { split } from "./command.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 
@@ -447,4 +448,87 @@ test("out: a chunk-named link in --out is replaced, not written through", () => 
   assert.equal(readFileSync(join(repo, "notes.md"), "utf8"), "KEEP\n", "the tracked file the link points at is unchanged");
   assert.equal(lstatSync(join(out, "chunk-01.md")).isSymbolicLink(), false, "the link is replaced by a regular chunk file");
   assert.match(readFileSync(join(out, "chunk-01.md"), "utf8"), /f\.ts/);
+});
+
+const CALLERS_FILES = {
+  "src/git.ts": 'export function git(args: string[]): string {\n  return args.join(" ");\n}\n',
+  "src/app.ts": 'import { git } from "./git.ts";\n\nexport function status(): string {\n  return git(["status"]);\n}\n',
+  "src/other.ts": "export const unused = 1;\n",
+};
+
+interface CallersReport {
+  symbol: string;
+  chunks: { tokens: number; units: { file: string; tokens: number }[] }[];
+}
+
+test("callers: the report names the symbol, and both call sites share one chunk within budget", () => {
+  const repo = repoWith(CALLERS_FILES);
+  const run = sarhad(repo, { args: ["split", "callers", "--max-tokens", "2000", "--symbol", "src/git.ts::git", "--json"] });
+  assert.equal(run.status, 0, run.stderr);
+  const report: CallersReport = JSON.parse(run.stdout);
+  assert.equal(report.symbol, "src/git.ts::git");
+  assert.equal(report.chunks.length, 1, "two units under the budget make one chunk");
+  assert.deepEqual(
+    report.chunks[0].units.map((unit) => unit.tokens),
+    [71, 76],
+    "each unit carries its scope line's cost",
+  );
+});
+
+test("callers: without --symbol, and with one that names no entity of its file, the run is refused", () => {
+  const repo = repoWith(CALLERS_FILES);
+  const noSymbol = sarhad(repo, { args: ["split", "callers", "--max-tokens", "2000"] });
+  assert.equal(noSymbol.status, 2, noSymbol.stderr);
+  assert.match(noSymbol.stderr, /split callers needs --symbol <file>::<name>/);
+
+  const unknown = sarhad(repo, { args: ["split", "callers", "--max-tokens", "2000", "--symbol", "src/git.ts::nope"] });
+  assert.equal(unknown.status, 2, unknown.stderr);
+  assert.match(unknown.stderr, /--symbol src\/git\.ts::nope: src\/git\.ts has no top-level nope/);
+});
+
+test("callers: a symbol that nothing names, or no call site under --path, is not a --path miss unless a call site exists", () => {
+  const repo = repoWith(CALLERS_FILES);
+  const unused = sarhad(repo, { args: ["split", "callers", "--max-tokens", "2000", "--symbol", "src/other.ts::unused", "--path", "src/**", "--json"] });
+  assert.equal(unused.status, 0, unused.stderr);
+  assert.doesNotMatch(unused.stdout, /pathMatchedNone/);
+
+  const missed = sarhad(repo, { args: ["split", "callers", "--max-tokens", "2000", "--symbol", "src/git.ts::git", "--path", "nomatch/**", "--json"] });
+  assert.equal(missed.status, 0, missed.stderr);
+  assert.match(missed.stdout, /"pathMatchedNone": true/);
+});
+
+test("implement: a repository with nothing to split and no --path is not reported as a --path miss", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n" });
+  const run = sarhad(repo, { args: ["split", "implement", "--max-tokens", "2000", "--json"] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stdout, /pathMatchedNone/);
+});
+
+test("conflict: a repository with no unmerged files has nothing to split", () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n" });
+  const run = sarhad(repo, { args: ["split", "conflict", "--max-tokens", "500"] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /nothing to split \(no unmerged files\)/);
+});
+
+test("callers: the split function refuses a run without --symbol, with the usage message", async () => {
+  const repo = repoWith(CALLERS_FILES);
+  const outcome = await split({ mode: "callers", repo, maxTokens: 2000, json: false, paths: [] }, { repo });
+  assert.deepEqual(outcome, { exit: 2, stderr: "split callers needs --symbol <file>::<name>" });
+});
+
+test("callers: at 160 tokens the two call sites split into two chunks, and the total counts both", () => {
+  const repo = repoWith(CALLERS_FILES);
+  const run = sarhad(repo, { args: ["split", "callers", "--max-tokens", "160", "--symbol", "src/git.ts::git", "--json"] });
+  assert.equal(run.status, 0, run.stderr);
+  const report: CallersReport & { totalTokens: number } = JSON.parse(run.stdout);
+  assert.deepEqual(report.chunks.map((chunk) => chunk.units.length), [1, 1]);
+  assert.equal(report.totalTokens, 318);
+});
+
+test("implement: a repository with no code to split and no --path is not a --path miss", () => {
+  const repo = repoWith({ "notes.txt": "just notes\n" });
+  const run = sarhad(repo, { args: ["split", "implement", "--max-tokens", "2000", "--json"] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stdout, /pathMatchedNone/);
 });

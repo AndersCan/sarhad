@@ -1,13 +1,16 @@
 // `sarhad split`: cut a review, a merge's conflicts or an implementation into chunks that each fit a token budget.
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CHUNK_OVERHEAD, type Chunk, pack, type Unit } from "./pack.ts";
-import { chunkFileName, chunkScope, INTRO, renderChunk, scopeYaml, renderJson, renderText, type SplitMode, type SplitResult, splitEntityWarnings } from "./render.ts";
+import { chunkFileName, INTRO, renderChunk, renderJson, renderText, scopeOf, scopeYaml, splitEntityWarnings, type SplitMode, type SplitResult, symbolLine } from "./render.ts";
 import { conflictUnits, implementUnits, reviewUnits } from "./sources.ts";
 import { EMPTY_POLICY, parseTierPolicy, TIERS, type TierPolicy } from "./tiers.ts";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { callerUnits } from "../callers/units.ts";
 import { estimateTokens } from "./tokens.ts";
 import { git } from "../git.ts";
 import { globRe } from "../scopes.ts";
+import { packCallers } from "../callers/chunks.ts";
+import type { SymbolRef } from "../callers/symbol.ts";
 
 export interface SplitCommand {
   mode: SplitMode;
@@ -18,6 +21,8 @@ export interface SplitCommand {
   tiers?: string;
   paths: string[];
   out?: string;
+  /** callers: the entity whose call sites are split. */
+  symbol?: SymbolRef;
 }
 
 /** Exit code and what to print; a usage problem is a message for stderr and exit 2. */
@@ -45,24 +50,52 @@ function loadPolicy(file: string | undefined): { ok: true; policy: TierPolicy } 
   return parseTierPolicy(text, { fileName: file });
 }
 
-/** The units' share of the budget: what is left after the chunk's title and instructions, before any tier note. */
-function unitBudget(command: SplitCommand): number {
-  return command.maxTokens - CHUNK_OVERHEAD - estimateTokens(INTRO[command.mode]);
+/** `--symbol` as written: `<file>::<name>`. */
+function symbolText(symbol: SymbolRef): string {
+  return `${symbol.file}::${symbol.name}`;
 }
 
-/** An implement unit also costs its line in the chunk's scope, quotes included. */
+/** The units' share of the budget: what is left after the chunk's title and instructions (callers: and its symbol line), before any tier note. */
+function unitBudget(command: SplitCommand): number {
+  const symbol = command.symbol ? estimateTokens(`\n${symbolLine(symbolText(command.symbol))}`) : 0;
+  return command.maxTokens - CHUNK_OVERHEAD - estimateTokens(INTRO[command.mode]) - symbol;
+}
+
+/** An implement or callers unit also costs its line in the chunk's scope, quotes included. */
 function withScopeCost(units: Unit[]): Unit[] {
   return units.map((unit) => ({ ...unit, tokens: unit.tokens + estimateTokens(scopeYaml({ [unit.file]: { edit: unit.entities } })) }));
 }
 
-async function unitsFor(command: SplitCommand, options: { repo: string; patterns: RegExp[]; policy: TierPolicy; base?: string }): Promise<Unit[]> {
+/** A mode's units, or why it cannot find them (callers: a `--symbol` that names nothing). */
+type Found = { ok: true; units: Unit[] } | { ok: false; message: string };
+
+interface UnitsForOptions {
+  repo: string;
+  patterns: RegExp[];
+  policy: TierPolicy;
+  base?: string;
+}
+
+async function unitsFor(command: SplitCommand, options: UnitsForOptions): Promise<Found> {
   const { repo, patterns, policy, base } = options;
   switch (command.mode) {
-    case "review": return reviewUnits(repo, { patterns, policy, base: base ?? "HEAD" });
-    case "conflict": return conflictUnits(repo, { patterns });
-    case "implement": return withScopeCost(await implementUnits(repo, { patterns }));
+    case "review": return { ok: true, units: await reviewUnits(repo, { patterns, policy, base: base ?? "HEAD" }) };
+    case "conflict": return { ok: true, units: await conflictUnits(repo, { patterns }) };
+    case "implement": return { ok: true, units: withScopeCost(await implementUnits(repo, { patterns })) };
+    case "callers": return callersFound(command, { repo, patterns });
     default: return isNever(command.mode);
   }
+}
+
+interface CallersFoundOptions {
+  repo: string;
+  patterns: RegExp[];
+}
+
+async function callersFound(command: SplitCommand, options: CallersFoundOptions): Promise<Found> {
+  if (command.symbol === undefined) return { ok: false, message: "split callers needs --symbol <file>::<name>" };
+  const found = await callerUnits(options.repo, { symbol: command.symbol, patterns: options.patterns });
+  return found.ok ? { ok: true, units: withScopeCost(found.units) } : found;
 }
 
 function isNever(value: never): never {
@@ -163,15 +196,23 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const tracked = command.out === undefined ? new Set<string>() : trackedFilesOf(repo);
   const outTracked = command.out === undefined ? new Set<string>() : trackedFilesAt(command.out);
   const kept = notChunkFileOf(repo, { out: command.out, tracked });
-  async function found(patterns: RegExp[]): Promise<Unit[]> {
-    return (await unitsFor(command, { repo, patterns, policy, base })).filter((unit) => kept(unit.file));
+  async function found(patterns: RegExp[]): Promise<Found> {
+    const all = await unitsFor(command, { repo, patterns, policy, base });
+    return all.ok ? { ok: true, units: all.units.filter((unit) => kept(unit.file)) } : all;
   }
-  const units = await found(paths.patterns);
+  const selected = await found(paths.patterns);
+  if (!selected.ok) return { exit: 2, stderr: selected.message };
+  const { units } = selected;
+  async function foundWithoutPaths(): Promise<boolean> {
+    const all = await found([]);
+    return all.ok && all.units.length > 0;
+  }
   // implement with --path reads every file, so finding nothing means --path matched no file it could split.
-  const pathMatchedNone = units.length === 0 && paths.patterns.length > 0 && (command.mode === "implement" || (await found([])).length > 0);
-  const chunks = pack(units, { budget, notes: noteTokens });
+  const pathMatchedNone = units.length === 0 && paths.patterns.length > 0 && (command.mode === "implement" || (await foundWithoutPaths()));
+  const chunks = command.mode === "callers" ? packCallers(units, { budget }) : pack(units, { budget, notes: noteTokens });
   const notes = Object.fromEntries(TIERS.flatMap((tier) => (policy[tier].note ? [[tier, policy[tier].note]] : [])));
   const draft: SplitResult = { mode: command.mode, maxTokens: command.maxTokens, ...(base ? { base } : {}), notes, chunks, warnings: [] };
+  if (command.symbol) draft.symbol = symbolText(command.symbol);
   if (pathMatchedNone) draft.pathMatchedNone = pathMatchedNone;
   const measured = chunks.map((chunk) => measure(chunk, { result: draft }));
   const result: SplitResult = { ...draft, chunks: measured, warnings: warningsOf(measured, { maxTokens: command.maxTokens }) };
@@ -244,7 +285,7 @@ function trackedWriteOf(result: SplitResult, options: TrackedWriteOptions): stri
   const directory = realpathOf(resolve(options.out));
   for (const chunk of result.chunks) {
     const name = chunkFileName(chunk, { count: result.chunks.length });
-    const written = result.mode === "implement" ? [`${name}.md`, `${name}.yaml`] : [`${name}.md`];
+    const written = scopeOf(chunk, { result }) ? [`${name}.md`, `${name}.yaml`] : [`${name}.md`];
     const clash = written.find((file) => options.tracked.has(join(directory, file)));
     if (clash) return clash;
   }
@@ -256,7 +297,7 @@ interface WriteOptions {
   out: string;
 }
 
-/** Removes the chunk files of a run before, then writes chunk-NN.md (and, for implement, chunk-NN.yaml, a .scopes file) per chunk; returns their paths by chunk id. */
+/** Removes the chunk files of a run before, then writes chunk-NN.md (and, for implement and callers, chunk-NN.yaml, a .scopes file) per chunk; returns their paths by chunk id. */
 function writeChunks(result: SplitResult, options: WriteOptions): Map<number, string> {
   mkdirSync(resolve(options.out), { recursive: true });
   const directory = realpathSync.native(resolve(options.out));
@@ -274,7 +315,8 @@ function writeChunks(result: SplitResult, options: WriteOptions): Map<number, st
     const name = chunkFileName(chunk, { count: result.chunks.length });
     const path = join(directory, `${name}.md`);
     writeFileSync(path, renderChunk(chunk, { result }));
-    if (result.mode === "implement") writeFileSync(join(directory, `${name}.yaml`), scopeYaml(chunkScope(chunk, { chunks: result.chunks })));
+    const scope = scopeOf(chunk, { result });
+    if (scope) writeFileSync(join(directory, `${name}.yaml`), scopeYaml(scope));
     files.set(chunk.id, path);
   }
   return files;

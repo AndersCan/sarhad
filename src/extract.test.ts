@@ -1,6 +1,6 @@
+import { extract, syntaxTree } from "./entities.ts";
 import assert from "node:assert/strict";
 import { dtsApi } from "./plugins/typescript.ts";
-import { extract } from "./entities.ts";
 import { test } from "node:test";
 
 test(".d.ts: an inline import type with type arguments ends at its own declaration", async () => {
@@ -61,4 +61,9 @@ ${suiteB}`;
   }
   assert.deepEqual(casePaths(before), ["describe A > test works", "describe B > test works"]);
   assert.deepEqual(casePaths(after), ["describe B > test works"]);
+});
+
+test("syntaxTree: parses a file sarhad has a grammar for, and gives nothing for one it has not", async () => {
+  const tree = await syntaxTree("a.ts", { text: "const total = 1;\n" });
+  assert.deepEqual([tree?.rootNode.type, tree?.rootNode.text, await syntaxTree("notes.md", { text: "# total\n" })], ["program", "const total = 1;\n", undefined]);
 });
