@@ -159,6 +159,15 @@ test("without a previous commit (manual run) the version check falls back to gh"
   assert.equal(ghCalls(env.GH_LOG), "release view v0.1.0 --json assets -q .assets[].name");
 });
 
+test("a previous commit missing from the checkout falls back to the gh check", () => {
+  const unknownSha = "0123456789abcdef0123456789abcdef01234567";
+  const { dir, env } = fixture({ release: true, assets: "", version: "0.1.0", before: unknownSha });
+  const result = runStep(steps[checkIndex], { env, cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", exists: "true", skip: "false" });
+  assert.equal(ghCalls(env.GH_LOG), "release view v0.1.0 --json assets -q .assets[].name");
+});
+
 test("publish step creates a new release, or uploads into an existing one", () => {
   const cases = [
     { exists: "false", expected: "release create v0.2.0 sarhad.tgz --target abc123 --generate-notes" },
