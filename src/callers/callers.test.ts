@@ -1,14 +1,14 @@
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { parseArgs, USAGE } from "../src/args.ts";
+import { parseArgs, USAGE } from "../args.ts";
 import assert from "node:assert/strict";
-import { split } from "../src/split/command.ts";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { split } from "../split/command.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 
-const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("../cli.ts", import.meta.url));
 
 interface RunOptions {
   cwd: string;
