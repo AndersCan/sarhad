@@ -1,2 +1,2 @@
 { "compilerOptions": { "strict": true, "target": "es2024", "lib": ["es2024", "esnext.collection"], "module": "nodenext", "noEmit": true,
-  "allowImportingTsExtensions": true, "erasableSyntaxOnly": true, "skipLibCheck": true, "types": ["node"] }, "include": ["src"] }
+  "allowImportingTsExtensions": true, "erasableSyntaxOnly": true, "skipLibCheck": true, "types": ["node"] }, "include": ["src", "test", "scripts"] }
