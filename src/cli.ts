@@ -271,7 +271,8 @@ async function rebase(cmd: Rebase): Promise<number> {
     console.log(`${plugin.id}: new base has ${snapshot.diags.length} errors, ${snapshot.api.length} public declarations (${snapshot.ms} ms)`);
   }
   // The first record wins over any start run at the new base, so moving the base never widens a scope.
-  copyFileSync(recordedScopes, join(cacheDir, "scopes.json"));
+  const ontoScopes = join(cacheDir, "scopes.json");
+  if (!existsSync(ontoScopes)) copyFileSync(recordedScopes, ontoScopes);
   writeFileSync(baseFile, onto + "\n");
   const brought = git(repo, ["rev-list", "--count", `${base}..${onto}`]);
   console.log(`base moved ${baseShort} -> ${ontoShort} (${brought} commits brought in), scopes kept from ${baseShort}; run 'sarhad check ${repo}'`);

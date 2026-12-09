@@ -507,3 +507,62 @@ test("after rebase, a compiler error the upstream commits brought in is the base
   assert.deepEqual(JSON.parse(after.stdout).newErrors, []);
   assert.doesNotMatch(after.stderr, /no cached base/);
 });
+
+test("rebase refuses a base whose scopes were not recorded, and keeps the base", () => {
+  const repo = rebasedRepo();
+  const state = join(gitDir(repo), "sarhad");
+  const base = readFileSync(join(state, "base"), "utf8").trim();
+  const baseShort = base.slice(0, 12);
+  rmSync(join(state, "cache", base, "scopes.json"));
+  const refused = sarhad(["rebase", "main", repo]);
+  assert.equal(refused.status, 2);
+  assert.equal(refused.stderr, `sarhad: no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again\n`);
+  assert.equal(readFileSync(join(state, "base"), "utf8").trim(), base);
+});
+
+test("rebase onto a commit without the start directory moves the base to an empty snapshot", () => {
+  const repo = tmp();
+  git(repo, ["init", "-q", "-b", "main"]);
+  mkdirSync(join(repo, "sub"));
+  writeFileSync(join(repo, "sub/a.ts"), "export const a = 1\n");
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "init"]);
+  git(repo, ["checkout", "-qb", "feat"]);
+  assert.equal(sarhad(["start", join(repo, "sub")]).status, 0);
+  git(repo, ["checkout", "-q", "main"]);
+  git(repo, ["rm", "-rq", "sub"]);
+  git(repo, ["commit", "-qm", "drop sub"]);
+  git(repo, ["checkout", "-q", "feat"]);
+  writeFileSync(join(repo, "sub/b.ts"), "export const b = 2\n");
+  writeFileSync(join(repo, "sub/tsconfig.json"), "{}\n");
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "agent"]);
+  git(repo, ["rebase", "-q", "main"]);
+  const moved = sarhad(["rebase", "main", join(repo, "sub")]);
+  assert.equal(moved.status, 0, moved.stderr);
+  assert.match(moved.stdout, / new base has 0 errors, 0 public declarations \(\d+ ms\)\n/);
+});
+
+test("rebase keeps the scopes recorded for the new base, not the ones of the old base", () => {
+  const repo = tmp();
+  git(repo, ["init", "-q", "-b", "main"]);
+  writeFileSync(join(repo, "a.ts"), "export function a() { return 1 }\n");
+  mkdirSync(join(repo, ".scopes"));
+  writeFileSync(join(repo, ".scopes/w.yaml"), "a.ts:\n  edit: [a]\nc.ts: any\n");
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "init"]);
+  writeFileSync(join(repo, ".scopes/w.yaml"), "a.ts:\n  edit: [a]\n");
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "narrow scopes"]);
+  assert.equal(sarhad(["start", repo]).status, 0);
+  git(repo, ["checkout", "-qb", "feat", "HEAD~1"]);
+  assert.equal(sarhad(["start", repo]).status, 0);
+  writeFileSync(join(repo, "a.ts"), "export function a() { return 2 }\n");
+  writeFileSync(join(repo, "c.ts"), "export const c = 3\n");
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "agent"]);
+  git(repo, ["rebase", "-q", "main"]);
+  const moved = sarhad(["rebase", "main", repo]);
+  assert.equal(moved.status, 0, moved.stderr);
+  assert.deepEqual(creepPaths(sarhad(["check", repo, "--json"])), ["c.ts"]);
+});
