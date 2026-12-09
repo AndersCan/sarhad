@@ -86,14 +86,14 @@ function mergeAreas(enclosures: Enclosure[]): Enclosure[] {
 
 /** The first two areas, in list order, that merge; undefined when none does. */
 function firstMergeable(areas: Enclosure[]): [Enclosure, Enclosure] | undefined {
-  for (let i = 0; i < areas.length; i++) {
-    for (let j = i + 1; j < areas.length; j++) if (mergesWith(areas[i], areas[j])) return [areas[i], areas[j]];
+  for (const [index, left] of areas.entries()) {
+    for (const right of areas.slice(index + 1)) if (mergesWith(left, right)) return [left, right];
   }
   return undefined;
 }
 
 function mergesWith(left: Enclosure, right: Enclosure): boolean {
-  if (left.start <= right.end && right.start <= left.end) return true;
+  if (Math.max(left.start, right.start) <= Math.min(left.end, right.end)) return true;
   return left.names.some((name) => {
     const scope = scopeName(name);
     return scope !== "<top-level>" && right.names.some((other) => scopeName(other) === scope);
