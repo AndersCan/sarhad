@@ -1,0 +1,49 @@
+---
+title: "What sarhad is"
+description: "A change report for after parallel coding agents worked in one git tree: what changed, entity by entity, and every change no agent was scoped to make."
+---
+
+## What
+
+sarhad reports what parallel coding agents changed in one git working tree, entity by entity. It flags every change that no agent's scope allowed. It uses no LLM and does nothing on each edit.
+
+## Why
+
+Agents that share one tree edit files outside their task, and nobody sees it until review. A diff shows what changed, not which agent was meant to change it. Before the agents start, `sarhad start` records the base: the commit the agents work from. After they finish, `sarhad check` compares the tree with that base and with each agent's scope.
+
+## How
+
+```sh
+sarhad scopes .        # before the swarm: check the agents' scopes against each other
+sarhad start .         # before the swarm: record the base and check it once
+# ... agents work ...
+sarhad check .         # after: report what changed
+sarhad rebase main .   # after a git rebase onto main: move the base there
+sarhad split implement . --max-tokens 8000 --out /tmp/plan   # cut work into chunks an agent can hold; --max-tokens caps a chunk, --out sets the folder
+```
+
+Each agent's allowed edits live in `.scopes/<agent>.yaml`, one file per agent. [Scopes](/sarhad/scopes/) gives the format, and [Split](/sarhad/split/) covers the `split` command.
+
+`sarhad check .` prints one line per changed entity, then the warnings and a result line. This run used a repo with a `tsconfig.json`. The agent `alpha` may edit `parseHeader` and `Options` in `src/parse.ts`, and no scope claims `src/app.ts`:
+
+```
+src/app.ts
+  ~ main               body +2/-1         CREEP (no scope claims it)
+src/parse.ts
+  ! Options            sig                
+      api: …ns { depth: number; … → …ns { depth: number; strict?: boolean; …
+  + Options::strict    new                
+  ~ parseHeader        body +1/-1         
+tsc: +0 errors  (60 ms)
+result: 1 CREEP, 0 new errors
+```
+
+- `~` means the entity's body changed, with its line delta.
+- `+` means the entity is new.
+- `!` means an exported entity whose signature or inferred API changed. The `api:` line shows the old and new declaration.
+- `CREEP` means an edit outside the agent's scope. `main` is CREEP here because no scope claims `src/app.ts`.
+- `tsc:` is the compiler run, compared with the base.
+
+`check` exits 0 when there is no CREEP and no new compiler error. OVERLAP and WARN do not change the exit code. This run exited 1 because of the CREEP. `scopes` exits 1 on an ERROR. Both exit 2 on a usage error or a run that could not finish.
+
+The full report format is on [Report](/sarhad/report/). To install and try it on a small repo, see [Getting started](/sarhad/getting-started/).

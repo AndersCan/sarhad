@@ -1,0 +1,182 @@
+---
+title: "The report"
+description: "Reading sarhad check: marks, CREEP and OVERLAP, warnings, cosmetic edits, suppressions, exit codes and the --json rows."
+---
+
+## What
+
+`sarhad check` lists each entity that changed since the base from `sarhad start`. It flags the changes no scope allowed, and exits 1 when it finds one or a new compiler error.
+
+## Why
+
+Agents that share one working tree can edit what they were not given. The diff does not say which agent made an edit, or whether it broke a scope. The report answers both per entity, without a model call.
+
+## How
+
+```sh
+sarhad start <repo>
+# ... agents work ...
+sarhad check <repo>
+```
+
+Run `start` before the agents and `check` after. The output below comes from a throwaway repo at /home/you/shop. Its scopes are in `.scopes/`, committed before `start`:
+
+```yaml
+# .scopes/alpha.yaml
+src/parse.ts:
+  edit: [parseHeader, Options]
+src/util.ts:
+  edit: [pad]
+```
+
+```yaml
+# .scopes/beta.yaml
+tests/parse.test.ts: append
+src/util.ts:
+  edit: [pad]
+```
+
+Alpha may edit `parseHeader` and `Options`. Beta may append to the test file. Both may edit `pad`. Nothing claims `src/app.ts`, which holds `main` and imports `Options`:
+
+```ts
+// src/app.ts, after the edit
+import { parseHeader, type Options } from "./parse";
+import { pad } from "./util";
+
+export function main(): string {
+  const opts: Options = { trim: true, strict: "yes" };
+  return pad(parseHeader("  x ", opts), 4);
+}
+```
+
+`start` prints a scope collision and still records the base, exiting 0:
+
+```
+ERROR src/util.ts: alpha and beta both edit pad
+tsc: base has 0 errors, 5 public declarations (169 ms)
+base fe99fb619a25 recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
+```
+
+`check` then reports:
+
+```
+src/app.ts
+  ~ main               body +2/-1         CREEP (no scope claims it)
+src/parse.ts
+  ! Options            sig
+      api: … = { trim: boolean; … → … = { trim: boolean; strict?: boolean; …
+  + Options::strict    new
+  ~ parseHeader        body +1/-0
+src/util.ts
+  ~ pad                body +1/-1         OVERLAP (alpha, beta)
+tests/parse.test.ts
+  ! parsesEmptyCase    sig                CREEP (scope is append-only) suspect: beta
+      api: …Case: (input: string… → …Case: (input: string, raw?: boolean…
+  + parsesSpaces       new
+tsc: +1 errors  src/app.ts:5 TS2322  (140 ms)
+WARN Options sig changed; mentioned outside every scope in src/app.ts
+WARN new suppression in src/parse.ts::parseHeader: // @ts-ignore
+WARN new tsc error outside every scope: src/app.ts:5 TS2322
+result: 2 CREEP, 1 new error
+```
+
+The `ERROR` is a planning bug that `start` reports but does not block; fix the scopes before the agents edit.
+
+### Marks
+
+| Mark | Meaning |
+|---|---|
+| `+` | added |
+| `-` | deleted |
+| `~` | body changed, with its line delta (`+3/-1`) |
+| `!` | exported, and its signature or inferred API changed |
+| `>` | renamed or moved |
+
+A file in a language sarhad does not parse, such as `.md` or `.json`, is one entity, `<file>`, so any change to it is one row with that path.
+
+### CREEP, OVERLAP and suspect
+
+- **CREEP**: the change is outside every scope that covers its file. The reason follows in brackets. `parsesEmptyCase` changed an existing entity, and beta may only append. `main` is in a file no scope covers.
+- **OVERLAP**: two or more agents' scopes allow the change, so the check flags it after the fact. Both agents are named. `pad` is allowed to both alpha and beta. Scopes that both allow an edit to the same name make `start` print `ERROR`, as above. `check` also reports OVERLAP for a new entity that two agents may both add. `sarhad scopes` reports either case before any edit: an ERROR, or a may-both-add WARN.
+- **container CREEP**: a member of a CREEP class or other container, such as a method. Its line reads `(container CREEP)`, and it is not counted again in the result.
+- **suspect**: when exactly one agent's scope covers a CREEP's file (or either end of a move), the report names it. This is a guess, not attribution. Any agent could have made the edit. With zero or several agents scoped to the file, no suspect is named.
+
+### Cosmetic edits and suppressions
+
+Whitespace, formatting and comment-only edits are never flagged. They print as `cosmetic only, ignored: <file>::<entity>`.
+
+An added suppression counts as a code change: `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` or `eslint-disable` in TypeScript, and `type: ignore`, `noqa`, `pyright: ignore` or `pylint: disable` in Python. Out of scope, it is a CREEP. In scope or not, it always gets a WARN, which does not change the exit code.
+
+### Compiler errors, hints and API deltas
+
+The `tsc:` line counts new compiler errors, with each file, line and code. A new error outside every scope also gets `WARN new tsc error outside every scope`.
+`WARN <name> sig changed; mentioned outside every scope in <files>` is a textual hint: the names appear in those files, and no scope covers them. The compiler error is the evidence.
+The `api:` line shows the old and new declaration as the compiler emits them. `…` stands for shared text cut from each side. A shared start longer than 24 characters keeps only its last 20 characters before the difference, and a shared end is always cut. The rest is the part that differs.
+`API changed with no edit to it: <file> <entity>: <old> → <new>` is an entity whose inferred API changed while its own text did not, for example a function whose inferred return type comes from a declaration changed in another file.
+
+### Result and exit codes
+
+The last line is the verdict:
+
+```
+result: 2 CREEP, 1 new error
+result: clean; 1 change since base 8e7d00a5899d
+result: clean; no changes since base 8e7d00a5899d
+```
+
+Exit codes for `check`:
+
+- `0`: no CREEP and no new compiler error. Lines that print only OVERLAP or WARN still exit 0.
+- `1`: at least one CREEP or new compiler error. The run above exits 1.
+- `2`: a usage error, or a run that could not finish.
+
+`start` exits 0 even when it prints an `ERROR` line.
+
+### `--json`
+
+`sarhad check <repo> --json` prints one object: `base`, `changes`, `cosmetic`, `apiChanges`, `newErrors`, `warnings`, `timings` (milliseconds per plugin) and `exit`. Each `changes` entry is one row, such as this one from the run above:
+
+```json
+{
+  "file": "tests/parse.test.ts",
+  "path": "parsesEmptyCase",
+  "name": "parsesEmptyCase",
+  "top": "parsesEmptyCase",
+  "kind": "variable",
+  "type": "modified",
+  "exported": true,
+  "headerChanged": true,
+  "line": 3,
+  "fileCreated": false,
+  "newSuppressions": [],
+  "linesAdded": 1,
+  "linesRemoved": 1,
+  "agents": [],
+  "why": "scope is append-only",
+  "creep": true,
+  "overlap": false,
+  "sig": true,
+  "api": {
+    "plugin": "tsc",
+    "file": "tests/parse.test.ts",
+    "path": "parsesEmptyCase",
+    "before": "export const parsesEmptyCase: (input: string) => string;",
+    "after": "export const parsesEmptyCase: (input: string, raw?: boolean) => string;"
+  },
+  "suspect": "beta"
+}
+```
+
+`kind` is `variable` because `parsesEmptyCase` is a `const`. A function declaration, such as `main`, gives `function`.
+
+Fields:
+
+- `file`, `path`, `name`, `top`, `kind`, `type` (`added`, `modified`, `deleted`, `renamed` or `moved`), `exported`, `headerChanged`, `line`, `fileCreated`, `newSuppressions`.
+- `top`: the top-level entity the change is in. For `Options::strict` it is `Options`.
+- `headerChanged`: the entity's declaration line changed, not only its body.
+- `line`: the 1-based line where the entity starts in the new file, or in the base for a deletion.
+- `kind`: the declaration kind the language query reports.
+- `fileCreated`: true when the file did not exist at the base.
+- `linesAdded`, `linesRemoved`: a line diff of the entity's text. `oldPath`: the old entity path, on renames and moves. `oldFile`: on every entity of a file git reports as renamed, and on the source of a move.
+- `agents` (agents whose scope allows the change), `why`, `creep`, `overlap`, `sig` (exported, and its signature or inferred API changed).
+- `suspect`: only when one agent is named. `api` (`plugin`, `file`, `path`, `before`, `after`): only when the inferred API changed.

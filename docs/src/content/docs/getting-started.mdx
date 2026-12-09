@@ -1,0 +1,170 @@
+---
+title: "Getting started"
+description: "Install sarhad, scope two agents, and catch the one that edits outside its scope."
+---
+
+## What
+
+This page installs sarhad, scopes two agents, and catches the one that edits outside its scope.
+
+## Why
+
+Agents in one checkout can each edit code the others depend on. The diff shows what changed, not which agent was allowed to change it. Write a scope per agent before the run, and sarhad checks each change against them afterwards.
+
+## How
+
+The example is a repo with `src/cart.ts`, which exports `addItem` and `total`, and `src/cart.test.ts`. Agent `a` may edit `addItem`. Agent `b` may append to the test file.
+
+Install the latest release with `npm install -g https://github.com/AndersCan/sarhad/releases/latest/download/sarhad.tgz`. It needs Node 22.18 or later. From a checkout, run `npm ci` and use `node src/cli.ts` in place of `sarhad` below.
+
+```sh
+$ sarhad --version
+sarhad 0.3.0
+```
+
+```ts
+// src/cart.ts (base)
+export function addItem(cart: string[], item: string): string[] {
+  return [...cart, item];
+}
+
+export function total(prices: number[]): number {
+  return prices.reduce((sum, price) => sum + price, 0);
+}
+```
+
+```ts
+// src/cart.test.ts (base)
+import { addItem, total } from "./cart.ts";
+
+function expect(ok: boolean, label: string): void {
+  if (!ok) throw new Error(`failed: ${label}`);
+}
+
+expect(addItem([], "pen").length === 1, "addItem adds one item");
+```
+
+Put `tsconfig.json` and both files in a git repo. The files need not be committed; `start` handles that, below.
+
+The TypeScript check runs only when `tsconfig.json` exists. A `package.json` is not needed. Two settings in `tsconfig.json` matter:
+
+- Set `rootDir` to `src`. Without it, the check reports `TS5011` on `tsconfig.json`, and that error counts against the base.
+- Do not import `node:` modules in the test file. Without `@types/node`, the check reports `TS2591` on each import. The test file uses a small `expect` helper instead.
+
+```json
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2022",
+    "module": "es2022",
+    "rootDir": "src",
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}
+```
+
+### Scope the agents
+
+Each agent gets one file in `.scopes/`. Anything no file allows is denied.
+
+```yaml
+# .scopes/a.yaml
+src/cart.ts:
+  edit: [addItem]
+```
+
+```yaml
+# .scopes/b.yaml
+src/cart.test.ts: append
+```
+
+`append` lets an agent add new top-level code to the file but not change existing code.
+
+Check that the scopes do not collide.
+
+```sh
+$ sarhad scopes .
+result: clean
+```
+
+### Record the base
+
+Run `start` before the agents begin.
+
+```sh
+$ sarhad start .
+tsc: base has 0 errors, 2 public declarations (227 ms)
+base 8a5083944e63 recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
+```
+
+`start` writes the base to `.git/sarhad/`. It also compiles the tree and stores the TypeScript result there, so `check` compiles only the current tree. A public declaration is an exported name; the base has two here.
+
+`start` does not need a clean tree. It commits the working tree as a `sarhad base snapshot` commit on top of HEAD, without moving HEAD, the index or the stash. It refuses when an uncommitted edit lies outside every scope, or when a scope file does not read.
+
+### Let the agents work
+
+Agent `a` changes `addItem`, and on the way also edits `total`, which its scope does not cover.
+
+```ts
+// src/cart.ts, addItem (agent a)
+export function addItem(cart: string[], item: string): string[] {
+  return [...cart, item.trim()];
+}
+
+// src/cart.ts, total (agent a, out of scope)
+export function total(prices: number[]): number {
+  return prices.reduce((sum, price) => sum + price, 0) * 1.2;
+}
+```
+
+```ts
+// src/cart.test.ts (agent b appends)
+expect(total([]) === 0, "total of nothing");
+```
+
+### Check the result
+
+```sh
+$ sarhad check .
+src/cart.test.ts
+  ~ <top-level>        imports/statements +1/-0 
+src/cart.ts
+  ~ addItem            body +1/-1         
+  ~ total              body +1/-1         CREEP (total not in a's edit list) suspect: a
+tsc: +0 errors  (336 ms)
+result: 1 CREEP, 0 new errors
+```
+
+- `~` marks a changed entity whose signature is unchanged.
+- `<top-level>` is code outside any function: imports and statements.
+- `imports/statements +1/-0` and `body +1/-1` count the lines added and removed in that part.
+- `CREEP` means an edit no scope allowed.
+
+`check` exits 1 on any CREEP or new compiler error. `suspect: a` names the one agent whose scope covers the file: a hint, since the report shows what changed, not who changed it. [The report](/sarhad/report/) explains each line of `check` output.
+
+### Fix it
+
+Revert the change to `total`. Leave the allowed edits in place.
+
+```ts
+// src/cart.ts, total
+export function total(prices: number[]): number {
+  return prices.reduce((sum, price) => sum + price, 0);
+}
+```
+
+Run `check` again.
+
+```sh
+$ sarhad check .
+src/cart.test.ts
+  ~ <top-level>        imports/statements +1/-0 
+src/cart.ts
+  ~ addItem            body +1/-1         
+tsc: +0 errors  (736 ms)
+result: clean; 2 changes since base 8a5083944e63
+```
+
+`check` exits 0 here, which means nothing was flagged. The two remaining changes are inside their scopes. [Scopes](/sarhad/scopes/) covers the scope forms and globs.

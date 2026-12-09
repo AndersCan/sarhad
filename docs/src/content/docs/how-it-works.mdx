@@ -1,0 +1,99 @@
+---
+title: "How it works"
+description: "Entities from tree-sitter, matching by qualified name, compiler plugins for the API and errors, and what is not done yet."
+---
+
+## What
+
+`sarhad` compares the working tree with the base commit recorded by `sarhad start`. It reports each changed entity, its public API change, and the compiler errors that are new.
+
+## Why
+
+Several agents editing one tree can change a signature that another agent relies on. Git shows lines, not signatures. `sarhad check` shows which entities changed, and which change no agent's scope claims.
+
+## How
+
+```text
+sarhad start   record the base commit, its public API and its compiler errors
+   |           (agents edit the working tree)
+sarhad check   tree-sitter entities + tsc declarations + tsc errors, against the base
+   |--> per entity: type, scope claim, CREEP / OVERLAP flag
+   '--> WARN: new errors outside every scope, signature names mentioned outside scopes
+```
+
+The row marks, CREEP and OVERLAP are explained in [the report](/sarhad/report/), and [scopes](/sarhad/scopes/) define each agent's allowed edits.
+
+Step 1. `sarhad start` records the base.
+
+```text
+$ sarhad start
+tsc: base has 0 errors, 4 public declarations (186 ms)
+base 1e2dc2b7ef93 recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
+```
+
+Step 2. Entities come from tree-sitter (`web-tree-sitter`, WebAssembly grammars). Each language has one definitions query in `queries/`. TypeScript (`.ts`, `.mts`, `.cts`), TSX, Python and Zig are supported today. A new language is one entry in `src/lang.ts` plus a `.scm` file.
+
+Step 3. Entities match by qualified name, such as `Options::strict`. A deleted entity and an added one with the same token shape, with the name blanked, become a rename in the same file or a move to another file. The edit below renames `titleOf` to `headingText` and changes the return type of `header`. `src/notes.ts` is not edited, but its `export const first = header("# Notes");` depends on `header`.
+
+```diff
+@@ titleOf
+-export function titleOf(line: string): string {
++export function headingText(line: string): string {
+
+@@ header
+ export function header(line: string) {
+-  return titleOf(line);
++  return headingText(line) || null;
+ }
+```
+
+```text
+$ sarhad check
+src/header.ts
+  > headingText        renamed from titleOf CREEP (no scope claims it)
+      api: ∅ → export function headingText(line: string): string;
+  ! header             sig                CREEP (no scope claims it)
+      api: …ine: string): string… → …ine: string): string | null…
+API changed with no edit to it: src/notes.ts first: … const first: string… → … const first: string | null…
+tsc: +0 errors  (164 ms)
+WARN header sig changed; mentioned outside every scope in src/notes.ts
+result: 2 CREEP, 0 new errors
+```
+
+Step 4. The TypeScript plugin runs the bundled TypeScript 7.0.2, not the repo's `tsc` (`SWARM_TSC` overrides it), once per checkout with `--declaration --emitDeclarationOnly --declarationMap`. That gives two things. The `.d.ts` shows inferred types: `header` changed from `string` to `string | null` with no edit to its signature, and the check flags it as an API change. The `.d.ts.map` maps each declaration back to its source file. Compiler errors are matched by file, code and message, not by line, since edits shift lines.
+
+Step 5. Each `--json` change row has `linesAdded` and `linesRemoved`: a line diff of the entity's text. An added or deleted entity counts all its lines. Part of the `--json` output for the same run:
+
+```text
+$ sarhad check --json | head -17
+{
+  "base": "1e2dc2b7ef937d6c483daccabaceece2c0bb86a3",
+  "changes": [
+    {
+      "file": "src/header.ts",
+      "path": "headingText",
+      "name": "headingText",
+      "top": "headingText",
+      "kind": "function",
+      "type": "renamed",
+      "exported": true,
+      "headerChanged": false,
+      "line": 1,
+      "fileCreated": false,
+      "newSuppressions": [],
+      "linesAdded": 1,
+      "linesRemoved": 1,
+```
+
+If the changed middle of an entity passes 4 million line pairs, the entity counts as replaced whole. The count is then an upper bound, not an exact diff. `sarhad` does not flag changes by size. The `split --max-tokens` option sizes review chunks only.
+
+Step 6. `check` prints warnings. It warns about new compiler errors in files outside every scope. It also warns about files outside every scope that mention a changed signature's name. The second is a text match, so it is a hint. The `WARN` line in step 3 is one of these.
+
+Step 7. The base record and its cache live in `.git/sarhad/` inside the repository's git directory. The scopes are recorded once per base, so editing `.scopes/` after `start` does not widen a claim.
+
+## Limits
+
+- Only TypeScript has an API and error plugin. Python and Zig files get entity diffs and scope checks, but no API or error checks.
+- `tsc -b` for project references is not supported. The TypeScript plugin runs with `--incremental false --composite false`.
+- Timing on a real-size repository has not been measured.
+- Creep attribution is a heuristic. A CREEP in a file that exactly one agent matches gets `suspect: <agent>`, in the text line and the `--json` row. With zero or several matching agents, no suspect is named. Any agent could have made the edit.

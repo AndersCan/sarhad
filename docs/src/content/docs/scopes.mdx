@@ -1,0 +1,121 @@
+---
+title: "Scopes"
+description: "The .scopes file format: what each agent may edit, add or append, how globs match, and what sarhad scopes refuses."
+---
+
+## What
+
+A `.scopes/<agent>.yaml` file states which top-level entities one agent may change in a shared working tree; a top-level entity is a function, class, interface, type or variable declared at file level, and its members belong to it. `sarhad scopes` checks those files against each other before any agent starts.
+
+## Why
+
+Agents that share one checkout can edit the same function, or add a file with the same name, without knowing it. Scopes set each agent's boundary up front, so a clash shows at planning time. `check` reports any change that left its boundary after the work.
+
+## How
+
+```yaml
+src/parse.ts:
+  edit: [parseHeader, Options]   # may modify these top-level entities (and their members)
+  add: true                      # may add new entities
+tests/parse.test.ts: append      # may add entities, may not change existing ones
+src/new-feature/**: any          # anything goes
+```
+
+### One file per agent
+
+Each agent gets one file, `.scopes/<agent>.yaml`. Every path the file does not name is denied.
+
+### The four forms
+
+Each entry is a glob and one of four forms. `edit` lists the top-level entities the agent may change, members included. `add: true` lets it add new ones. `append` allows additions only. `any` allows everything under the glob.
+
+Files an agent creates under an `add` or `any` scope belong to that agent.
+
+Files sarhad does not parse, such as `.md` and `.json`, are one `<file>` entity. Scope them with `any`: `add` and `append` allow only a new file, and an `edit` list cannot name the parts of one.
+
+### Renames and moves
+
+A rename needs the old and new names in `edit`. A move needs an `edit` entry naming the moved entity in the old file, and `add` or `append` on the new one, both held by the same agent.
+
+### Imports and statements
+
+Imports and other top-level statements are one `<top-level>` entity per file. Any agent scoped to that file may change them.
+
+### Globs
+
+`**/` matches zero or more directories: `src/**/util.ts` matches `src/util.ts` and `src/a/util.ts`, not `src/my-util.ts`. `**` must be a whole path segment, since glued to a name it would also claim other folders. `src/a**/util.ts` is refused:
+
+```sh
+sarhad scopes <repo>
+```
+
+```
+sarhad: scope glob "src/a**/util.ts" in .scopes/alpha.yaml: ** must be a whole path segment (use * inside a name)
+```
+
+The command exits 2. Use `src/a*/util.ts` instead.
+
+### Planning clashes
+
+Two agents, one shared name:
+
+```yaml
+# .scopes/alpha.yaml
+src/parse.ts:
+  edit: [parseHeader, Options]
+  add: true
+tests/parse.test.ts: append
+```
+
+```yaml
+# .scopes/beta.yaml
+src/parse.ts:
+  edit: [Options]
+  add: true
+```
+
+```sh
+sarhad scopes <repo>
+```
+
+```
+ERROR src/parse.ts: alpha and beta both edit Options
+result: 1 ERROR, 0 WARN
+```
+
+The command exits 1. It exits 1 on any ERROR, and 0 on WARN only. `--json` prints the findings with the exit code. Each row below is its own scope set, checked on the same repo:
+
+| Level | Case | Output |
+|---|---|---|
+| ERROR | Two agents' `edit` lists share a name | `ERROR src/parse.ts: alpha and beta both edit Options` |
+| ERROR | An `any` scope overlaps another agent's scope | `ERROR src/parse.ts: beta's any scope overlaps alpha's` |
+| WARN | Two agents may both `add` or `append` to a file | `WARN src/parse.ts: alpha and beta may both add here; new names may collide` |
+| WARN | A glob matches no tracked file | `WARN src/missing/*.ts: beta's glob src/missing/*.ts matches no tracked file` |
+| WARN | Two agents may both add to a planned file | `WARN src/new.ts: alpha and beta may both add here; new names may collide` |
+
+An exact path, with no `*` or `?`, is a planned file. Its agents' pairs are checked as above. It gets no "matches no tracked file" WARN when its folder holds tracked files. A path in a folder with no tracked files gets that WARN. A path at the repo root never does.
+
+`sarhad start` prints the same findings, but it does not fail on them.
+
+### Overlap after the fact
+
+`check` runs after the work. A change that two agents' scopes both allow is flagged `OVERLAP`, with the agents named, except a `<top-level>` change, which is never flagged `OVERLAP`. A change no scope allows is flagged `CREEP`.
+
+### Refused starts
+
+`sarhad start <repo>` refuses with exit 2 in four cases, and prints the reason:
+
+- A recorded base cannot be read: `recorded base <sha> cannot be read; ...`
+- Edits are pending, HEAD has not moved since the last `start`, and the tree differs from the recorded base: `working tree changed since base <sha>; ...`
+- Edits are pending and the scope files do not parse: `uncommitted edits cannot be checked: the scopes do not read (...); ...`
+- Uncommitted edits touch files no scope covers: `uncommitted edits outside every scope: <files>; ...`
+
+```sh
+sarhad start /home/you/shop
+```
+
+```
+working tree changed since base ba06e3981ca0; run 'sarhad check /home/you/shop', then commit or discard the changes before 'sarhad start' again
+```
+
+The command exits 2 here. Each message names its fix. The base is the commit `sarhad start` records, and uncommitted edits would enter it unchecked, so `start` refuses rather than record them. With no scopes written, `start` skips the uncovered-edits case.

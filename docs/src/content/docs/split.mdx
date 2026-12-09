@@ -1,0 +1,185 @@
+---
+title: "Split"
+description: "Cut a review, conflicts, an implementation or a symbol's call sites into chunks sized against a token budget."
+---
+
+## What
+
+`split` cuts a review, a merge's conflicts, an implementation or a symbol's call sites into chunks. Each chunk is sized against `--max-tokens`, an estimate, not a hard limit.
+
+## Why
+
+Several agents editing one working tree each need the code they touch and nothing more. Hand-cutting a large change for them is slow and uneven. `split` cuts at hunk boundaries and at entity boundaries, where an entity is a top-level declaration such as a function, class or type. It sizes every chunk against a token budget before any agent starts.
+
+## How
+
+Review the uncommitted changes in a repo, with a budget of 300 tokens and a tiers file. A tier is a review level, `high`, `mid` or `low`, and each chunk holds one tier; the tiers file assigns paths to them (see [review](#review)). Chunks are written to the `--out` folder, relative or absolute:
+
+```sh
+sarhad split review --max-tokens 300 --tiers tiers.yaml --out /tmp/plan
+```
+
+```
+chunk 1 high ~234 tokens
+  src/a.ts:1-5  f  ~113  (path matches src/**/*.ts)
+  src/b.ts:1-3  h  ~70  (path matches src/**/*.ts)
+chunk 2 low ~107 tokens
+  docs/x.md:1-3  ~57  (path matches docs/**)
+result: 2 chunks, ~341 tokens in 3 units, at most 300 per chunk
+wrote /tmp/plan/chunk-01.md
+wrote /tmp/plan/chunk-02.md
+```
+
+Each line under a chunk is one unit: a path and line range, the entities it touches, its token count, and the reason for its tier. The `result` line gives the totals.
+
+The tiers file used above:
+
+```yaml
+high:
+  paths: ["src/**/*.ts", "!**/*.test.ts"]
+  note: Read every caller of a changed signature.
+low:
+  paths: ["docs/**", "**/*.md"]
+  note: Skim for typos only.
+```
+
+`chunk-01.md` opens with the chunk's tier and note, then the diff of each hunk:
+
+````
+# Chunk 1 of 2 (high), ~234 tokens
+
+Review these diff hunks. Lines start with + (added), - (removed) or a space (context).
+
+Read every caller of a changed signature.
+
+## src/a.ts:1-5: f
+
+```diff
+@@ -1,5 +1,5 @@
+-export function f(a: number): number {
+-  return a + 1;
++export function f(a: number, b: number): number {
++  return a + b;
+ }
+ 
+ export function g(): number {
+```
+
+## src/b.ts:1-3: h
+
+```diff
+@@ -1,3 +1,3 @@
+ export function h(): number {
+-  return 3;
++  return 4;
+ }
+```
+````
+
+- Without `--base`, the review covers uncommitted changes. Untracked files are included.
+- `--json` prints the same units and chunks as data instead of text.
+- `--out` writes one `chunk-NN.md` per chunk. `implement` and `callers` also write a `chunk-NN.yaml` scope per chunk. Chunk numbers have two or more digits.
+- Before writing, a run removes the `chunk-NN.md` and `chunk-NN.yaml` files an earlier run left in `<dir>`. If `<dir>` is inside the repo, those files are left out of the split. Keep `<dir>` outside the repo or git-ignored.
+- A chunk file that git tracks is never removed or overwritten. A run that would write one exits 2.
+- When `--path` matches none of what the mode finds, the result says so. In `--json`, the result carries `"pathMatchedNone": true`. `implement` sets it whenever `--path` matches nothing. The other modes set it only when an unfiltered run finds units.
+
+### review
+
+`review` splits the diff from the merge base (the commit where `--base` and HEAD diverged) to the working tree. With no `--base`, it uses HEAD. It makes one unit per hunk, named by the entities (top-level declarations) whose lines the hunk adds or removes. Context lines do not count. An entity moved to another file names the hunks in both files. A binary file, or one with no hunks such as a pure rename or a mode change, gets one unit that names the file instead.
+
+Each unit gets a tier:
+
+- `high` when it changes an exported declaration, removes or moves an exported entity, or adds a suppression comment.
+- `low` when only formatting or comments changed.
+- `mid` otherwise.
+
+A chunk holds one tier, so each chunk can go to a different reviewer.
+
+`--tiers` takes a YAML file that forces tiers by path. Each tier has `paths`, a list of globs, and an optional `note`. The note is the instruction every chunk of that tier carries.
+
+A glob starting with `!` takes paths away from its tier. A path is in a tier when one of its plain globs matches and none of its `!` globs does, in any order. A tier with only `!` globs is refused.
+
+A path named by several tiers goes to `high`, then `low`, then `mid`.
+
+### conflict
+
+`conflict` makes one unit per `<<<<<<<` to `>>>>>>>` block in the unmerged files. Each block carries three lines of context on each side. The context stops at the neighbouring blocks, so one block's markers never show in another's context. Each unit is named by the definitions it sits in.
+
+The markers are as long as the file's `conflict-marker-size` attribute. A file without that attribute uses git's default length. `conflict` needs git 2.40 or later, because it passes `--source` to `git check-attr`.
+
+### implement
+
+`implement` tiles the files to work in by top-level entity. With no `--path`, it takes every file in a language `sarhad` parses, untracked files included. An entity is never cut. The lines above it, such as imports and comments, go with it.
+
+```sh
+sarhad split implement . --max-tokens 300 --out /tmp/impl
+```
+
+```
+chunk 1 ~213 tokens
+  src/a.ts:1-3  f  ~68
+  src/a.ts:4-7  g  ~66
+  src/b.ts:1-5  h  ~83
+chunk 2 ~109 tokens
+  src/c.ts:1-5  k  ~78
+result: 2 chunks, ~322 tokens in 4 units, at most 300 per chunk
+wrote /tmp/impl/chunk-01.md
+wrote /tmp/impl/chunk-02.md
+```
+
+Copy each `chunk-NN.yaml` into `.scopes/`, the folder of per-agent scope files ([scopes](/sarhad/scopes/)). A file a chunk holds whole gets `any`, so `chunk-01.yaml` reads `src/a.ts: any` and `src/b.ts: any`.
+
+A file spread over chunks is scoped by entity. Each entity is `edit` in the chunk holding its first part, and `add` goes to the chunk with the file's first lines. Symlinks and submodules are skipped.
+
+### callers
+
+`callers` finds the call sites of one top-level entity, so each caller can be changed in parallel. Name it with `--symbol <file>::<name>`, `<file>` relative to the repository root.
+
+A call site is a line that names the symbol as a whole identifier, outside comments and strings. The match is by name, not by binding. Each unit is the top-level entity holding such a line, or a `<top-level>` run of imports. The symbol's own definition is not a caller.
+
+Units are never cut. An entity over the budget is a chunk of its own, with a `WARN`. Files whose path holds `*` or `?` are not searched.
+
+```
+$ sarhad split callers . --symbol src/a.ts::f --max-tokens 300 --out /tmp/callers
+chunk 1 ~210 tokens
+  src/a.ts:5-7  g  ~68
+  src/b.ts:1  <top-level>  ~69
+chunk 2 ~215 tokens
+  src/b.ts:3-5  h  ~73
+  src/c.ts:1  <top-level>  ~69
+chunk 3 ~158 tokens
+  src/c.ts:3-5  k  ~68
+result: 3 chunks, ~583 tokens in 5 units, at most 300 per chunk
+wrote /tmp/callers/chunk-01.md
+wrote /tmp/callers/chunk-02.md
+wrote /tmp/callers/chunk-03.md
+```
+
+In the chunk file, a line that names the symbol starts with `> `. Every other line starts with two spaces. Here is the `g` unit from `chunk-01.md`:
+
+````
+## src/a.ts:5-7: g
+
+```
+  export function g(): number {
+>   return f(2);
+  }
+```
+````
+
+Each `chunk-NN.yaml` lets its chunk `edit` exactly its own entities, and no `add`. Here is `chunk-01.yaml`:
+
+```yaml
+src/a.ts: { edit: [g] }
+src/b.ts: { edit: [] }
+```
+
+Top-level lines are open to every chunk scoped to that file. [`sarhad check`](/sarhad/report/) flags any edit outside the scope.
+
+### Budget and token estimate
+
+`--max-tokens` covers the whole chunk file: its instructions, headings and code. A file that fits stays in one chunk. A larger file is split between its units. A unit larger than the budget is cut into line ranges, shown as `part 1/3`, and a `WARN` is printed for each entity that spreads over chunks.
+
+Chunks fill in path order. Each file goes to the first chunk with room, and a file spread over chunks keeps its line order. A tier's note counts only against that tier's chunks.
+
+Token counts are estimates, with no tokenizer. A word costs one token per four letters. A run of digits costs one per three digits. Each symbol costs one. A whitespace run that holds a newline, or more than one space, costs one. A single space costs nothing. Code lands near three characters per token and prose near four or five. Expect the count to be within about a fifth of a real one. Leave headroom in `--max-tokens` for the agent's own prompt.
