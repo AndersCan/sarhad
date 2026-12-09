@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `start` exits 2 when `.scopes` is written and the tree has uncommitted edits
+  to files no scope covers. It used to record them in the base, where `check`
+  could never report them. Commit or discard them, or add them to a scope, then
+  run `start` again.
 - `split review` run from a subdirectory, or given one as `<repo>`, now
   reviews the whole repository. It used to leave out every change outside that
   folder, committed ones included.
