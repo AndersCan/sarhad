@@ -1,8 +1,9 @@
 // One test per hand-tested edge case: a real git repo in a temp dir, `start`, an edit, `check --json`.
 import { after, test } from "node:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { git as gitIn, snapshotCommit } from "./git.ts";
+import { git as gitIn, snapshotCommit, stateDir } from "./git.ts";
+import { QUERY_REVISION } from "./lang.ts";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -566,7 +567,8 @@ interface DropOptions { dir: string; plugin: string }
 /** Deletes the cached base snapshot of one plugin, so `check` must rebuild it in a worktree. */
 function dropCache(options: DropOptions): void {
   const state = join(options.dir, ".git", "sarhad");
-  rmSync(join(state, "cache", readFileSync(join(state, "base"), "utf8").trim(), `${options.plugin}.json`));
+  const base = readFileSync(join(state, "base"), "utf8").trim();
+  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, `${options.plugin}.json`));
 }
 
 function isJson(x: unknown): x is Json {
@@ -616,6 +618,51 @@ test("repo given as a subdirectory absent at base, base cache missing: the base 
   const api = report.apiChanges.find((a) => a.file === "pkg/app/src/a.ts" && a.path === "foo");
   assert.ok(api, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
   assert.equal(api.before, undefined);
+});
+
+test("exported const whose inferred type changes through an edit elsewhere: listed in apiChanges", () => {
+  const dir = init({});
+  write(dir, { "src/d.ts": "export function dep(): number {\n  return 1;\n}\n", "src/v.ts": "import { dep } from \"./d.js\";\n\nexport const value = dep();\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "const"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  edit(dir, { file: "src/d.ts", before: "dep(): number {\n  return 1;", after: "dep(): string {\n  return \"1\";" });
+  const result = cli(["check", dir, "--json"]);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report = parseReport(result.stdout);
+  const api = report.apiChanges.find((a) => a.file === "src/v.ts" && a.path === "value");
+  assert.ok(api, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
+  assert.match(api.before ?? "", /number/);
+  assert.match(api.after ?? "", /string/);
+});
+
+test("exported const whose own literal changes: listed in apiChanges", () => {
+  const dir = init({});
+  write(dir, { "src/limits.ts": "export const limit = 1;\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "limit"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  edit(dir, { file: "src/limits.ts", before: "limit = 1;", after: "limit = \"many\";" });
+  const result = cli(["check", dir, "--json"]);
+  assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  const report = parseReport(result.stdout);
+  const api = report.apiChanges.find((a) => a.file === "src/limits.ts" && a.path === "limit");
+  assert.ok(api, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
+  assert.match(api.after ?? "", /many/);
+});
+
+test("base cached under another query revision: not reused, check asks for start", () => {
+  const dir = init({});
+  write(dir, { "src/limits.ts": "export const limit = 1;\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "limit"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  const state = stateDir(dir);
+  const base = readFileSync(join(state, "base"), "utf8").trim();
+  const cacheRoot = join(state, "cache");
+  assert.deepEqual(readdirSync(cacheRoot), [`${base}-${QUERY_REVISION}`]);
+  renameSync(join(cacheRoot, `${base}-${QUERY_REVISION}`), join(cacheRoot, base));
+  edit(dir, { file: "src/limits.ts", before: "limit = 1;", after: "limit = \"many\";" });
+  const result = cli(["check", dir]);
+  assert.equal(result.status, 2, result.stdout);
+  assert.match(result.stderr, /no scopes recorded/);
 });
 
 test("@ts-ignore added in an out-of-scope file: modified, not cosmetic, CREEP", () => {
@@ -835,7 +882,7 @@ test("an added entity counts all its lines as added", () => {
 function recordedScopes(dir: string): string {
   const gitDir = spawnSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: dir, encoding: "utf8" }).stdout.trim();
   const base = readFileSync(join(gitDir, "sarhad", "base"), "utf8").trim();
-  return join(gitDir, "sarhad", "cache", base, "scopes.json");
+  return join(gitDir, "sarhad", "cache", `${base}-${QUERY_REVISION}`, "scopes.json");
 }
 
 test("an agent that adds itself a file under .scopes after start is still CREEP", () => {

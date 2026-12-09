@@ -17,9 +17,15 @@ import { countRepeats } from "./lines.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { typescript } from "./plugins/typescript.ts";
+import { QUERY_REVISION } from "./lang.ts";
 import { split } from "./split/command.ts";
 
 const PLUGINS: Plugin[] = [typescript];
+
+/** A base's cache, keyed on the query revision too: a snapshot taken with other queries holds other entities. */
+function baseCacheDir(state: string, commit: string): string {
+  return join(state, "cache", `${commit}-${QUERY_REVISION}`);
+}
 
 function cacheFile(cacheDir: string, plugin: Plugin): string {
   return join(cacheDir, `${plugin.id}.json`);
@@ -148,7 +154,7 @@ async function start(input: string): Promise<number> {
       return 2;
     }
   }
-  const cacheDir = join(state, "cache", base);
+  const cacheDir = baseCacheDir(state, base);
   mkdirSync(cacheDir, { recursive: true });
   // The working tree is the base right now, so check it in place: no worktree, warm caches.
   const plugins = PLUGINS.filter((p) => p.applies(repo));
@@ -230,7 +236,7 @@ async function rebase(cmd: Rebase): Promise<number> {
   }
   const base = readFileSync(baseFile, "utf8").trim();
   const baseShort = base.slice(0, 12);
-  const recordedScopes = join(state, "cache", base, "scopes.json");
+  const recordedScopes = join(baseCacheDir(state, base), "scopes.json");
   if (!existsSync(recordedScopes)) {
     console.error(`sarhad: no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again`);
     return 2;
@@ -260,7 +266,7 @@ async function rebase(cmd: Rebase): Promise<number> {
     console.log(`base ${baseShort} is already ${cmd.onto}; nothing to move`);
     return 0;
   }
-  const cacheDir = join(state, "cache", onto);
+  const cacheDir = baseCacheDir(state, onto);
   mkdirSync(cacheDir, { recursive: true });
   const plugins = PLUGINS.filter((p) => p.applies(repo));
   // One snapshot per plugin, in the order the plugins were given.
@@ -285,7 +291,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const baseFile = join(state, "base");
   if (!existsSync(baseFile)) throw new Error(`no base for ${repo}; run 'sarhad start ${repo}' first`);
   const base = readFileSync(baseFile, "utf8").trim();
-  const cacheDir = join(state, "cache", base);
+  const cacheDir = baseCacheDir(state, base);
 
   const changes = await diffChanges(fileChanges(repo, base));
   const scopesFile = join(cacheDir, "scopes.json");

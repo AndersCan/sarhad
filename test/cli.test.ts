@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { QUERY_REVISION } from "../src/lang.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const sarhad = (args: string[], cwd?: string) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd, timeout: 60_000 });
@@ -188,7 +189,8 @@ test("check rebuilds a missing base snapshot in a worktree and reports the same"
   writeFileSync(join(repo, "b.ts"), "export const b = 2\n");
   const state = join(gitDir(repo), "sarhad");
   const cachedRun = sarhad(["check", repo, "--json"]);
-  rmSync(join(state, "cache", readFileSync(join(state, "base"), "utf8").trim(), "tsc.json"));
+  const base = readFileSync(join(state, "base"), "utf8").trim();
+  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "tsc.json"));
   const rebuilt = sarhad(["check", repo, "--json"]);
   assert.equal(rebuilt.status, 1);
   assert.equal(rebuilt.status, cachedRun.status);
@@ -272,7 +274,8 @@ test("check rebuilds a missing base snapshot in a repo without node_modules and 
   writeFileSync(join(repo, "b.ts"), "export const b = 2\n");
   const state = join(gitDir(repo), "sarhad");
   const cachedRun = sarhad(["check", repo, "--json"]);
-  rmSync(join(state, "cache", readFileSync(join(state, "base"), "utf8").trim(), "tsc.json"));
+  const base = readFileSync(join(state, "base"), "utf8").trim();
+  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "tsc.json"));
   const rebuilt = sarhad(["check", repo, "--json"]);
   assert.equal(rebuilt.status, 1);
   assert.deepEqual(reportOf(rebuilt), reportOf(cachedRun));
@@ -513,7 +516,7 @@ test("rebase refuses a base whose scopes were not recorded, and keeps the base",
   const state = join(gitDir(repo), "sarhad");
   const base = readFileSync(join(state, "base"), "utf8").trim();
   const baseShort = base.slice(0, 12);
-  rmSync(join(state, "cache", base, "scopes.json"));
+  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "scopes.json"));
   const refused = sarhad(["rebase", "main", repo]);
   assert.equal(refused.status, 2);
   assert.equal(refused.stderr, `sarhad: no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again\n`);

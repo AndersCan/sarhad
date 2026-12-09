@@ -55,6 +55,11 @@
   by an older sarhad has no scopes record, so `check` exits 2 until `sarhad start`
   runs again. A base recorded with a glued glob keeps that record on a re-run at
   the same HEAD: fix the glob, commit, then `sarhad start` again.
+- Exported `declare const` and `let` in `.d.ts` output are now API entries, so
+  an exported constant whose type or value changes appears in `apiChanges`. A base
+  recorded by an earlier sarhad is not reused: `check` exits 2 and asks for
+  `sarhad start` again, which rebuilds the snapshot under the new query revision.
+  Old cache directories under `<git dir>/sarhad/cache/` are not removed.
 - Two agents whose scopes both name one planned new file (an exact path not yet
   tracked) with a shared edit name, or one `any` scope, is now an `ERROR`, so
   `check` exits 1. Such plans passed as clean before. Give each agent its own
