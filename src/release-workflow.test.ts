@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -19,6 +19,10 @@ interface Step {
 interface FixtureOptions {
   release: boolean;
   assets: string;
+  /** Version the pushed commit leaves in package.json; the commit before it has 0.1.0. */
+  version?: string;
+  /** Overrides github.event.before; "" stands in for a workflow_dispatch run. */
+  before?: string;
 }
 
 interface RunStepOptions {
@@ -31,15 +35,41 @@ const steps: Step[] = workflow.jobs.release.steps;
 const checkIndex = steps.findIndex((step) => step.id === "v");
 const publishStep = steps[steps.length - 1];
 
+interface GitOptions {
+  args: string[];
+}
+
+function git(cwd: string, options: GitOptions): string {
+  const identity = { GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.invalid" };
+  const result = spawnSync("git", ["-c", "commit.gpgsign=false", ...options.args], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...identity },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+function ghCalls(logFile: string): string {
+  return existsSync(logFile) ? readFileSync(logFile, "utf8").trim() : "";
+}
+
 /**
- * A fake `gh` on PATH: `release view` succeeds only when the fixture has a release and prints its
- * assets; every call is logged to GH_LOG so the create or upload branch can be checked.
+ * A git repo whose first commit has package.json at 0.1.0 and whose second commit sets `version`
+ * (default 0.2.0), so BEFORE is the first commit. A fake `gh` on PATH: `release view` succeeds only
+ * when the fixture has a release and prints its assets; every call is logged to GH_LOG.
  */
 function fixture(options: FixtureOptions) {
   const dir = mkdtempSync(join(tmpdir(), "sarhad-release-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "0.2.0" }));
+  git(dir, { args: ["init", "-q"] });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "0.1.0" }));
+  git(dir, { args: ["add", "package.json"] });
+  git(dir, { args: ["commit", "-q", "-m", "0.1.0"] });
+  const previous = git(dir, { args: ["rev-parse", "HEAD"] });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ version: options.version ?? "0.2.0" }));
+  git(dir, { args: ["commit", "-q", "--allow-empty", "-am", "push"] });
   const ghScript = [
     "#!/bin/sh",
     'echo "$*" >> "$GH_LOG"',
@@ -60,6 +90,7 @@ function fixture(options: FixtureOptions) {
     GH_LOG: join(dir, "gh.log"),
     GITHUB_OUTPUT: join(dir, "out.txt"),
     GITHUB_SHA: "abc123",
+    BEFORE: options.before ?? previous,
   };
   return { dir, env };
 }
@@ -110,6 +141,22 @@ test("release without sarhad.tgz is not skipped, so a run that died before the u
   const result = runStep(steps[checkIndex], { env, cwd: dir });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.2.0", exists: "true", skip: "false" });
+});
+
+test("a push that leaves the version as it was is skipped before any gh call", () => {
+  const { dir, env } = fixture({ release: false, assets: "", version: "0.1.0" });
+  const result = runStep(steps[checkIndex], { env, cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", skip: "true" });
+  assert.equal(ghCalls(env.GH_LOG), "");
+});
+
+test("without a previous commit (manual run) the version check falls back to gh", () => {
+  const { dir, env } = fixture({ release: true, assets: "", version: "0.1.0", before: "" });
+  const result = runStep(steps[checkIndex], { env, cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", exists: "true", skip: "false" });
+  assert.equal(ghCalls(env.GH_LOG), "release view v0.1.0 --json assets -q .assets[].name");
 });
 
 test("publish step creates a new release, or uploads into an existing one", () => {

@@ -1,5 +1,7 @@
 # Publishes release v<version> with sarhad.tgz when main carries a version that has no release yet.
 # A version bump merged to main is the whole release step. A push without a new version does nothing.
+# The version is compared with the one at github.event.before (the previous main tip), so a docs-only push
+# stops before any gh call. With no usable previous commit (manual run, force-push) the gh check decides.
 # A release that exists without sarhad.tgz (an earlier run died before the upload) is completed, not skipped.
 # The package is compiled JavaScript, so `npm install -g <release url>` needs no build tools.
 name: release
@@ -18,6 +20,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -25,9 +29,19 @@ jobs:
         id: v
         env:
           GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          V="v$(node -p 'require("./package.json").version')"
+          VERSION=$(node -p 'require("./package.json").version')
+          V="v$VERSION"
           echo "tag=$V" >> "$GITHUB_OUTPUT"
+          PREV=""
+          if [ -n "$BEFORE" ]; then
+            PREV=$(git show "$BEFORE:package.json" 2>/dev/null | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version' 2>/dev/null || true)
+          fi
+          if [ "$PREV" = "$VERSION" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if ASSETS=$(gh release view "$V" --json assets -q '.assets[].name' 2>/dev/null); then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
