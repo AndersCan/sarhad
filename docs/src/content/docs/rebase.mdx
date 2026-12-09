@@ -1,0 +1,60 @@
+---
+title: "Rebase"
+description: "Move the recorded base onto a newer upstream mid-swarm, so check does not report upstream commits as the agents' work."
+---
+
+## What
+
+`sarhad rebase <onto> [repo]` moves the recorded base, the commit `sarhad start` recorded, onto `<onto>` once the branch is rebased onto it. The [scopes](/sarhad/scopes/) that `start` recorded stay as they were.
+
+## Why
+
+After `git rebase main`, the base from `sarhad start` sits behind the branch. `sarhad check` then reports every upstream commit as agent work. Running `sarhad start` again is wrong: it takes the agents' own commits as the base, so `check` reports clean whatever they changed.
+
+## How
+
+Start a base, let an agent commit, move `main` on, then rebase the branch onto `main`. The agent's scope allows `edit: [a]` in `src/a.ts`; `main` changes `b(n)` in `src/b.ts` to `b(n, step = 1)`.
+
+```sh
+$ sarhad start .
+base 7be1e3e85380 recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
+$ sarhad check .
+src/a.ts
+  ! a                  sig                
+src/b.ts
+  ! b                  sig                CREEP (no scope claims it)
+result: 1 CREEP, 0 new errors
+```
+
+`!` marks a changed signature; `0 new errors` counts compiler errors the agents added ([report](/sarhad/report/)). The sample repo has no tsconfig.json, so no `tsc:` line prints.
+
+`src/a.ts` has no flag because the agent's scope covers it. `src/b.ts` is the upstream change, so `check` exits 1.
+
+Move the base onto `main` and check again.
+
+```sh
+$ sarhad rebase main .
+base moved 7be1e3e85380 -> cd169f47faf2 (1 commits brought in), scopes kept from 7be1e3e85380; run 'sarhad check /home/you/shop'
+$ sarhad check .
+src/a.ts
+  ! a                  sig                
+result: clean; 1 change since base cd169f47faf2
+```
+
+Refusals exit 2. `sarhad rebase` refuses when:
+
+- `<onto>` names no commit.
+- `<onto>` does not contain the recorded base. The base only moves forward.
+- HEAD does not contain `<onto>`. Run `git rebase <onto>` first.
+- `start` took the base with uncommitted edits. Run `sarhad check` before rebasing.
+
+```sh
+$ sarhad rebase nosuch .
+sarhad: nosuch names no commit
+$ sarhad rebase ahead .
+sarhad: HEAD is not on ahead (53f4d17e3828); run 'git rebase ahead' first
+$ sarhad start .
+base ceb1fb6c09be recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
+$ sarhad rebase main .
+sarhad: base ceb1fb6c09be holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check /home/you/shop' before rebasing
+```
