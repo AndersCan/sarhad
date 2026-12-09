@@ -1,5 +1,6 @@
 // Pure argument parsing for the sarhad CLI: no output, so each rule is checked on data.
 import { parseArgs as nodeParseArgs } from "node:util";
+import { parseSymbol } from "./callers/symbol.ts";
 import type { SplitCommand } from "./split/command.ts";
 
 export type Command =
@@ -13,11 +14,11 @@ export type UsageError = { message: string; usage: string };
 export type Parsed = { ok: true; cmd: Command } | { ok: false; error: UsageError };
 
 export const USAGE = {
-  general: "usage: sarhad start [<repo>] | sarhad check [<repo>] [--json] | sarhad scopes [<repo>] [--json] | sarhad split <review|conflict|implement> [<repo>] --max-tokens <n>",
+  general: "usage: sarhad start [<repo>] | sarhad check [<repo>] [--json] | sarhad scopes [<repo>] [--json] | sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n>",
   start: "usage: sarhad start [<repo>]",
   check: "usage: sarhad check [<repo>] [--json]",
   scopes: "usage: sarhad scopes [<repo>] [--json]",
-  split: "usage: sarhad split <review|conflict|implement> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--path <glob>]... [--out <dir>] [--json]",
+  split: "usage: sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--symbol <file>::<name>] [--path <glob>]... [--out <dir>] [--json]",
 };
 
 export const HELP = `usage: sarhad <command> [<repo>] [options]
@@ -41,6 +42,9 @@ commands:
              conflict   each conflict block of the unmerged files
              implement  tracked and untracked files, by top-level
                         entity; each chunk gets a .scopes rule
+             callers    the top-level code that names --symbol, in
+                        file and line order; each chunk gets a .scopes
+                        rule that allows exactly that code
 
 options:
   --json       check, scopes and split: print the report as JSON on stdout
@@ -50,10 +54,13 @@ options:
   --tiers <file>    split review: YAML with high/mid/low, each with paths
                     (globs that force the tier) and note (the instruction a
                     chunk of that tier carries)
+  --symbol <file>::<name>  split callers: the top-level entity whose call
+                    sites to cut; <file> is a path from the repository's top
   --path <glob>     split: only files matching; repeat for more
-  --out <dir>       split: write chunk-NN.md per chunk (implement: and
-                    chunk-NN.yaml, a scope to copy into .scopes/), first
-                    removing the chunk files a run before left there
+  --out <dir>       split: write chunk-NN.md per chunk (implement and
+                    callers: and chunk-NN.yaml, a scope to copy into
+                    .scopes/), first removing the chunk files a run before
+                    left there
   -h, --help   show this help and exit
   --version    print the version and exit
 
@@ -68,23 +75,24 @@ exit status:
 `;
 
 const COMMANDS = ["start", "check", "scopes", "split"];
-const SPLIT_MODES = ["review", "conflict", "implement"] as const;
+const SPLIT_MODES = ["review", "conflict", "implement", "callers"] as const;
 // Every split option takes a value.
-const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out"];
+const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out", "symbol"];
 
 type Values = ReturnType<typeof nodeParseArgs>["values"];
 type Flags = { json: boolean; positionals: string[]; values: Values };
 type Raw = { ok: true; parsed: ReturnType<typeof nodeParseArgs> } | { ok: false; message: string };
 type Broken = { word: string | undefined; unknownOption: string | undefined; message: string };
 
+const NODE_OPTIONS = {
+  json: { type: "boolean" }, "max-tokens": { type: "string" }, base: { type: "string" },
+  tiers: { type: "string" }, path: { type: "string", multiple: true }, out: { type: "string" }, symbol: { type: "string" },
+} as const;
+
 // The one unsafe call: node:util throws on an unknown option, and that comes back as a value.
 function unsafeNodeParse(argv: string[]): Raw {
   try {
-    const options = {
-      json: { type: "boolean" }, "max-tokens": { type: "string" }, base: { type: "string" },
-      tiers: { type: "string" }, path: { type: "string", multiple: true }, out: { type: "string" },
-    } as const;
-    return { ok: true, parsed: nodeParseArgs({ args: argv, options, strict: true, allowPositionals: true }) };
+    return { ok: true, parsed: nodeParseArgs({ args: argv, options: NODE_OPTIONS, strict: true, allowPositionals: true }) };
   } catch (error: unknown) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
@@ -159,29 +167,35 @@ function splitError(message: string): Parsed {
 function splitOf(flags: Flags): Parsed {
   const [modeWord, repoWord, extra] = flags.positionals;
   const mode = SPLIT_MODES.find((known) => known === modeWord);
-  if (modeWord === undefined) return splitError("split needs a mode: review, conflict or implement");
-  if (mode === undefined) return splitError(`unknown split mode "${modeWord}" (use review, conflict or implement)`);
+  if (modeWord === undefined) return splitError("split needs a mode: review, conflict, implement or callers");
+  if (mode === undefined) return splitError(`unknown split mode "${modeWord}" (use review, conflict, implement or callers)`);
   if (extra !== undefined) return splitError(`split takes one <repo>; extra argument "${extra}"`);
   const raw = flags.values["max-tokens"];
   if (typeof raw !== "string") return splitError("split needs --max-tokens <n>");
   if (!/^[1-9]\d*$/.test(raw)) return splitError(`--max-tokens must be a positive whole number, not "${raw}"`);
   if (!Number.isSafeInteger(Number(raw))) return splitError(`--max-tokens must be at most ${Number.MAX_SAFE_INTEGER}`);
-  const { base, tiers, out, path } = flags.values;
+  const { base, tiers, out, path, symbol } = flags.values;
   const emptyOptions = [
     { name: "base", empty: base === "" },
     { name: "tiers", empty: tiers === "" },
     { name: "out", empty: out === "" },
+    { name: "symbol", empty: symbol === "" },
     { name: "path", empty: Array.isArray(path) && path.some((glob) => glob === "") },
   ];
   const emptyOption = emptyOptions.find((option) => option.empty);
   if (emptyOption !== undefined) return splitError(`--${emptyOption.name} needs a value`);
   if (mode !== "review" && base !== undefined) return splitError(`--base is for split review, not ${mode}`);
   if (mode !== "review" && tiers !== undefined) return splitError(`--tiers is for split review, not ${mode}`);
+  if (mode !== "callers" && symbol !== undefined) return splitError(`--symbol is for split callers, not ${mode}`);
+  if (mode === "callers" && typeof symbol !== "string") return splitError("split callers needs --symbol <file>::<name>");
+  const parsed = typeof symbol === "string" ? parseSymbol(symbol) : undefined;
+  if (parsed && !parsed.ok) return splitError(parsed.message);
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
   const paths = Array.isArray(path) ? path.filter((glob) => typeof glob === "string") : [];
   const command: SplitCommand = { mode, repo: repoWord ?? ".", maxTokens: Number(raw), json: flags.json, paths };
   const optional = { base: text(base), tiers: text(tiers), out: text(out) };
   for (const [key, value] of Object.entries(optional)) if (value !== undefined) Object.assign(command, { [key]: value });
+  if (parsed) command.symbol = parsed.symbol;
   return { ok: true, cmd: { kind: "split", ...command } };
 }
 

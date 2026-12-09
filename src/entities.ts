@@ -1,5 +1,5 @@
 // Language-neutral entity extraction on tree-sitter.
-import { Parser, Language, Query, type Node } from "web-tree-sitter";
+import { Language, type Node, Parser, Query, type Tree } from "web-tree-sitter";
 import { createHash } from "node:crypto";
 import { LANGS, langFor, type LangSpec } from "./lang.ts";
 
@@ -146,6 +146,18 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
       tokens: h(toks), shape: h(toks), header: "", suppressions: suppressionsOf(rest) });
   }
   return out;
+}
+
+interface SyntaxTreeOptions {
+  text: string;
+}
+
+/** The syntax tree of one file's text, or undefined when no grammar covers the file. */
+export async function syntaxTree(file: string, options: SyntaxTreeOptions): Promise<Tree | undefined> {
+  const spec = langFor(file);
+  if (!spec) return undefined;
+  const { parser } = await load(spec);
+  return parser.parse(options.text) ?? undefined;
 }
 
 export const supported = LANGS.flatMap((l) => l.exts);

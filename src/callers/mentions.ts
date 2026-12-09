@@ -1,0 +1,85 @@
+// Where a file names a symbol, and which top-level code holds each of those lines.
+import type { Entity } from "../entities.ts";
+import type { Node } from "web-tree-sitter";
+import { syntaxTree } from "../entities.ts";
+
+interface MentionLinesOptions {
+  text: string;
+  name: string;
+}
+
+/**
+ * The 1-based lines of `text` that name `name`, ascending and each once; undefined when no grammar covers `file`.
+ * Only identifier leaves match, so comments, strings, longer names and other cases never count.
+ */
+export async function mentionLines(file: string, options: MentionLinesOptions): Promise<number[] | undefined> {
+  const tree = await syntaxTree(file, { text: options.text });
+  if (!tree) return undefined;
+  const rows = new Set<number>();
+  collectMentionRows(tree.rootNode, { name: options.name, rows });
+  const sorted = [...rows].sort((a, b) => a - b);
+  const lines: number[] = [];
+  for (const row of sorted) lines.push(row + 1);
+  return lines;
+}
+
+interface CollectMentionRowsOptions {
+  name: string;
+  rows: Set<number>;
+}
+
+function collectMentionRows(node: Node, options: CollectMentionRowsOptions): void {
+  if (node.childCount === 0) {
+    if (isIdentifierType(node.type) && node.text === options.name) options.rows.add(node.startPosition.row);
+    return;
+  }
+  for (const child of node.children) if (child) collectMentionRows(child, options);
+}
+
+function isIdentifierType(type: string): boolean {
+  return type.endsWith("identifier") || type.endsWith("identifier_pattern");
+}
+
+/** The code around one mention: the top-level entity names it falls in, and the first and last line of that code. */
+export interface Enclosure {
+  names: string[];
+  start: number;
+  end: number;
+}
+
+interface EnclosingOptions {
+  entities: Entity[];
+}
+
+/**
+ * The top-level code that holds 1-based `line`, from the entities `extract` gives for the file; undefined when
+ * nothing holds it. A member's line reports its top-level container, and a line of plain top-level code reports the
+ * consecutive run of such lines around it, which stops at any line a top-level entity occupies.
+ */
+export function enclosing(line: number, options: EnclosingOptions): Enclosure | undefined {
+  const tops = options.entities.filter((entity) => entity.parent === null && entity.path !== "<top-level>");
+  const holding = tops.filter((entity) => entity.startLine <= line && line <= entity.endLine);
+  if (holding.length > 0) {
+    const ordered = [...holding].sort((a, b) => a.startLine - b.startLine);
+    let end = ordered[0].endLine;
+    for (const entity of ordered) end = Math.max(end, entity.endLine);
+    return { names: ordered.map((entity) => entity.path), start: ordered[0].startLine, end };
+  }
+  const lines = options.entities.find((entity) => entity.path === "<top-level>")?.lines;
+  if (!lines?.includes(line)) return undefined;
+  const free = new Set(lines.filter((row) => !isOccupied(row, { tops })));
+  let start = line;
+  while (free.has(start - 1)) start--;
+  let end = line;
+  while (free.has(end + 1)) end++;
+  return { names: ["<top-level>"], start, end };
+}
+
+interface IsOccupiedOptions {
+  tops: Entity[];
+}
+
+function isOccupied(row: number, options: IsOccupiedOptions): boolean {
+  for (const entity of options.tops) if (entity.startLine <= row && row <= entity.endLine) return true;
+  return false;
+}

@@ -40,7 +40,7 @@ sarhad scopes <repo> [--json]     # after writing .scopes: exit 1 if two agents'
 sarhad start <repo>               # before the swarm: records the base, checks it once
 # ... agents work ...
 sarhad check <repo> [--json]      # after: report; exit 1 on any CREEP or new compiler error
-sarhad split <mode> <repo> --max-tokens <n>   # cut a review, conflicts or an implementation into chunks
+sarhad split <mode> <repo> --max-tokens <n>   # cut a review, conflicts, an implementation or call sites into chunks
 ```
 
 Exit codes: 0 nothing flagged, 1 CREEP or new compiler errors (`check`) or an ERROR
@@ -100,6 +100,7 @@ write one exits 2. When `--path` matches none of what the mode finds, the result
 sarhad split review    [<repo>] --max-tokens 8000 [--base main] [--tiers tiers.yaml]
 sarhad split conflict  [<repo>] --max-tokens 8000
 sarhad split implement [<repo>] --max-tokens 8000 [--path 'src/**'] --out plan/
+sarhad split callers   [<repo>] --symbol src/git.ts::git --max-tokens 8000 [--path 'src/**'] --out plan/
 ```
 
 ```
@@ -147,6 +148,35 @@ result: 2 chunks, ~6401 tokens in 3 units, at most 8000 per chunk
   file's first lines; a file with no entities is `any` for that chunk alone. A chunk
   holding only later parts of an entity may not change them: its file says so, and
   shows that code for context. Symlinks and submodules are skipped.
+- **callers**: the call sites of one top-level entity, `--symbol <file>::<name>` (`<file>`
+  from the repository's top), so a change to it can be carried to every caller in
+  parallel. A call site is a line that names it as a whole identifier, outside comments
+  and strings (`git(`, `x.git`, `{ git }`, `import { git }`), in a tracked or untracked
+  file in a language sarhad parses; the match is by name, not by binding, so a different
+  `git` counts too. Each unit is the top-level entity that holds such lines (a class
+  for a call in one of its methods), or the run of import and other top-level lines
+  that does; the symbol's own definition is not a caller. Units go into chunks in file
+  and line order, never cut: an entity larger than the budget is a chunk of its own,
+  over the budget, with a WARN. In the chunk file a line that names the symbol starts
+  with `> `, every other with two spaces. `--out` also writes `chunk-NN.yaml`, a scope
+  that lets the chunk `edit` exactly its entities, with no `add`: copy those into
+  `.scopes/` and `sarhad scopes` finds no ERROR, and `check` flags an edit outside
+  them. Top-level lines (imports) are open to every chunk scoped to the file. A file
+  whose path holds `*` or `?` is not searched, since a scope would read it as a glob.
+
+  ```
+  $ sarhad split callers . --symbol src/git.ts::git --max-tokens 2000 --path src/cli.ts
+  chunk 1 ~1824 tokens
+    src/cli.ts:7-20  <top-level>  ~396
+    src/cli.ts:57-63  findingsOf  ~227
+    src/cli.ts:116-165  start  ~1159
+  chunk 2 ~380 tokens
+    src/cli.ts:173-181  linkNodeModules  ~290
+  chunk 3 ~4628 tokens
+    src/cli.ts:183-349  check  ~4537
+  WARN chunk 3 is ~4628 tokens, over --max-tokens 2000
+  result: 3 chunks, ~6832 tokens in 5 units, at most 2000 per chunk
+  ```
 
 The budget covers the whole chunk file: instructions, headings and code. A file that fits
 stays in one chunk; a larger one is split between units, and a unit larger than the
