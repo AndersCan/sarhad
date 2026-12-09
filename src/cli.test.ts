@@ -1,6 +1,6 @@
 // One test per hand-tested edge case: a real git repo in a temp dir, `start`, an edit, `check --json`.
 import { after, test } from "node:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git as gitIn, snapshotCommit, stateDir } from "./git.ts";
 import { QUERY_REVISION } from "./lang.ts";
@@ -503,6 +503,36 @@ test("start over an edit with no scopes written exits 0", () => {
   const dir = init({});
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
   assert.equal(cli(["start", dir]).status, 0);
+});
+
+test("start over an out-of-scope edit when a scope file does not parse exits 2 and the base file is unchanged", () => {
+  const dir = repo({ g: "'src/a**/util.ts': any\n" });
+  const baseFile = join(git({ dir, args: ["rev-parse", "--absolute-git-dir"] }), "sarhad", "base");
+  const before = readFileSync(baseFile, "utf8");
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  write(dir, { "NOTES.md": "moved\n" });
+  for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2, restarted.stderr);
+  assert.match(restarted.stderr, /^uncommitted edits cannot be checked: the scopes do not read \(scope glob "src\/a\*\*\/util\.ts" .*\); fix them, or commit or discard the edits, then run 'sarhad start .+' again$/m);
+  assert.equal(readFileSync(baseFile, "utf8"), before);
+});
+
+test("start over an out-of-scope edit when a scope file cannot be read exits 2", () => {
+  const dir = repo({ g: "src/a.ts: any\n" });
+  mkdirSync(join(dir, ".scopes", "unreadable.yaml"));
+  edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
+  write(dir, { "NOTES.md": "moved\n" });
+  for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2, restarted.stderr);
+  assert.match(restarted.stderr, /^uncommitted edits cannot be checked: the scopes do not read \(/m);
+});
+
+test("start on a clean tree with a scope file that does not parse exits 0 and records the base", () => {
+  const dir = init({ g: "'src/a**/util.ts': any\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  assert.ok(existsSync(join(git({ dir, args: ["rev-parse", "--absolute-git-dir"] }), "sarhad", "base")));
 });
 
 test("repo given as a subdirectory: start and check read its files by repo-root path, not doubled", () => {

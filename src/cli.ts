@@ -119,13 +119,13 @@ function recordScopes(options: ScopeRecord): void {
   renameSync(temporary, scopesFile);
 }
 
-/** The scopes as written; none when there are none or they do not parse (start then records the base anyway, as before). */
-function scopesOrNone(repo: string): Scope[] {
+/** The scopes as written; `unreadable` when scope files exist but do not read or parse. */
+function scopesAsWritten(repo: string): { scopes: Scope[] } | { unreadable: string } {
   try {
     const parsed = parseScopes(readScopeFiles(repo));
-    return parsed.ok ? parsed.scopes : [];
-  } catch {
-    return [];
+    return parsed.ok ? { scopes: parsed.scopes } : { unreadable: parsed.message };
+  } catch (error: unknown) {
+    return { unreadable: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -167,7 +167,12 @@ async function start(input: string): Promise<number> {
   // Pending edits outside every scope would be folded into the base unchecked: refuse, so they are committed or scoped first.
   const tip = git(repo, ["rev-parse", "HEAD"]);
   const hasPendingEdits = base !== tip;
-  const scopes = hasPendingEdits ? scopesOrNone(repo) : [];
+  const written = hasPendingEdits ? scopesAsWritten(repo) : { scopes: [] };
+  if ("unreadable" in written) {
+    console.error(`uncommitted edits cannot be checked: the scopes do not read (${written.unreadable}); fix them, or commit or discard the edits, then run 'sarhad start ${repo}' again`);
+    return 2;
+  }
+  const scopes = written.scopes;
   if (scopes.length > 0) {
     const outside = new Set<string>();
     for (const change of fileChanges(repo, "HEAD")) {
