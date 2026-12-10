@@ -95,7 +95,7 @@ The command exits 1. It exits 1 on any ERROR, and 0 on WARN only. `--json` print
 | WARN | A glob matches no tracked file | `WARN src/missing/*.ts: beta's glob src/missing/*.ts matches no tracked file` |
 | WARN | Two agents may both add to a planned file | `WARN src/new.ts: alpha and beta may both add here; new names may collide` |
 
-An exact path, with no `*` or `?`, is a planned file. Its agents' pairs are checked as above. It gets no "matches no tracked file" WARN when its folder holds tracked files. A path in a folder with no tracked files gets that WARN. A path at the repo root never does.
+An exact path, with no `*` or `?`, is a planned file. Its agents' pairs are checked as above. It gets no "matches no tracked file" WARN when its folder holds tracked files. A path in a folder with no tracked files gets that WARN; its pairs are still checked when another agent's scope also names or matches it. A path at the repo root never does.
 
 `sarhad start` prints the same findings, but it does not fail on them.
 

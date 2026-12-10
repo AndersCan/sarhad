@@ -502,7 +502,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const exit = creep || errors.length || planned.length ? 1 : 0;
 
   if (asJson) {
-    console.log(JSON.stringify({ base, changes: reported, cosmetic, apiChanges, newErrors: errors, warnings,
+    console.log(JSON.stringify({ base, changes: reported, cosmetic, apiChanges, newErrors: errors, scopeErrors: planned, warnings,
       timings: Object.fromEntries(nowSnaps.map((s) => [s.plugin, s.ms])), exit }, null, 2));
     return exit;
   }
