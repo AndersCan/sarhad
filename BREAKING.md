@@ -40,7 +40,8 @@
 - Two scope files naming one agent, such as `.scopes/alpha.yaml` beside
   `.scopes/alpha.yml`, are refused: `scopes` and `check` exit 2 with
   `both name agent alpha; keep one file per agent`. They used to be read as
-  one agent's scopes with the duplicate silent. Delete one of the two files.
+  one agent's scopes with the duplicate silent. Delete one of the two files,
+  commit, and run `sarhad start` again.
 
 ## 0.4.0
 

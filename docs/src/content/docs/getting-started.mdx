@@ -46,10 +46,7 @@ expect(addItem([], "pen").length === 1, "addItem adds one item");
 
 Put `tsconfig.json` and both files in a git repo. The files need not be committed; `start` handles that, below.
 
-The TypeScript check runs only when `tsconfig.json` exists. A `package.json` is not needed. Two settings in `tsconfig.json` matter:
-
-- Set `rootDir` to `src`. Without it, the check reports `TS5011` on `tsconfig.json`, and that error counts against the base.
-- Do not import `node:` modules in the test file. Without `@types/node`, the check reports `TS2591` on each import. The test file uses a small `expect` helper instead.
+The TypeScript check runs only when `tsconfig.json` exists. A `package.json` is not needed. Do not import `node:` modules in the test file: without `@types/node`, the check reports `TS2591` on each import. The test file uses a small `expect` helper instead.
 
 ```json
 {
