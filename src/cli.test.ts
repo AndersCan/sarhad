@@ -265,6 +265,17 @@ test("move in scope: one change, moved from a.ts, not CREEP", () => {
   checked.exitIs(0);
 });
 
+test("two scopes on one planned new file are an ERROR in check, exit 1, before and after the file is written", () => {
+  const dir = repo({ p: "src/new.ts: any\n", q: "src/new.ts:\n  edit: [made]\n" });
+  const before = cli(["check", dir]);
+  assert.match(before.stdout, /^ERROR src\/new\.ts: /m);
+  assert.match(before.stdout, /result: 0 CREEP, 0 new errors, 1 scope ERROR\n/);
+  assert.equal(before.status, 1);
+  write(dir, { "src/new.ts": "export const made = 1;\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "new file"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["check", dir]).status, 1);
+});
+
 test("OVERLAP: two agents may edit the same entity, flagged but not a failure", () => {
   const dir = repo({
     p: "src/a.ts:\n  edit: [foo]\n",
