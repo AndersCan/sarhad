@@ -7,7 +7,7 @@
 import { claims, inAnyScope, parseScopes, readScopeFiles, type Scope } from "./scopes.ts";
 import { type Command, HELP, parseArgs } from "./args.ts";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -371,9 +371,10 @@ async function check(input: string, asJson: boolean): Promise<number> {
   function rootRel(snapshot: Snapshot): Snapshot {
     if (prefix === "") return snapshot;
     const api: ApiEntry[] = [];
-    for (const entry of snapshot.api) api.push({ ...entry, file: prefix + entry.file });
+    // Joined then normalized: a plugin file outside the subdirectory is "../" relative (pkg/app/../../common/x.ts).
+    for (const entry of snapshot.api) api.push({ ...entry, file: posix.normalize(prefix + entry.file) });
     const diags: Diag[] = [];
-    for (const diag of snapshot.diags) diags.push({ ...diag, file: prefix + diag.file });
+    for (const diag of snapshot.diags) diags.push({ ...diag, file: posix.normalize(prefix + diag.file) });
     return { ...snapshot, api, diags };
   }
 
