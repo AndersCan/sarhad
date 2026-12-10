@@ -348,6 +348,7 @@ export async function implementUnits(repo: string, options: Selection): Promise<
   const listed = git(repo, ["ls-files", "-z", "--full-name", "--cached", "--others", "--exclude-standard", "--", ":/"]);
   const tracked = uniqueNames(listed.split("\0").filter(Boolean)).sort();
   const files = tracked.filter((file) => !ignored(file) && (options.patterns.length > 0 ? selected(file, options) : supported.some((extension) => file.endsWith(extension))));
+  const renamedFrom = new Map(fileChanges(repo, "HEAD").flatMap((change) => (change.oldFile ? [[change.file, change.oldFile] as const] : [])));
   const units: Unit[] = [];
   for (const file of files) {
     const absolute = join(top, file);
@@ -355,7 +356,8 @@ export async function implementUnits(repo: string, options: Selection): Promise<
     if (!lstatSync(absolute, { throwIfNoEntry: false })?.isFile()) continue;
     const text = readFileSync(absolute, "utf8");
     if (text.includes("\0")) continue;
-    units.push(...(await fileUnits(file, text)));
+    const from = renamedFrom.get(file);
+    units.push(...(await fileUnits(file, text)).map((unit) => (from ? { ...unit, renamedFrom: from } : unit)));
   }
   return units;
 }
