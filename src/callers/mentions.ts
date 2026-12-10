@@ -53,6 +53,9 @@ interface CollectMentionRowsOptions {
 function collectMentionRows(node: Node, options: CollectMentionRowsOptions): void {
   if (node.childCount === 0) {
     if (isIdentifierType(node.type) && node.text === options.name) options.rows.add(node.startPosition.row);
+    if (node.type === "regex_pattern" && hasWholeWord(node.text, { name: options.name })) {
+      for (let row = node.startPosition.row; row <= node.endPosition.row; row++) options.rows.add(row);
+    }
     return;
   }
   for (const child of node.children) if (child) collectMentionRows(child, options);
@@ -60,6 +63,17 @@ function collectMentionRows(node: Node, options: CollectMentionRowsOptions): voi
 
 function isIdentifierType(type: string): boolean {
   return type.endsWith("identifier") || type.endsWith("identifier_pattern");
+}
+
+interface HasWholeWordOptions {
+  name: string;
+}
+
+/** True when `options.name` occurs in `pattern` not preceded or followed by an identifier character. */
+function hasWholeWord(pattern: string, options: HasWholeWordOptions): boolean {
+  const escaped = options.name.replace(/[$]/g, "\\$");
+  const word = new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`);
+  return word.test(pattern);
 }
 
 /** The code around one mention: the top-level entity names it falls in, and the first and last line of that code. */
