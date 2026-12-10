@@ -4,6 +4,7 @@
 # The version is compared with the one at github.event.before (the previous main tip). A push that leaves it
 # unchanged makes one gh call and publishes nothing unless the release lacks sarhad.tgz.
 # With no usable previous commit (manual run, force-push) the gh check decides.
+# A gh error other than a missing release fails the run; it is never read as "no release".
 # A release that exists without sarhad.tgz (an earlier run died before the upload) is rebuilt from its tag's commit,
 # not from the pushed one, so a later push can't change what gets uploaded.
 # The package is compiled JavaScript, so `npm install -g <release url>` needs no build tools.
@@ -46,11 +47,14 @@ jobs:
           if [ -n "$BEFORE" ]; then
             PREV=$(git show "$BEFORE:package.json" 2>/dev/null | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version' 2>/dev/null || true)
           fi
-          if ASSETS=$(gh release view "$V" --json assets -q '.assets[].name' 2>/dev/null); then
+          if ASSETS=$(gh release view "$V" --json assets -q '.assets[].name' 2>&1); then
             EXISTS=true
-          else
+          elif printf '%s\n' "$ASSETS" | grep -qiE 'not found|HTTP 404'; then
             EXISTS=false
             ASSETS=""
+          else
+            echo "::error::gh could not read release $V: $ASSETS"
+            exit 1
           fi
           echo "exists=$EXISTS" >> "$GITHUB_OUTPUT"
           if printf '%s\n' "$ASSETS" | grep -qx sarhad.tgz; then

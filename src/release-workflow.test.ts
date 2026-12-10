@@ -30,6 +30,8 @@ interface FixtureOptions {
    * the previous commit in a bare origin only, so the checkout has no local tag.
    */
   tag?: "previous" | "head" | "origin";
+  /** Makes every `release view` fail with this stderr text, as a gh outage does. */
+  ghError?: string;
 }
 
 interface RunStepOptions {
@@ -99,7 +101,8 @@ function fixture(options: FixtureOptions) {
     "#!/bin/sh",
     'echo "$*" >> "$GH_LOG"',
     'if [ "$1 $2" = "release view" ]; then',
-    '  [ "$FAKE_RELEASE" = 1 ] || exit 1',
+    '  [ -z "$FAKE_GH_ERROR" ] || { echo "$FAKE_GH_ERROR" >&2; exit 1; }',
+    '  [ "$FAKE_RELEASE" = 1 ] || { echo "release not found" >&2; exit 1; }',
     '  printf "%s\\n" "$FAKE_ASSETS"',
     "fi",
     "exit 0",
@@ -112,6 +115,7 @@ function fixture(options: FixtureOptions) {
     PATH: `${bin}:${process.env.PATH}`,
     FAKE_RELEASE: options.release ? "1" : "0",
     FAKE_ASSETS: options.assets,
+    FAKE_GH_ERROR: options.ghError ?? "",
     GH_LOG: join(dir, "gh.log"),
     GITHUB_OUTPUT: join(dir, "out.txt"),
     GITHUB_SHA: "abc123",
@@ -209,6 +213,13 @@ test("a push that leaves the version as it was, with no release, is skipped afte
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", exists: "false", skip: "true" });
   assert.equal(ghCalls(env.GH_LOG), "release view v0.1.0 --json assets -q .assets[].name");
+});
+
+test("a gh outage while reading the release fails the run instead of skipping it", () => {
+  const { dir, env } = fixture({ release: false, assets: "", version: "0.1.0", ghError: "HTTP 502: Bad Gateway" });
+  const result = runStep(steps[checkIndex], { env, cwd: dir });
+  assert.equal(result.status, 1);
+  assert.match(output(result), /::error::gh could not read release v0\.1\.0: HTTP 502/);
 });
 
 test("a release whose tag exists only on origin is rebuilt from that tag's commit", () => {
