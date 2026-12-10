@@ -216,7 +216,7 @@ function markerSizes(top: string, options: MarkerSizesOptions): Map<string, numb
   if (files.length === 0) return sizes;
   const paths = files.join("\0");
   const fields = source === undefined
-    ? git(top, ["check-attr", "-z", "--stdin", "conflict-marker-size"], { input: `${paths}\0` }).split("\0")
+    ? git(top, ["check-attr", "-z", "--stdin", "conflict-marker-size"], { input: `${paths}\0`, raw: true }).split("\0")
     : treeMarkerFields(top, { paths, source });
   for (let index = 0; index + 2 < fields.length; index += 3) {
     const size = Number.parseInt(fields[index + 2], 10);
@@ -250,7 +250,7 @@ function treeMarkerFields(top: string, options: TreeMarkerFieldsOptions): string
   try {
     const env = { ...process.env, GIT_INDEX_FILE: join(dir, "index") };
     git(top, ["read-tree", options.source], { env });
-    return git(top, ["check-attr", "--cached", "-z", "--stdin", "conflict-marker-size"], { env, input: `${options.paths}\0` }).split("\0");
+    return git(top, ["check-attr", "--cached", "-z", "--stdin", "conflict-marker-size"], { env, input: `${options.paths}\0`, raw: true }).split("\0");
   } finally {
     scratch.remove(dir);
   }
