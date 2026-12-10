@@ -143,7 +143,7 @@ test("a parse error that is not an unknown option is reported with the command's
   assert.deepEqual(parseArgs(["check", "--json=1"]), usageErr("Option '--json' does not take an argument", USAGE.check));
 });
 
-test("a git failure prints git's first stderr line once, exit 2", () => {
+test("a recorded base git cannot read prints one sarhad line naming it, exit 2", () => {
   const repo = tmp();
   git(repo, ["init", "-q"]);
   writeFileSync(join(repo, "a.ts"), "export const a = 1\n");
@@ -155,7 +155,7 @@ test("a git failure prints git's first stderr line once, exit 2", () => {
   const failed = sarhad(["check", repo]);
   assert.equal(failed.status, 2);
   assert.equal(failed.stderr.trimEnd().split("\n").length, 1);
-  assert.match(failed.stderr, /^sarhad: fatal: /);
+  assert.match(failed.stderr, /^sarhad: recorded base 0123456789ab cannot be read /);
 });
 
 test("a clean check that lists changes says so, exit 0", () => {
