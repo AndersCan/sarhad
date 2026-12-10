@@ -69,7 +69,7 @@ function tsc(options: TscOptions) {
   const { dir, out, extra } = options;
   const result = spawnSync(config.tscPath, ["-p", dir, "--declaration", "--emitDeclarationOnly", "--declarationMap",
     "--noEmit", "false", "--noEmitOnError", "false", "--incremental", "false", "--composite", "false",
-    "--outDir", out, "--pretty", "false", ...extra], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28, timeout: config.tscTimeoutMs });
+    "--outDir", out, "--pretty", "false", ...extra], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28, timeout: config.tscTimeoutMs, killSignal: "SIGKILL" });
   if (result.error) throw result.error;
   return result;
 }
@@ -89,10 +89,10 @@ export const typescript: Plugin = {
       diags = parseDiags({ dir, stdout: run.stdout });
     }
     const stderr = run.stderr.trim();
-    // A run killed by a signal, or exiting non-zero with no diagnostics, crashed: that is not a result.
+    // A run killed by a signal, or exiting non-zero with no diagnostics or with stderr output, crashed: that is not a result.
     const killed = run.signal !== null;
-    const exitedWithoutDiagnostics = run.status !== 0 && diags.length === 0;
-    if (killed || exitedWithoutDiagnostics) {
+    const exitedWithoutResult = run.status !== 0 && (diags.length === 0 || stderr !== "");
+    if (killed || exitedWithoutResult) {
       throw new Error(`tsc crashed (status ${run.status}, signal ${run.signal}): ${stderr}`);
     }
     // The .d.ts.map names the source file, whatever rootDir/outDir layout the project uses.
