@@ -90,7 +90,7 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
   if (c.path === "<top-level>") {
     // Imports and top-level statements: any agent scoped to the file may need them.
     for (const s of scopes) if (s.re.test(c.file)) agents.add(s.agent);
-    return { agents: [...agents], why: "no scope covers this file" };
+    return { agents: [...agents], why: agents.size ? "" : "no scope covers this file" };
   }
   const newTop = c.type === "added" && !c.path.includes("::");
   const created = (r: Rule) => c.fileCreated && r.add;
@@ -106,8 +106,12 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
     }
     // Leaving the old file is an edit there; arriving is an add here. Both must be allowed.
     // Checked arriving first: when both ends refuse, the name the agent may not edit is the reason shown, not the add.
+    const beforeTo = why;
     const to = allows(c.file, (r) => r.add || r.append || created(r), () => `cannot add to ${c.file}`);
-    const from = allows(oldFile, (r) => r.edit.includes(oldTop), notListed(c.oldPath ?? c.path));
+    const destRefused = why !== beforeTo;
+    const sourceWhy = notListed(c.oldPath ?? c.path);
+    // When the destination refused, only a scope that also covers the destination may replace that reason with a source one.
+    const from = allows(oldFile, (r) => r.edit.includes(oldTop), (scope) => destRefused && !scope.re.test(c.file) ? why : sourceWhy(scope));
     for (const a of from) if (to.has(a)) agents.add(a);
     if (from.size && to.size && !agents.size) why = "move needs one agent allowed at both ends";
   } else {
@@ -116,7 +120,7 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
       (r) => created(r) || (newTop && (r.add || r.append)) || (!newTop && names.every((n) => r.edit.includes(n)) ),
       notListed(c.top))) agents.add(a);
   }
-  return { agents: [...agents], why };
+  return { agents: [...agents], why: agents.size ? "" : why };
 }
 
 export const inAnyScope = (file: string, scopes: Scope[]) => scopes.some((s) => s.re.test(file));
