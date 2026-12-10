@@ -240,9 +240,9 @@ async function start(input: string): Promise<number> {
   // One snapshot per plugin, in the order the plugins were given.
   const snapshots = await snapshotAll(repo, plugins);
   for (const [index, plugin] of plugins.entries()) {
-    const s = snapshots[index];
-    writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(rootRelative(s, { prefix })));
-    console.log(`${s.plugin}: base has ${s.diags.length} errors, ${s.api.length} public declarations (${s.ms} ms)`);
+    const snapshot = snapshots[index];
+    writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(rootRelative(snapshot, { prefix })));
+    console.log(`${snapshot.plugin}: base has ${snapshot.diags.length} errors, ${snapshot.api.length} public declarations (${snapshot.ms} ms)`);
   }
   recordScopes({ repo, scopesFile: join(cacheDir, "scopes.json") });
   // The base moves only once every snapshot and the scopes exist: a failed start keeps the previous base.
