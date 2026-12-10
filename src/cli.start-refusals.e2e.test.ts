@@ -87,3 +87,28 @@ test("start refusal with only tracked edits shows only the checkout step, and fo
   assert.doesNotMatch(refused.stderr, /clean/);
   runDiscardThenStart(dir, { stderr: refused.stderr });
 });
+
+test("rebase refusal for a snapshot base names steps that clear it, so following them lets rebase proceed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-start-"));
+  dirs.push(dir);
+  write(dir, { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\n" });
+  for (const args of [["init", "-q"], ["config", "user.email", "t@x"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-qm", "base"]]) git({ dir, args });
+  const onto = git({ dir, args: ["rev-parse", "HEAD"] });
+  write(dir, { "src/a.ts": "export const a = 2;\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  const refused = cli(["rebase", onto, dir]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /holds edits that were not committed when start ran, and a rebase cannot carry them; /);
+  const advice = /; (.+)$/m.exec(refused.stderr.trim());
+  assert.ok(advice, refused.stderr);
+  assert.match(advice[1], /commit the edits/);
+  const start = /'(sarhad start [^']+)'/.exec(advice[1]);
+  assert.ok(start, refused.stderr);
+  git({ dir, args: ["add", "-A"] });
+  git({ dir, args: ["commit", "-qm", "agent edits"] });
+  const startArgs = start[1].split(" ").slice(1);
+  const restarted = cli(startArgs);
+  assert.equal(restarted.status, 0, restarted.stderr);
+  const rebased = cli(["rebase", onto, dir]);
+  assert.doesNotMatch(rebased.stderr, /holds edits/);
+});
