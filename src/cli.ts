@@ -183,6 +183,19 @@ async function start(input: string): Promise<number> {
     const editsPending = base !== head && git(repo, ["rev-parse", `${base}^{tree}`]) !== git(repo, ["rev-parse", `${previous}^{tree}`]);
     if (headUnmoved && editsPending) {
       console.error(`working tree changed since base ${previousShort}; run 'sarhad check ${repo}', then commit or discard the changes before 'sarhad start' again`);
+      const changedFiles = [...new Set(fileChanges(repo, previous).map((change) => change.file))].sort();
+      const untracked = new Set(git(repo, ["ls-files", "--others", "--exclude-standard", "-z"]).split("\0"));
+      const untrackedPaths = changedFiles.filter((file) => untracked.has(file));
+      const trackedPaths = changedFiles.filter((file) => !untracked.has(file));
+      const discardSteps: string[] = [];
+      const trackedList = trackedPaths.join(" ");
+      const untrackedList = untrackedPaths.join(" ");
+      const changedList = changedFiles.join(", ");
+      if (trackedPaths.length > 0) discardSteps.push(`git -C ${repo} checkout -- ${trackedList}`);
+      if (untrackedPaths.length > 0) discardSteps.push(`git -C ${repo} clean -f -- ${untrackedList}`);
+      const discardCommand = discardSteps.join(" && ");
+      console.error(`changed: ${changedList}`);
+      if (discardSteps.length > 0) console.error(`discard with: ${discardCommand}`);
       return 2;
     }
   }

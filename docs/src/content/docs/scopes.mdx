@@ -116,6 +116,8 @@ sarhad start /home/you/shop
 
 ```
 working tree changed since base ba06e3981ca0; run 'sarhad check /home/you/shop', then commit or discard the changes before 'sarhad start' again
+changed: src/a.ts, src/new.ts
+discard with: git -C /home/you/shop checkout -- src/a.ts && git -C /home/you/shop clean -f -- src/new.ts
 ```
 
-The command exits 2 here. Each message names its fix. The base is the commit `sarhad start` records, and uncommitted edits would enter it unchecked, so `start` refuses rather than record them. With no scopes written, `start` skips the uncovered-edits case.
+The command exits 2 here. The changed paths include untracked files. The discard step names only those paths, so files `start` did not see change are left alone; it omits the `clean` step when no untracked file changed. Each message names its fix. The base is the commit `sarhad start` records, and uncommitted edits would enter it unchecked, so `start` refuses rather than record them. With no scopes written, `start` skips the uncovered-edits case.
