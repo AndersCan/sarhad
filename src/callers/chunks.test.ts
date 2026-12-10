@@ -271,3 +271,13 @@ test("a multi-line import is not left alone in a chunk of its own", async () => 
   const chunks = packCallers([multiLineImport, multiLineSite], { budget: multiLineSite.tokens + 1 });
   assert.ok(chunks.every((chunk) => chunk.units.some((one) => one.file !== "src/a.ts")));
 });
+
+test("packCallers keeps a call after an unclosed brace that is not an import as a call site", function () {
+  const site = unit("src/site.ts", { tokens: 100, entities: ["checkout"] });
+  const rows = [{ text: "const totals = {", line: 1 }, { text: "> applyDiscount();", line: 2 }];
+  const other: Unit = { file: "src/other.ts", rows, tokens: 72, entities: ["checkout"] };
+  assert.deepEqual(packCallers([site, other], { budget: 153 }), [
+    { id: 1, tokens: 100, units: [site] },
+    { id: 2, tokens: 72, units: [other] },
+  ]);
+});
