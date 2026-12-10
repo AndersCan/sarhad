@@ -515,6 +515,35 @@ test("git mv inside an edit-list scope is clean; an unlisted entity is CREEP for
   creep.exitIs(1);
 });
 
+interface NewlineMoveOptions { scopes: string; target: string }
+
+/** A committed, started repo whose src/a\nb.ts (newline in the name) defines x; `git mv` moves it to `target`. */
+function newlineMoveRepo(options: NewlineMoveOptions): string {
+  const dir = init({ alpha: options.scopes });
+  assert.equal(spawnSync("git", ["rm", "-q", "src/b.ts"], { cwd: dir, encoding: "utf8" }).status, 0);
+  write(dir, { "src/a.ts": "export function foo(n: number): number {\n  return n + 1;\n}\n", "src/a\nb.ts": "export const x = 1;\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "newline name"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  mkdirSync(dirname(join(dir, options.target)), { recursive: true });
+  assert.equal(spawnSync("git", ["mv", "src/a\nb.ts", options.target], { cwd: dir, encoding: "utf8" }).status, 0);
+  return dir;
+}
+
+test("git mv of a newline-named file inside an edit-list scope is clean (sarhad#106)", () => {
+  const dir = newlineMoveRepo({ scopes: "src/**:\n  edit: [x]\n", target: "src/d.ts" });
+  const checked = check(dir);
+  assert.deepEqual(checked.row("src/d.ts::x").agents, ["alpha"]);
+  assert.equal(checked.row("src/d.ts::x").creep, false);
+  checked.exitIs(0);
+});
+
+test("git mv of a newline-named file out of its edit-list scope is CREEP", () => {
+  const dir = newlineMoveRepo({ scopes: "src/**:\n  edit: [x]\n", target: "lib/d.ts" });
+  const checked = check(dir);
+  assert.equal(checked.row("lib/d.ts::x").creep, true);
+  checked.exitIs(1);
+});
+
 test("sarhad#26 stays: move to an unscoped path is CREEP", () => {
   const dir = repoNotImporting({ g: "src/b.ts: any\n" });
   assert.equal(spawnSync("mv", [join(dir, "src/b.ts"), join(dir, "src/stray.ts")]).status, 0);
