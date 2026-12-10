@@ -15,3 +15,10 @@ test("sarhad#93: two edits 2000 lines apart in a 2001-line text count as two lin
   now[2000] = "last changed";
   assert.deepEqual(lineDelta({ before: old.join("\n"), after: now.join("\n") }), { added: 2, removed: 2 });
 });
+
+test("a middle of matchable lines exactly at the cell cap is still diffed exactly", () => {
+  const old = Array.from({ length: 2000 }, (_, index) => `line ${index}`);
+  const reversed = [...old].reverse();
+  // 2000 x 2000 lines that all appear on both sides is exactly the cap: one line is kept.
+  assert.deepEqual(lineDelta({ before: old.join("\n"), after: reversed.join("\n") }), { added: 1999, removed: 1999 });
+});
