@@ -480,6 +480,25 @@ test("start over an edit outside every scope, after an unrelated commit, exits 2
   checked.exitIs(1);
 });
 
+test("sarhad#110: rename inside an edit-list scope is clean", () => {
+  const dir = repo({ alpha: "src/**:\n  edit: [x]\n" });
+  assert.equal(spawnSync("mv", [join(dir, "src/b.ts"), join(dir, "src/c.ts")]).status, 0);
+  const checked = check(dir);
+  const moved = checked.row("src/c.ts::x");
+  assert.equal(moved.type, "moved");
+  assert.deepEqual(moved.agents, ["alpha"]);
+  assert.equal(moved.creep, false);
+  checked.exitIs(0);
+});
+
+test("sarhad#26 stays: move to an unscoped path is CREEP", () => {
+  const dir = repo({ g: "src/b.ts: any\n" });
+  assert.equal(spawnSync("mv", [join(dir, "src/b.ts"), join(dir, "src/stray.ts")]).status, 0);
+  const checked = check(dir);
+  assert.equal(checked.row("src/stray.ts::x").creep, true);
+  checked.exitIs(1);
+});
+
 test("start over a file renamed outside every scope exits 2 and names both paths", () => {
   const dir = repo({ g: "src/a.ts: any\n" });
   assert.equal(spawnSync("mv", [join(dir, "src/b.ts"), join(dir, "src/stray.ts")]).status, 0);
