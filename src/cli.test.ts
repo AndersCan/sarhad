@@ -500,6 +500,21 @@ test("sarhad#110: rename inside an edit-list scope is clean", () => {
   checked.exitIs(0);
 });
 
+test("git mv inside an edit-list scope is clean; an unlisted entity is CREEP for its name", () => {
+  const dir = repoNotImporting({ alpha: "src/**:\n  edit: [x]\n" });
+  assert.equal(spawnSync("git", ["mv", "src/b.ts", "src/c.ts"], { cwd: dir, encoding: "utf8" }).status, 0);
+  const clean = check(dir);
+  assert.deepEqual(clean.row("src/c.ts::x").agents, ["alpha"]);
+  assert.equal(clean.row("src/c.ts::x").creep, false);
+  clean.exitIs(0);
+
+  const other = repoNotImporting({ alpha: "src/**:\n  edit: [other]\n" });
+  assert.equal(spawnSync("git", ["mv", "src/b.ts", "src/c.ts"], { cwd: other, encoding: "utf8" }).status, 0);
+  const creep = check(other);
+  assert.equal(creep.row("src/c.ts::x").why, "x not in alpha's edit list");
+  creep.exitIs(1);
+});
+
 test("sarhad#26 stays: move to an unscoped path is CREEP", () => {
   const dir = repoNotImporting({ g: "src/b.ts: any\n" });
   assert.equal(spawnSync("mv", [join(dir, "src/b.ts"), join(dir, "src/stray.ts")]).status, 0);

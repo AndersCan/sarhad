@@ -105,8 +105,9 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
       if (ownsBoth && allowsBoth) agents.add(scope.agent);
     }
     // Leaving the old file is an edit there; arriving is an add here. Both must be allowed.
-    const from = allows(c.oldFile!, (r) => r.edit.includes(c.oldPath!.split("::")[0]), notListed(c.oldPath!));
+    // Checked arriving first: when both ends refuse, the name the agent may not edit is the reason shown, not the add.
     const to = allows(c.file, (r) => r.add || r.append || created(r), () => `cannot add to ${c.file}`);
+    const from = allows(oldFile, (r) => r.edit.includes(oldTop), notListed(c.oldPath ?? c.path));
     for (const a of from) if (to.has(a)) agents.add(a);
     if (from.size && to.size && !agents.size) why = "move needs one agent allowed at both ends";
   } else {
