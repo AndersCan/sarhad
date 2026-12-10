@@ -36,7 +36,12 @@ function cacheFile(cacheDir: string, plugin: Plugin): string {
 }
 
 /** A snapshot with its paths made repo-root relative: plugins report them relative to the folder they ran in. */
-function rootRelative(snapshot: Snapshot, prefix: string): Snapshot {
+interface RootRelativeOptions {
+  prefix: string; // the folder the plugin ran in, as `git rev-parse --show-prefix` prints it
+}
+
+function rootRelative(snapshot: Snapshot, options: RootRelativeOptions): Snapshot {
+  const { prefix } = options;
   if (prefix === "") return snapshot;
   const api: ApiEntry[] = [];
   // Joined then normalized: a plugin file outside the subdirectory is "../" relative (pkg/app/../../common/x.ts).
@@ -232,8 +237,11 @@ async function start(input: string): Promise<number> {
   // The working tree is the base right now, so check it in place: no worktree, warm caches.
   const plugins = PLUGINS.filter((p) => p.applies(repo));
   const prefix = git(repo, ["rev-parse", "--show-prefix"]);
-  for (const s of await snapshotAll(repo, plugins)) {
-    writeFileSync(cacheFile(cacheDir, PLUGINS.find((p) => p.id === s.plugin)!), JSON.stringify(rootRelative(s, prefix)));
+  // One snapshot per plugin, in the order the plugins were given.
+  const snapshots = await snapshotAll(repo, plugins);
+  for (const [index, plugin] of plugins.entries()) {
+    const s = snapshots[index];
+    writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(rootRelative(s, { prefix })));
     console.log(`${s.plugin}: base has ${s.diags.length} errors, ${s.api.length} public declarations (${s.ms} ms)`);
   }
   recordScopes({ repo, scopesFile: join(cacheDir, "scopes.json") });
@@ -348,7 +356,7 @@ async function rebase(cmd: Rebase): Promise<number> {
   const prefix = git(repo, ["rev-parse", "--show-prefix"]);
   for (const [index, plugin] of plugins.entries()) {
     const snapshot = snapshots[index];
-    writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(rootRelative(snapshot, prefix)));
+    writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(rootRelative(snapshot, { prefix })));
     console.log(`${plugin.id}: new base has ${snapshot.diags.length} errors, ${snapshot.api.length} public declarations (${snapshot.ms} ms)`);
   }
   // The first record wins over any start run at the new base, so moving the base never widens a scope.
@@ -390,7 +398,9 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const scopes = parsed.scopes;
   // Change paths are repo-root relative; plugins report paths relative to `repo`. Prefix them so both match.
   const prefix = git(repo, ["rev-parse", "--show-prefix"]);
-  const rootRel = (snapshot: Snapshot) => rootRelative(snapshot, prefix);
+  function rootRel(snapshot: Snapshot): Snapshot {
+    return rootRelative(snapshot, { prefix });
+  }
 
   // Plugins: base from the cache written at start; a worktree only if it is missing.
   const plugins = PLUGINS.filter((p) => p.applies(repo));
