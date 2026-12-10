@@ -535,8 +535,9 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const short = base.slice(0, 12);
   const errorWord = errors.length === 1 ? "error" : "errors";
   const changeWord = rows.length === 1 ? "change" : "changes";
+  const scopeNote = planned.length ? `, ${planned.length} scope ERROR` : "";
   const verdict = exit
-    ? `result: ${creep} CREEP, ${errors.length} new ${errorWord}${planned.length ? `, ${planned.length} scope ERROR` : ""}`
+    ? `result: ${creep} CREEP, ${errors.length} new ${errorWord}${scopeNote}`
     : rows.length ? `result: clean; ${rows.length} ${changeWord} since base ${short}` : `result: clean; no changes since base ${short}`;
   console.log(verdict);
   return exit;
