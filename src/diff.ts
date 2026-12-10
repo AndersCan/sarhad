@@ -66,6 +66,15 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
         ...(fc.oldFile && be ? { oldFile: fc.oldFile } : {}),
       };
     };
+    // A moved file with no entities (comment-only) is one whole-file move, so its scope still claims it.
+    const { before: oldText, after: newText } = fc;
+    const movedFile = !!fc.oldFile && fc.oldFile !== fc.file;
+    const noEntities = a.size === 0 && b.size === 0;
+    const commentOnlyMove = movedFile && oldText !== null && newText !== null && noEntities;
+    if (commentOnlyMove) {
+      out.push({ ...mk("<file>", "moved", wholeFile(oldText), wholeFile(newText)), oldPath: "<file>" });
+      continue;
+    }
     for (const [p, ae] of a) {
       const be = b.get(p);
       if (!be) adds.push(mk(p, "added", undefined, ae));
