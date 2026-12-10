@@ -14,6 +14,21 @@ test("mentionLines counts a parameter that carries the name", async function () 
   assert.deepEqual(await mentionLines(TS_FILE, { text, name: "git" }), [1]);
 });
 
+test("mentionLines counts a regex literal whose pattern names the symbol as a whole word", async function () {
+  const text = "const pattern = /applyDiscount\\(/;\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "applyDiscount" }), [1]);
+});
+
+test("mentionLines does not count a regex literal whose pattern holds the name only as part of a longer word", async function () {
+  const text = "const pattern = /applyDiscountTotal/;\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "applyDiscount" }), []);
+});
+
+test("mentionLines still skips a string and a comment that hold the name", async function () {
+  const text = "const s = \"applyDiscount\";\n// applyDiscount\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "applyDiscount" }), []);
+});
+
 test("mentionLines is undefined for a file with no grammar even when the text is empty", async function () {
   assert.equal(await mentionLines("notes.txt", { text: "", name: "git" }), undefined);
 });
