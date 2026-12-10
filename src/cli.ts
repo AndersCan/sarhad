@@ -344,6 +344,14 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const baseFile = join(state, "base");
   if (!existsSync(baseFile)) throw new Error(`no base for ${repo}; run 'sarhad start ${repo}' first`);
   const base = readFileSync(baseFile, "utf8").trim();
+  // git gc can prune an unreferenced snapshot base; name it here rather than let git's own fatal line through.
+  const shortBase = base.slice(0, 12);
+  try {
+    git(repo, ["cat-file", "-e", `${base}^{commit}`]);
+  } catch {
+    console.error(`sarhad: recorded base ${shortBase} cannot be read (pruned by git gc?); commit or discard the changes, delete ${baseFile} and run 'sarhad start ${repo}' again`);
+    return 2;
+  }
   const cacheDir = baseCacheDir(state, base);
 
   const changes = await diffChanges(fileChanges(repo, base));
