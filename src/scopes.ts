@@ -26,7 +26,7 @@ export function globRe(options: GlobOptions): CompiledGlob {
   if (glued) return { ok: false, message: `scope glob "${glob}" in .scopes/${fileName}: ** must be a whole path segment (use * inside a name)` };
   const body = glob.replace(/\*\*\/$/, "**").replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replace(/\*\*\/|\*\*|\*|\?/g, (token) => token === "**/" ? "(?:.*/)?" : token === "**" ? ".*" : token === "*" ? "[^/]*" : "[^/]");
-  return { ok: true, re: new RegExp("^" + body + "$") };
+  return { ok: true, re: new RegExp("^" + body + "$", "s") };
 }
 
 /** File name → text of each `.scopes/*.yaml|*.yml`, sorted by name. Empty when there is no `.scopes/`. */

@@ -524,6 +524,14 @@ test("sarhad#87: a comment-only file moved inside one agent's any scopes is clea
   checked.exitIs(0);
 });
 
+test("sarhad#106: a newline in a file name is not matched by a scope glob's wildcards", () => {
+  const dir = repo({ g: "src/**: any\n" });
+  write(dir, { "src/new\nline.ts": "export const x = 1;\n" });
+  const checked = check(dir);
+  assert.deepEqual(checked.report.changes.filter((row) => row.creep), []);
+  checked.exitIs(0);
+});
+
 test("start over a file renamed outside every scope exits 2 and names both paths", () => {
   const dir = repo({ g: "src/a.ts: any\n" });
   assert.equal(spawnSync("mv", [join(dir, "src/b.ts"), join(dir, "src/stray.ts")]).status, 0);
