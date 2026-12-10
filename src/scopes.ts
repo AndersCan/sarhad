@@ -58,6 +58,8 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       const reason = error instanceof Error ? error.message : String(error);
       return { ok: false, message: `.scopes/${fileName}: ${reason}` };
     }
+    // A file that parses to a bare scalar would otherwise read as no rules: every edit is CREEP with no hint why (sarhad#192).
+    if (typeof doc !== "object") return { ok: false, message: `.scopes/${fileName}: "${String(doc)}" is not a mapping of globs` };
     for (const [glob, value] of Object.entries(doc)) {
       const options = (value && typeof value === "object" ? value : {}) as { edit?: string[] | string; add?: boolean };
       const compiled = globRe({ glob, fileName });

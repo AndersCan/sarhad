@@ -56,3 +56,16 @@ test("sarhad#157: a scope file that is not valid YAML is refused with the file n
   // The YAML error's own message follows the file name, not its class name.
   assert.ok(!parsed.ok && !parsed.message.includes("YAMLParseError"), JSON.stringify(parsed));
 });
+
+for (const [text, shown] of [["42\n", "42"], ["any\n", "any"], ["true\n", "true"]]) {
+  test(`sarhad#192: a scope file that parses to the scalar ${shown} is refused, not read as no rules`, () => {
+    assert.deepEqual(parseScopes({ "alpha.yaml": text }), {
+      ok: false,
+      message: `.scopes/alpha.yaml: "${shown}" is not a mapping of globs`,
+    });
+  });
+}
+
+test("sarhad#192: an empty scope file still reads as no rules", () => {
+  assert.deepEqual(parseScopes({ "alpha.yaml": "" }), { ok: true, scopes: [] });
+});
