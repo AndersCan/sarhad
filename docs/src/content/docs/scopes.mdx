@@ -109,7 +109,7 @@ An exact path, with no `*` or `?`, is a planned file. Its agents' pairs are chec
 
 - A recorded base cannot be read: `recorded base <sha> cannot be read; ...`
 - Edits are pending, HEAD has not moved since the last `start`, and the tree differs from the recorded base: `working tree changed since base <sha>; ...`
-- Edits are pending and the scope files do not parse: `uncommitted edits cannot be checked: the scopes do not read (...); ...`
+- The scope files do not read, whether or not edits are pending: `sarhad: scopes do not read: <reason>; fix .scopes, then run 'sarhad start <repo>' again`. Nothing is recorded.
 - Uncommitted edits touch files no scope covers: `uncommitted edits outside every scope: <files>; ...`
 
 ```sh
