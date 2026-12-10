@@ -14,7 +14,10 @@ export interface Texts {
 const MAX_CELLS = 4_000_000;
 
 function linesOf(text: string | undefined): string[] {
-  return text === undefined ? [] : text.split("\n");
+  if (text === undefined || text === "") return [];
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop(); // a final newline ends the last line, it does not start one
+  return lines;
 }
 
 interface LinePair {
@@ -45,8 +48,13 @@ export function lineDelta(texts: Texts): LineDelta {
   while (end < old.length - start && end < now.length - start && old.at(-1 - end) === now.at(-1 - end)) end++;
   const oldMiddle = old.slice(start, old.length - end);
   const nowMiddle = now.slice(start, now.length - end);
-  const tooBig = oldMiddle.length * nowMiddle.length > MAX_CELLS;
-  const kept = tooBig ? 0 : commonLines({ old: oldMiddle, now: nowMiddle });
+  // A line with no equal line on the other side can never be kept, so it does not count toward the cap.
+  const nowSet = new Set(nowMiddle);
+  const oldSet = new Set(oldMiddle);
+  const oldMatchable = oldMiddle.filter((line) => nowSet.has(line));
+  const nowMatchable = nowMiddle.filter((line) => oldSet.has(line));
+  const tooBig = oldMatchable.length * nowMatchable.length > MAX_CELLS;
+  const kept = tooBig ? 0 : commonLines({ old: oldMatchable, now: nowMatchable });
   return { added: nowMiddle.length - kept, removed: oldMiddle.length - kept };
 }
 
