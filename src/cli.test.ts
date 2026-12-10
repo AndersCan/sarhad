@@ -228,7 +228,7 @@ test("glued glob recorded, then fixed and committed: start again re-baselines an
   assert.equal(cli(["start", dir]).status, 0);
   const stale = cli(["check", dir]);
   assert.equal(stale.status, 2, stale.stdout);
-  assert.ok(stale.stderr.includes("; commit to move HEAD, then run 'sarhad start"), stale.stderr);
+  assert.ok(stale.stderr.includes("; fix .scopes, commit, then run 'sarhad start"), stale.stderr);
   // A re-run at the same HEAD keeps the first record, so the fix must be committed before start runs again.
   write(dir, { ".scopes/g.yaml": "'src/a*/util.ts': any\n" });
   for (const args of [["add", "-A"], ["commit", "-qm", "fix scope"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);

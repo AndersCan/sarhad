@@ -42,3 +42,15 @@ test("sarhad#120: a null scope value keeps today's empty rule", () => {
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.ok && parsed.scopes[0].rule, { edit: [], add: false, any: false, append: false });
 });
+
+test("sarhad#64: an unquoted leading ** scope key is refused by name and file, not as a bare YAML error", () => {
+  const parsed = parseScopes({ "g.yaml": "**a/b.ts: any\n" });
+  assert.equal(parsed.ok, false);
+  assert.ok(!parsed.ok && parsed.message.startsWith(".scopes/g.yaml: "), JSON.stringify(parsed));
+});
+
+test("sarhad#157: a scope file that is not valid YAML is refused with the file name and the YAML error", () => {
+  const parsed = parseScopes({ "alpha.yml": '"src/a.ts": [\n' });
+  assert.equal(parsed.ok, false);
+  assert.ok(!parsed.ok && /^\.scopes\/alpha\.yml: \S/.test(parsed.message), JSON.stringify(parsed));
+});
