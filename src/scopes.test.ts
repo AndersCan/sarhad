@@ -27,7 +27,9 @@ test("a move inside one edit-list scope is claimed by that agent (sarhad#110)", 
 
 test("a move inside a scope whose edit list omits the entity is claimed by no agent", async () => {
   const [move] = await diffChanges([{ file: "src/c.ts", oldFile: "src/b.ts", before: RUN, after: RUN }]);
-  assert.deepEqual(claims(move, scopesOf({ "alpha.yaml": "src/**:\n  edit: [other]\n" })).agents, []);
+  const verdict = claims(move, scopesOf({ "alpha.yaml": "src/**:\n  edit: [other]\n" }));
+  assert.deepEqual(verdict.agents, []);
+  assert.equal(verdict.why, "run not in alpha's edit list");
 });
 
 test("a move out of an any scope into an unscoped path is claimed by no agent (sarhad#26)", async () => {
