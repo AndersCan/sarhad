@@ -761,7 +761,7 @@ interface DropOptions { dir: string; plugin: string }
 function dropCache(options: DropOptions): void {
   const state = join(options.dir, ".git", "sarhad");
   const base = readFileSync(join(state, "base"), "utf8").trim();
-  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, `${options.plugin}.json`));
+  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, `${options.plugin}.root-paths.json`));
 }
 
 function isJson(x: unknown): x is Json {
