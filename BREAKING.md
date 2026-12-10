@@ -1,6 +1,6 @@
 # Breaking changes
 
-## Unreleased
+## 0.5.0
 
 - The release workflow refuses to run from any ref but `main`, failing with
   `releases publish from main only`. A manual run from a branch used to publish
