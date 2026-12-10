@@ -189,6 +189,24 @@ test("packCallers treats an export-from unit as import-only, so it joins the cal
   assert.deepEqual(chunks, [{ id: 1, tokens: 172, units: [site, reexport] }]);
 });
 
+test("packCallers treats an export-star-from unit as import-only, so it joins the call-site chunk", function () {
+  const site = unit("src/site.ts", { tokens: 100, entities: ["checkout"] });
+  const star = siteUnit("src/star.ts", { tokens: 72, text: '> export * from "./cart.ts";' });
+  assert.deepEqual(packCallers([site, star], { budget: 153 }), [{ id: 1, tokens: 172, units: [site, star] }]);
+});
+
+test("packCallers keeps an export without a from clause, or a from in other code, as a call site", function () {
+  const site = unit("src/site.ts", { tokens: 100, entities: ["checkout"] });
+  const texts = ["> export { applyDiscount };", "> export const total = applyDiscount(1);", "> export const from = 1;", '> run(" from ");'];
+  for (const text of texts) {
+    const other = siteUnit("src/other.ts", { tokens: 72, text });
+    assert.deepEqual(packCallers([site, other], { budget: 153 }), [
+      { id: 1, tokens: 100, units: [site] },
+      { id: 2, tokens: 72, units: [other] },
+    ], text);
+  }
+});
+
 test("packCallers keeps a marked call line as a call site, not an import", function () {
   const imp = importUnit("src/c.ts", { tokens: 50 });
   const x = siteUnit("src/x.ts", { tokens: 60, text: "> run();" });
