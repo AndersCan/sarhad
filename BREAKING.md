@@ -1,5 +1,14 @@
 # Breaking changes
 
+## Unreleased
+
+- `it.only(...)`, `test.each([...])(...)` and test cases with a template-literal
+  title are now entities, as `it("...")` is, so an edit to an existing one under
+  an `append` scope is CREEP. Every declarator of `export declare const a, b` is
+  exported, and an `export declare const` inside `declare namespace` is an entity.
+  The query revision changes, so a base recorded by an earlier sarhad is not
+  reused: `check` exits 2 and asks for `sarhad start` again.
+
 ## 0.5.0
 
 - The release workflow refuses to run from any ref but `main`, failing with
