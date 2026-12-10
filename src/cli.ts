@@ -106,9 +106,20 @@ interface ScopeRecord {
 
 function recordScopes(options: ScopeRecord): void {
   const { repo, scopesFile } = options;
-  const current = readScopeFiles(repo);
-  const recorded: Record<string, string> = existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, "utf8")).files : {};
-  if (Object.keys(recorded).length > 0) {
+  let current: Record<string, string> = {};
+  try {
+    current = readScopeFiles(repo);
+  } catch {
+    // Unreadable scope files were already reported as "scopes not checked" by start: an empty record, replaced by a later start once they read.
+  }
+  let recorded: Record<string, string> = {};
+  try {
+    recorded = (existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, "utf8")).files : {}) ?? {};
+  } catch {
+    // A record that is not JSON is not a plan either: it is replaced below, as a record that does not parse as scopes is.
+  }
+  // A record that does not parse is not a plan: a start on the same base replaces it.
+  if (Object.keys(recorded).length > 0 && parsesAsScopes(recorded)) {
     const changed = JSON.stringify(recorded) !== JSON.stringify(current);
     if (changed) console.error("WARN .scopes changed since this base was recorded; check keeps the first record");
     return;
@@ -117,6 +128,14 @@ function recordScopes(options: ScopeRecord): void {
   const temporary = `${scopesFile}.${process.pid}.tmp`;
   writeFileSync(temporary, JSON.stringify({ version: 1, files: current }));
   renameSync(temporary, scopesFile);
+}
+
+function parsesAsScopes(files: Record<string, string>): boolean {
+  try {
+    return parseScopes(files).ok;
+  } catch {
+    return false;
+  }
 }
 
 /** The scopes as written; `unreadable` when scope files exist but do not read or parse. */
