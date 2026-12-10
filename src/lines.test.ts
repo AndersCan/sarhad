@@ -20,10 +20,11 @@ test("lines kept in the middle are not counted", () => {
 
 test("a middle past the cell cap counts as replaced whole", () => {
   const old = Array.from({ length: 2001 }, (_, index) => `line ${index}`);
+  const reversed = [...old].reverse(); // every line kept in order would be one line, so the cap applies
+  assert.deepEqual(lineDelta({ before: old.join("\n"), after: reversed.join("\n") }), { added: 2001, removed: 2001 });
   const now = [...old];
   now[0] = "first changed";
   now[2000] = "last changed";
-  assert.deepEqual(lineDelta({ before: old.join("\n"), after: now.join("\n") }), { added: 2001, removed: 2001 });
   const small = old.slice(0, 2000);
   const smallNow = now.slice(0, 2000);
   smallNow[1999] = "last changed"; // exactly at the cap: still an exact diff
