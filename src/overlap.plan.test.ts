@@ -38,3 +38,14 @@ test("sarhad#58: two scopes on one exact path in a folder with no tracked files 
     JSON.stringify(got),
   );
 });
+
+test("sarhad#196: an exact path in a folder with no tracked files, also matched by another agent's glob, gives an ERROR for the pair", () => {
+  const got = findings(
+    { "p.yaml": "lib/new/feature.ts: any\n", "q.yaml": "lib/new/*.ts: {edit: [run]}\n" },
+    { tracked: ["src/a.ts"] },
+  );
+  assert.ok(
+    got.some((f) => f.level === "ERROR" && f.file === "lib/new/feature.ts" && f.message === "p's any scope overlaps q's"),
+    JSON.stringify(got),
+  );
+});

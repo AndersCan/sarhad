@@ -94,13 +94,11 @@ export function scopeFindings(check: ScopeCheck): Finding[] {
     for (const scope of scopes) if (scope.re.test(file)) matched.add(scope);
     findings.push(...pairFindings(file, { scopes }));
   }
-  // A planned file is not tracked yet, so the loop above never sees it: check its pairs the same way, and an exact path two agents name.
+  // A planned file is not tracked yet, so the loop above never sees it: check its pairs the same way, and an exact path another agent's glob also covers.
   const planned = new Set<string>();
   for (const scope of scopes) {
     if (matched.has(scope)) continue;
-    const agentsNamingGlob = new Set<string>();
-    for (const other of scopes) if (other.glob === scope.glob) agentsNamingGlob.add(other.agent);
-    const shared = !/[*?]/.test(scope.glob) && agentsNamingGlob.size >= 2;
+    const shared = !/[*?]/.test(scope.glob) && scopes.some((other) => other.agent !== scope.agent && other.re.test(scope.glob));
     if (shared || isPlannedFile(scope.glob, { files })) planned.add(scope.glob);
   }
   for (const file of planned) findings.push(...pairFindings(file, { scopes }));

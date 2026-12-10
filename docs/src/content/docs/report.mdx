@@ -127,14 +127,14 @@ result: clean; no changes since base 8e7d00a5899d
 Exit codes for `check`:
 
 - `0`: no CREEP and no new compiler error. Lines that print only OVERLAP or WARN still exit 0.
-- `1`: at least one CREEP or new compiler error. The run above exits 1.
+- `1`: at least one CREEP, new compiler error, or scope ERROR on a planned file. The run above exits 1.
 - `2`: a usage error, or a run that could not finish.
 
 `start` exits 0 even when it prints an `ERROR` line.
 
 ### `--json`
 
-`sarhad check <repo> --json` prints one object: `base`, `changes`, `cosmetic`, `apiChanges`, `newErrors`, `warnings`, `timings` (milliseconds per plugin) and `exit`. Each `changes` entry is one row, such as this one from the run above:
+`sarhad check <repo> --json` prints one object: `base`, `changes`, `cosmetic`, `apiChanges`, `newErrors`, `scopeErrors` (the planned-file scope ERRORs, as `scopes --json` prints them), `warnings`, `timings` (milliseconds per plugin) and `exit`. Each `changes` entry is one row, such as this one from the run above:
 
 ```json
 {

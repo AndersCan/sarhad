@@ -268,6 +268,14 @@ test("two scopes on one planned new file are an ERROR in check, exit 1, before a
   assert.equal(cli(["check", dir]).status, 1);
 });
 
+test("sarhad#197: check --json names the planned-file scope ERROR it exits 1 for", () => {
+  const dir = repo({ p: "src/new.ts: any\n", q: "src/new.ts:\n  edit: [made]\n" });
+  const result = cli(["check", dir, "--json"]);
+  assert.equal(result.status, 1);
+  const out: { scopeErrors: { file: string; message: string }[] } = JSON.parse(result.stdout);
+  assert.deepEqual(out.scopeErrors.map((f) => `${f.file}: ${f.message}`), ["src/new.ts: p's any scope overlaps q's"]);
+});
+
 test("OVERLAP: two agents may edit the same entity, flagged but not a failure", () => {
   const dir = repo({
     p: "src/a.ts:\n  edit: [foo]\n",
