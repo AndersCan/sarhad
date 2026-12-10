@@ -208,28 +208,20 @@ const GLUED_GLOBS: [yamlKey: string, glob: string][] = [
 ];
 for (const [yamlKey, glob] of GLUED_GLOBS) {
   const message = `scope glob "${glob}" in .scopes/g.yaml: ** must be a whole path segment (use * inside a name)`;
-  test(`scope glob ${glob} with ** glued to a name: start warns, scopes and check exit 2 naming it`, () => {
+  test(`scope glob ${glob} with ** glued to a name: start and scopes exit 2 naming it`, () => {
     const dir = init({ g: `${yamlKey}: any\n` });
     const started = cli(["start", dir]);
-    assert.equal(started.status, 0, started.stderr);
-    assert.ok(started.stderr.includes(`WARN scopes not checked: ${message}`), started.stderr);
+    assert.equal(started.status, 2, started.stderr);
+    assert.ok(started.stderr.includes(`sarhad: scopes do not read: ${message}`), started.stderr);
     const listed = cli(["scopes", dir]);
     assert.equal(listed.status, 2, listed.stdout);
     assert.ok(listed.stderr.includes(`sarhad: ${message}`), listed.stderr);
-    write(dir, { "src/b.ts": "export const x = 2;\n" });
-    const result = cli(["check", dir]);
-    assert.equal(result.status, 2, result.stdout);
-    assert.ok(result.stderr.includes(`sarhad: ${message}`), result.stderr);
   });
 }
 
-test("glued glob recorded, then fixed and committed: start again re-baselines and check passes", () => {
+test("glued glob refused by start, then fixed: start records the base and check passes", () => {
   const dir = init({ g: "'src/a**/util.ts': any\n" });
-  assert.equal(cli(["start", dir]).status, 0);
-  const stale = cli(["check", dir]);
-  assert.equal(stale.status, 2, stale.stdout);
-  assert.ok(stale.stderr.includes("; fix .scopes, commit, then run 'sarhad start"), stale.stderr);
-  // A re-run at the same HEAD keeps the first record, so the fix must be committed before start runs again.
+  assert.equal(cli(["start", dir]).status, 2);
   write(dir, { ".scopes/g.yaml": "'src/a*/util.ts': any\n" });
   for (const args of [["add", "-A"], ["commit", "-qm", "fix scope"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
   const restarted = cli(["start", dir]);
@@ -639,15 +631,15 @@ test("start over an edit with no scopes written exits 0", () => {
 });
 
 test("start over an out-of-scope edit when a scope file does not parse exits 2 and the base file is unchanged", () => {
-  const dir = repo({ g: "'src/a**/util.ts': any\n" });
+  const dir = repo({ g: "src/a.ts: any\n" });
   const baseFile = join(git({ dir, args: ["rev-parse", "--absolute-git-dir"] }), "sarhad", "base");
   const before = readFileSync(baseFile, "utf8");
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
-  write(dir, { "NOTES.md": "moved\n" });
-  for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  write(dir, { "NOTES.md": "moved\n", ".scopes/g.yaml": "'src/a**/util.ts': any\n" });
+  for (const args of [["add", "NOTES.md", ".scopes"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
   const restarted = cli(["start", dir]);
   assert.equal(restarted.status, 2, restarted.stderr);
-  assert.match(restarted.stderr, /^uncommitted edits cannot be checked: the scopes do not read \(scope glob "src\/a\*\*\/util\.ts" .*\); fix them, or commit or discard the edits, then run 'sarhad start .+' again$/m);
+  assert.match(restarted.stderr, /^sarhad: scopes do not read: scope glob "src\/a\*\*\/util\.ts" .*; fix \.scopes, then run 'sarhad start .+' again$/m);
   assert.equal(readFileSync(baseFile, "utf8"), before);
 });
 
@@ -659,13 +651,13 @@ test("start over an out-of-scope edit when a scope file cannot be read exits 2",
   for (const args of [["add", "NOTES.md"], ["commit", "-qm", "notes"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
   const restarted = cli(["start", dir]);
   assert.equal(restarted.status, 2, restarted.stderr);
-  assert.match(restarted.stderr, /^uncommitted edits cannot be checked: the scopes do not read \(/m);
+  assert.match(restarted.stderr, /^sarhad: scopes do not read: /m);
 });
 
-test("start on a clean tree with a scope file that does not parse exits 0 and records the base", () => {
+test("sarhad#188: start on a clean tree with a scope file that does not parse exits 2 and records no base", () => {
   const dir = init({ g: "'src/a**/util.ts': any\n" });
-  assert.equal(cli(["start", dir]).status, 0);
-  assert.ok(existsSync(join(git({ dir, args: ["rev-parse", "--absolute-git-dir"] }), "sarhad", "base")));
+  assert.equal(cli(["start", dir]).status, 2);
+  assert.ok(!existsSync(join(git({ dir, args: ["rev-parse", "--absolute-git-dir"] }), "sarhad", "base")));
 });
 
 test("repo given as a subdirectory: start and check read its files by repo-root path, not doubled", () => {
@@ -1035,13 +1027,13 @@ test("start and check given a subdirectory read the root .scopes (sarhad#61)", (
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
 });
 
-test("start records the base even when a scope file does not parse", () => {
+test("start refuses a scope file that does not parse, naming the reason, and records no base", () => {
   const dir = init({ p: "src/a.ts:\n  edit: [foo\n" });
   const started = cli(["start", dir]);
-  assert.equal(started.status, 0);
-  assert.match(started.stderr, /^WARN scopes not checked: /);
-  assert.doesNotMatch(started.stderr, /not checked: \w*Error:/); // the reason, not the error's class name
-  assert.match(started.stdout, /base [0-9a-f]{12} recorded/);
+  assert.equal(started.status, 2);
+  assert.match(started.stderr, /^sarhad: scopes do not read: /);
+  assert.doesNotMatch(started.stderr, /do not read: \w*Error:/); // the reason, not the error's class name
+  assert.doesNotMatch(started.stdout, /recorded/);
 });
 
 test("CREEP in a file exactly one agent is scoped to names that agent as suspect, in JSON and text", () => {

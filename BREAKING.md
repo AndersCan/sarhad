@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `start` exits 2 and records nothing while the `.scopes` files do not read
+  (YAML that does not parse, a glob it refuses, two files for one agent, an
+  unreadable entry). It used to print `WARN scopes not checked`, record the
+  base with an empty scope record and exit 0, leaving every edit after it
+  unchecked. Scripts that ignored that WARN now see exit 2: fix `.scopes`, then
+  run `sarhad start` again.
 - The cached base snapshot under `<git dir>/sarhad/cache/` now stores paths
   relative to the repository root, whatever folder `start` ran in, as
   `<plugin>.root-paths.json`. A cache written by an earlier sarhad is ignored:
