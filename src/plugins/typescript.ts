@@ -41,6 +41,39 @@ export async function dtsApi(options: DtsFile): Promise<{ path: string; decl: st
   return api;
 }
 
+interface ParseDiagsOptions {
+  dir: string;
+  stdout: string;
+}
+
+/** The errors tsc printed on stdout, one per line: `file(line,col): error TSn: msg`, or `error TSn: msg` for config. */
+function parseDiags(options: ParseDiagsOptions): Diag[] {
+  const { dir, stdout } = options;
+  const diags: Diag[] = [];
+  for (const text of stdout.split("\n")) {
+    const match = text.match(/^(.+?)\((\d+),\d+\): error (TS\d+): (.*)$/);
+    if (match) diags.push({ file: relative(dir, resolve(dir, match[1])), line: +match[2], code: match[3], msg: match[4] });
+    else if (/^error TS\d+/.test(text)) diags.push({ file: "<config>", line: 0, code: text.split(":")[0].slice(6), msg: text });
+  }
+  return diags;
+}
+
+interface TscOptions {
+  dir: string;
+  out: string;
+  extra: string[]; // flags added to the declaration-emit run
+}
+
+/** One declaration-emit run of the project's tsc; its stdout holds the errors. */
+function tsc(options: TscOptions) {
+  const { dir, out, extra } = options;
+  const result = spawnSync(config.tscPath, ["-p", dir, "--declaration", "--emitDeclarationOnly", "--declarationMap",
+    "--noEmit", "false", "--noEmitOnError", "false", "--incremental", "false", "--composite", "false",
+    "--outDir", out, "--pretty", "false", ...extra], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28, timeout: config.tscTimeoutMs });
+  if (result.error) throw result.error;
+  return result;
+}
+
 export const typescript: Plugin = {
   id: "tsc",
   applies: (dir) => existsSync(join(dir, "tsconfig.json")),
@@ -48,17 +81,14 @@ export const typescript: Plugin = {
     const t0 = Date.now();
     const out = join(work, "dts");
     rmSync(out, { recursive: true, force: true });
-    const run = spawnSync(config.tscPath, ["-p", dir, "--declaration", "--emitDeclarationOnly", "--declarationMap",
-      "--noEmit", "false", "--noEmitOnError", "false", "--incremental", "false", "--composite", "false",
-      "--outDir", out, "--pretty", "false"], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28, timeout: config.tscTimeoutMs });
-    if (run.error) throw run.error;
-    const stderr = run.stderr.trim();
-    const diags: Diag[] = [];
-    for (const l of run.stdout.split("\n")) {
-      const m = l.match(/^(.+?)\((\d+),\d+\): error (TS\d+): (.*)$/);
-      if (m) diags.push({ file: relative(dir, resolve(dir, m[1])), line: +m[2], code: m[3], msg: m[4] });
-      else if (/^error TS\d+/.test(l)) diags.push({ file: "<config>", line: 0, code: l.split(":")[0].slice(6), msg: l });
+    let run = tsc({ dir, out, extra: [] });
+    let diags = parseDiags({ dir, stdout: run.stdout });
+    // With no rootDir and an outDir, TypeScript 7 stops at TS5011 and reports no other errors: run again with rootDir set.
+    if (diags.some((diag) => diag.code === "TS5011")) {
+      run = tsc({ dir, out, extra: ["--rootDir", dir] });
+      diags = parseDiags({ dir, stdout: run.stdout });
     }
+    const stderr = run.stderr.trim();
     // A run killed by a signal, or exiting non-zero with no diagnostics, crashed: that is not a result.
     const killed = run.signal !== null;
     const exitedWithoutDiagnostics = run.status !== 0 && diags.length === 0;

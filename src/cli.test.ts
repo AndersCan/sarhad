@@ -317,7 +317,7 @@ test("import change: the <top-level> entity is modified, in scope, not CREEP", (
   edit(dir, {
     file: "src/a.ts",
     before: 'import { x } from "./b.js";\n',
-    after: 'import { readFileSync } from "node:fs";\nimport { x } from "./b.js";\n',
+    after: 'import { x as other } from "./b.js";\nimport { x } from "./b.js";\n',
   });
   const checked = check(dir);
   assert.equal(checked.report.changes.length, 1);
@@ -480,8 +480,17 @@ test("start over an edit outside every scope, after an unrelated commit, exits 2
   checked.exitIs(1);
 });
 
+/** Started repo whose a.ts does not import b.ts, so renaming b.ts breaks no compile: a new compiler error would fail the check. */
+function repoNotImporting(scopes: Record<string, string>): string {
+  const dir = init(scopes);
+  write(dir, { "src/a.ts": "export function foo(n: number): number {\n  return n + 1;\n}\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "a.ts no longer imports b.ts"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  return dir;
+}
+
 test("sarhad#110: rename inside an edit-list scope is clean", () => {
-  const dir = repo({ alpha: "src/**:\n  edit: [x]\n" });
+  const dir = repoNotImporting({ alpha: "src/**:\n  edit: [x]\n" });
   assert.equal(spawnSync("mv", [join(dir, "src/b.ts"), join(dir, "src/c.ts")]).status, 0);
   const checked = check(dir);
   const moved = checked.row("src/c.ts::x");
@@ -492,7 +501,7 @@ test("sarhad#110: rename inside an edit-list scope is clean", () => {
 });
 
 test("sarhad#26 stays: move to an unscoped path is CREEP", () => {
-  const dir = repo({ g: "src/b.ts: any\n" });
+  const dir = repoNotImporting({ g: "src/b.ts: any\n" });
   assert.equal(spawnSync("mv", [join(dir, "src/b.ts"), join(dir, "src/stray.ts")]).status, 0);
   const checked = check(dir);
   assert.equal(checked.row("src/stray.ts::x").creep, true);
@@ -1066,6 +1075,7 @@ test("a failed start keeps the scopes recorded before it", () => {
   write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
   const broken = spawnSync(process.execPath, [CLI, "start", dir], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SWARM_TSC: "/nonexistent/tsc" } });
   assert.notEqual(broken.status, 0);
+  assert.equal(broken.stderr, "sarhad: spawnSync /nonexistent/tsc ENOENT\n");
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
   const checked = check(dir);
   assert.equal(checked.row("src/b.ts::x").creep, true);
@@ -1261,4 +1271,22 @@ test("a submodule that moved to another commit is read as that commit, not as a 
   const checked = check(dir);
   assert.equal(checked.row("vendor/inner::<file>").creep, false);
   checked.exitIs(0);
+});
+
+test("sarhad#59: a tsconfig with no rootDir still reports a new compiler error", () => {
+  const dir = init({ g: "src/**: any\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  edit(dir, { file: "src/a.ts", before: "return n + x;", after: "return \"s\";" });
+  const checked = cli(["check", dir]);
+  assert.equal(checked.status, 1, checked.stdout);
+  assert.match(checked.stdout, /^tsc: \+1 errors/m);
+});
+
+test("sarhad#59: a tsc error with no file, such as a missing files entry, is counted by start", () => {
+  const dir = init({ g: "src/**: any\n" });
+  write(dir, { "tsconfig.json": `{ "compilerOptions": { "strict": true, "rootDir": "src", "declaration": true }, "files": ["src/a.ts", "src/missing.ts"] }\n` });
+  for (const args of [["add", "-A"], ["commit", "-qm", "missing files entry"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  const started = cli(["start", dir]);
+  assert.equal(started.status, 0, started.stderr);
+  assert.match(started.stdout, /^tsc: base has 1 errors/m);
 });
