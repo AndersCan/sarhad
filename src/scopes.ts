@@ -51,7 +51,13 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
     const first = fileOf.get(agent);
     if (first !== undefined) return { ok: false, message: `.scopes/${first} and .scopes/${fileName} both name agent ${agent}; keep one file per agent` };
     fileOf.set(agent, fileName);
-    const doc = (parse(text) ?? {}) as Record<string, unknown>;
+    let doc: Record<string, unknown>;
+    try {
+      doc = (parse(text) ?? {}) as Record<string, unknown>;
+    } catch (error: unknown) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return { ok: false, message: `.scopes/${fileName}: ${reason}` };
+    }
     for (const [glob, value] of Object.entries(doc)) {
       const options = (value && typeof value === "object" ? value : {}) as { edit?: string[] | string; add?: boolean };
       const compiled = globRe({ glob, fileName });
