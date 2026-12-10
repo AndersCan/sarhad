@@ -1263,7 +1263,8 @@ test("workspace package with its base cache missing: its own node_modules resolv
   assert.equal(spawnSync("git", ["add", "-A"], { cwd: dir, encoding: "utf8" }).status, 0);
   dropCache({ dir, plugin: "tsc" });
   const result = cli(["check", web, "--json"]);
-  assert.equal(result.status, 0, result.stderr);
+  // The new package outside packages/web is reported too (sarhad#20), and no scope claims it.
+  assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /WARN no cached base/);
   const report = parseReport(result.stdout);
   assert.deepEqual([report.apiChanges, report.newErrors], [[], []]);

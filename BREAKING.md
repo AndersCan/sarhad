@@ -18,6 +18,10 @@
   outside every `add`, `append` or `any` scope, or deleted outside an `any`
   scope, it is CREEP and `check` exits 1. A comment-only file moved with a heavy
   edit, which git reports as a delete and an add, is now caught this way.
+- `start` and `check` given a subdirectory now snapshot and compare the whole
+  work tree, as from the root. An edit outside that folder used to be left out
+  of the base by `start` and missed by `check`; now it is reported, and outside
+  every scope it is CREEP, so `check` exits 1.
 
 ## 0.5.0
 
