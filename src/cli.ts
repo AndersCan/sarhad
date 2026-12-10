@@ -489,7 +489,11 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const warnings = countRepeats(warns);
   const cosmetic = changes.filter((c) => c.type === "cosmetic").map((c) => `${c.file}::${c.path}`);
   const creep = rows.filter((r) => r.creep).length;
-  const exit = creep || errors.length ? 1 : 0;
+  // Two scopes on one file planned at the base are an ERROR, as `scopes` reports; overlap on files the base holds stays a scopes-only finding.
+  const baseFiles = git(repo, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", base]).split("\0").filter(Boolean);
+  const atBase = new Set(baseFiles);
+  const planned = scopeFindings({ scopes, files: baseFiles }).filter((finding) => finding.level === "ERROR" && finding.file !== undefined && !atBase.has(finding.file));
+  const exit = creep || errors.length || planned.length ? 1 : 0;
 
   if (asJson) {
     console.log(JSON.stringify({ base, changes: reported, cosmetic, apiChanges, newErrors: errors, warnings,
@@ -527,11 +531,12 @@ async function check(input: string, asJson: boolean): Promise<number> {
     console.log(`${s.plugin}: +${es.length} errors${es.length ? "  " + es.map((e) => `${e.file}:${e.line} ${e.code}`).join(", ") : ""}  (${s.ms} ms)`);
   }
   for (const warning of warnings) console.log(`WARN ${warning}`);
+  printFindings(planned);
   const short = base.slice(0, 12);
   const errorWord = errors.length === 1 ? "error" : "errors";
   const changeWord = rows.length === 1 ? "change" : "changes";
   const verdict = exit
-    ? `result: ${creep} CREEP, ${errors.length} new ${errorWord}`
+    ? `result: ${creep} CREEP, ${errors.length} new ${errorWord}${planned.length ? `, ${planned.length} scope ERROR` : ""}`
     : rows.length ? `result: clean; ${rows.length} ${changeWord} since base ${short}` : `result: clean; no changes since base ${short}`;
   console.log(verdict);
   return exit;

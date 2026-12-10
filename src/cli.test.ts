@@ -265,7 +265,7 @@ test("move in scope: one change, moved from a.ts, not CREEP", () => {
   checked.exitIs(0);
 });
 
-test("sarhad#1914: two scopes on one planned new file are an ERROR in check, exit 1, before and after the file is written", () => {
+test("two scopes on one planned new file are an ERROR in check, exit 1, before and after the file is written", () => {
   const dir = repo({ p: "src/new.ts: any\n", q: "src/new.ts:\n  edit: [made]\n" });
   const before = cli(["check", dir]);
   assert.match(before.stdout, /^ERROR src\/new\.ts: /m);
