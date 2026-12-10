@@ -83,6 +83,14 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
   const created = (r: Rule) => c.fileCreated && r.add;
 
   if (c.type === "moved") {
+    // A move inside one agent's scope is that agent's own rename (sarhad#110): the claim follows the old path's scope.
+    const oldFile = c.oldFile ?? c.file;
+    const oldTop = (c.oldPath ?? c.path).split("::")[0];
+    for (const scope of scopes) {
+      const ownsBoth = scope.re.test(oldFile) && scope.re.test(c.file);
+      const allowsOld = scope.rule.any || scope.rule.edit.includes(oldTop) || oldTop === "<file>";
+      if (ownsBoth && allowsOld) agents.add(scope.agent);
+    }
     // Leaving the old file is an edit there; arriving is an add here. Both must be allowed.
     const from = allows(c.oldFile!, (r) => r.edit.includes(c.oldPath!.split("::")[0]), notListed(c.oldPath!));
     const to = allows(c.file, (r) => r.add || r.append || created(r), () => `cannot add to ${c.file}`);
