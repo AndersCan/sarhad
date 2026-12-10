@@ -43,6 +43,8 @@ Imports and other top-level statements are one `<top-level>` entity per file. An
 
 ### Globs
 
+Every scope key is a glob: `*` and `?` are always wildcards, and there is no escape for them. A file whose name holds a literal `*` or `?` is not supported: a key naming it also claims every file its wildcards match.
+
 `**/` matches zero or more directories: `src/**/util.ts` matches `src/util.ts` and `src/a/util.ts`, not `src/my-util.ts`. `**` must be a whole path segment, since glued to a name it would also claim other folders. `src/a**/util.ts` is refused:
 
 ```sh
