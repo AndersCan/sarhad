@@ -1,0 +1,44 @@
+import { claims, parseScopes } from "./scopes.ts";
+import assert from "node:assert/strict";
+import { diffChanges } from "./diff.ts";
+import { scopeFindings } from "./overlap.ts";
+import { test } from "node:test";
+
+function scopesOf(files: Record<string, string>) {
+  const parsed = parseScopes(files);
+  assert.equal(parsed.ok, true);
+  return parsed.ok ? parsed.scopes : [];
+}
+
+test("sarhad#33: a scalar edit value is one name, so disjoint names give no ERROR", () => {
+  const parsed = parseScopes({
+    "a.yaml": "src/parse.ts:\n  edit: parseHeader\n",
+    "b.yaml": "src/parse.ts:\n  edit: Options\n",
+  });
+  if (!parsed.ok) assert.fail(parsed.message);
+  const got = scopeFindings({ scopes: parsed.scopes, files: ["src/parse.ts"] });
+  assert.deepEqual(got.filter((finding) => finding.level === "ERROR"), []);
+});
+
+test("sarhad#33: a scalar edit value is read as a one-item edit list", () => {
+  const parsed = parseScopes({ "a.yaml": "src/parse.ts:\n  edit: parseHeader\n" });
+  assert.deepEqual(parsed.ok && parsed.scopes[0].rule.edit, ["parseHeader"]);
+});
+
+test("sarhad#151: a scalar edit value matches only the whole name, not a substring", async () => {
+  const [change] = await diffChanges([{ file: "src/a.ts", oldFile: "src/a.ts", before: "export const a = 1;\n", after: "export const a = 2;\n" }]);
+  assert.deepEqual(claims(change, scopesOf({ "agentA.yaml": "src/a.ts:\n  edit: ab\n" })).agents, []);
+});
+
+test("sarhad#120: a scope value that is a scalar other than any or append is refused", () => {
+  assert.deepEqual(parseScopes({ "alpha.yaml": "src/new.ts: add\n" }), {
+    ok: false,
+    message: 'scope "src/new.ts" in .scopes/alpha.yaml: "add" is not any, append or a mapping',
+  });
+});
+
+test("sarhad#120: a null scope value keeps today's empty rule", () => {
+  const parsed = parseScopes({ "alpha.yaml": "src/new.ts:\n" });
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.ok && parsed.scopes[0].rule, { edit: [], add: false, any: false, append: false });
+});
