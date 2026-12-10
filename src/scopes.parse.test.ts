@@ -53,4 +53,6 @@ test("sarhad#157: a scope file that is not valid YAML is refused with the file n
   const parsed = parseScopes({ "alpha.yml": '"src/a.ts": [\n' });
   assert.equal(parsed.ok, false);
   assert.ok(!parsed.ok && /^\.scopes\/alpha\.yml: \S/.test(parsed.message), JSON.stringify(parsed));
+  // The YAML error's own message follows the file name, not its class name.
+  assert.ok(!parsed.ok && !parsed.message.includes("YAMLParseError"), JSON.stringify(parsed));
 });
