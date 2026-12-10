@@ -89,3 +89,30 @@ test("an unchanged entity on the last line is not named when another entity chan
   const changes = await diffChanges([{ file: "src/m.ts", before: TWO_ENDS, after: TWO_ENDS.replace("return 1", "return 2") }]);
   assert.deepEqual(changes.map((change) => [change.path, change.type]), [["f", "modified"]]);
 });
+
+test("a comment-only file moved is one whole-file moved row", async () => {
+  const note = "// a note\n";
+  const changes = await diffChanges([{ file: "lib/note.ts", oldFile: "src/note.ts", before: note, after: note }]);
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].type, "moved");
+  assert.equal(changes[0].path, "<file>");
+  assert.equal(changes[0].oldPath, "<file>");
+  assert.equal(changes[0].oldFile, "src/note.ts");
+});
+
+test("a comment-only file edited in place with no old name is no change", async () => {
+  const changes = await diffChanges([{ file: "src/note.ts", before: "// a note\n", after: "// a new note\n" }]);
+  assert.deepEqual(changes, []);
+});
+
+test("a comment-only file with no before text is no moved row", async () => {
+  const changes = await diffChanges([{ file: "lib/note.ts", oldFile: "src/note.ts", before: null, after: "// a note\n" }]);
+  assert.deepEqual(changes, []);
+});
+
+test("a moved file whose new text has no entities but old text did is deleted, not moved", async () => {
+  const changes = await diffChanges([{ file: "lib/b.ts", oldFile: "src/b.ts", before: RUN, after: "// gone\n" }]);
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].type, "deleted");
+  assert.equal(changes[0].path, "run");
+});

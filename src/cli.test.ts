@@ -499,6 +499,31 @@ test("sarhad#26 stays: move to an unscoped path is CREEP", () => {
   checked.exitIs(1);
 });
 
+test("sarhad#87: a comment-only file moved out of every scope is CREEP", () => {
+  const dir = init({ g: "src/keep.ts: any\n" });
+  write(dir, { "src/note.ts": "// a note\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "note"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  mkdirSync(join(dir, "lib"));
+  assert.equal(spawnSync("mv", [join(dir, "src/note.ts"), join(dir, "lib/note.ts")]).status, 0);
+  const checked = check(dir);
+  assert.equal(checked.row("lib/note.ts::<file>").creep, true);
+  checked.exitIs(1);
+});
+
+test("sarhad#87: a comment-only file moved inside one agent's any scopes is clean", () => {
+  const dir = init({ g: "src/**: any\nlib/**: any\n" });
+  write(dir, { "src/note.ts": "// a note\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "note"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  mkdirSync(join(dir, "lib"));
+  assert.equal(spawnSync("mv", [join(dir, "src/note.ts"), join(dir, "lib/note.ts")]).status, 0);
+  const checked = check(dir);
+  assert.deepEqual(checked.row("lib/note.ts::<file>").agents, ["g"]);
+  assert.equal(checked.row("lib/note.ts::<file>").creep, false);
+  checked.exitIs(0);
+});
+
 test("start over a file renamed outside every scope exits 2 and names both paths", () => {
   const dir = repo({ g: "src/a.ts: any\n" });
   assert.equal(spawnSync("mv", [join(dir, "src/b.ts"), join(dir, "src/stray.ts")]).status, 0);
