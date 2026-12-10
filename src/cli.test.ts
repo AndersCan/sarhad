@@ -532,6 +532,23 @@ test("sarhad#106: a newline in a file name is not matched by a scope glob's wild
   checked.exitIs(0);
 });
 
+test("sarhad#94: two scope files naming one agent are refused, exit 2", () => {
+  const dir = init({ alpha: "src/a.ts:\n  edit: [foo]\n" });
+  write(dir, { ".scopes/alpha.yml": "src/b.ts:\n  edit: [bar]\n" });
+  const listed = cli(["scopes", dir]);
+  assert.equal(listed.status, 2, listed.stdout);
+  assert.equal(listed.stderr, "sarhad: .scopes/alpha.yaml and .scopes/alpha.yml both name agent alpha; keep one file per agent\n");
+  const json = cli(["scopes", dir, "--json"]);
+  assert.equal(json.status, 2, json.stdout);
+});
+
+test("sarhad#94: two different agents sharing an edit name stay an ERROR, exit 1", () => {
+  const dir = init({ alpha: "src/a.ts:\n  edit: [foo]\n", beta: "src/a.ts:\n  edit: [foo]\n" });
+  const listed = cli(["scopes", dir]);
+  assert.equal(listed.status, 1, listed.stderr);
+  assert.match(listed.stdout, /^ERROR src\/a\.ts: alpha and beta both edit foo$/m);
+});
+
 test("start over a file renamed outside every scope exits 2 and names both paths", () => {
   const dir = repo({ g: "src/a.ts: any\n" });
   assert.equal(spawnSync("mv", [join(dir, "src/b.ts"), join(dir, "src/stray.ts")]).status, 0);
