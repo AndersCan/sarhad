@@ -51,6 +51,13 @@ test("fileCallerUnits: two tests whose suite title holds :: merge into one unit 
   ]);
 });
 
+test("fileCallerUnits: a regex literal naming the symbol is a call site", async () => {
+  const text = "const s = /applyDiscount\\b/;\n";
+  const units = await fileCallerUnits(FILE, { text, name: "applyDiscount", skip: [] });
+  assert.equal(units.length, 1);
+  assert.ok(units[0].rows.some((row) => row.text.startsWith(MENTION_MARK)));
+});
+
 interface RunGitInOptions {
   args: string[];
 }
@@ -73,4 +80,33 @@ test("callerUnits: a file outside the patterns is not searched, though it names 
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test("fileCallerUnits: a call on the definition's line outside the definition is still shown", async () => {
+  const text =
+    "export function applyDiscount(x: number): number { return x + 1; } export const run = (): number => applyDiscount(1);\n";
+  assert.deepEqual(await fileCallerUnits("cart.ts", { text, name: "applyDiscount", skip: [{ start: 1, end: 1 }] }), [
+    unitOf({ file: "cart.ts", entities: ["applyDiscount", "run"], rows: [mention(1)(text.slice(0, -1))] }),
+  ]);
+});
+
+test("fileCallerUnits: a call that starts right after a skipped definition is still shown", async () => {
+  const text = "function git() {}git();\n";
+  assert.deepEqual(await fileCallerUnits("cart.ts", { text, name: "git", skip: [{ start: 1, end: 1 }] }), [
+    unitOf({ file: "cart.ts", entities: ["git"], rows: [mention(1)(text.slice(0, -1))] }),
+  ]);
+});
+
+test("fileCallerUnits: a method named like a skipped definition is not part of that definition", async () => {
+  const text = "function git() {} class K { git() { return 1; } }\n";
+  assert.deepEqual(await fileCallerUnits("cart.ts", { text, name: "git", skip: [{ start: 1, end: 1 }] }), [
+    unitOf({ file: "cart.ts", entities: ["git", "K"], rows: [mention(1)(text.slice(0, -1))] }),
+  ]);
+});
+
+test("fileCallerUnits: a skipped definition's text found earlier in the file does not hide a later one", async () => {
+  const text = "function git() { return 1; }\nfunction git() { return 1; }\n";
+  assert.deepEqual(await fileCallerUnits("cart.ts", { text, name: "git", skip: [{ start: 2, end: 2 }] }), [
+    unitOf({ file: "cart.ts", entities: ["git"], rows: [mention(1)("function git() { return 1; }")] }),
+  ]);
 });

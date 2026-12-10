@@ -135,7 +135,8 @@ A file spread over chunks is scoped by entity. Each entity is `edit` in the chun
 
 `callers` finds the call sites of one top-level entity, so each caller can be changed in parallel. Name it with `--symbol <file>::<name>`, `<file>` relative to the repository root.
 
-A call site is a line that names the symbol as a whole identifier, outside comments and strings. The match is by name, not by binding. Each unit is the top-level entity holding such a line, or a `<top-level>` run of imports. The symbol's own definition is not a caller.
+A call site is a line that names the symbol as a whole identifier, outside comments and strings, and in regex literals. The match is by name, not by binding. Each unit is the top-level entity holding such a line, or a `<top-level>` run of imports. The symbol's own definition is not a caller.
+A unit whose marked lines are only `import` or re-export lines is packed last: it joins the chunk holding another unit of its file, else the first chunk it fits in, else the lightest chunk, and forms a chunk of its own only when there are no other units.
 
 Units are never cut. An entity over the budget is a chunk of its own, with a `WARN`. Files whose path holds `*` or `?` are not searched.
 
