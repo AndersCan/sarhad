@@ -68,3 +68,24 @@ test("sarhad#46: a compiler error in a file outside the subdirectory is listed u
   assert.ok(report.newErrors.some((e) => e.file === "common/x.ts"), `newErrors: ${JSON.stringify(report.newErrors)}`);
   assert.ok(!report.newErrors.some((e) => e.file.includes("..")), `newErrors: ${JSON.stringify(report.newErrors)}`);
 });
+
+const SUB_A_STRING = "export function foo(n: number): string {\n  return \"x\";\n}\n";
+
+test("sarhad#66: a base cached by a root start gives the same API changes from the subdirectory as from the root", () => {
+  const dir = repoWith({ "tsconfig.json": TSCONFIG.replace(`["src"]`, `["pkg/app/src"]`), "pkg/app/tsconfig.json": TSCONFIG, "pkg/app/src/a.ts": SUB_A });
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "pkg/app/src/a.ts": SUB_A_STRING });
+  const fromRoot = parseReport(cli(["check", dir, "--json"]).stdout);
+  const fromSub = parseReport(cli(["check", join(dir, "pkg", "app"), "--json"]).stdout);
+  assert.equal(fromRoot.apiChanges.length, 1, `root apiChanges: ${JSON.stringify(fromRoot.apiChanges)}`);
+  assert.equal(fromRoot.apiChanges[0].file, "pkg/app/src/a.ts");
+  assert.deepEqual(fromSub.apiChanges, fromRoot.apiChanges);
+});
+
+test("sarhad#66: a base cached by a subdirectory start gives repo-root paths to a root check", () => {
+  const dir = repoWith({ "tsconfig.json": TSCONFIG.replace(`["src"]`, `["pkg/app/src"]`), "pkg/app/tsconfig.json": TSCONFIG, "pkg/app/src/a.ts": SUB_A });
+  assert.equal(cli(["start", join(dir, "pkg", "app")]).status, 0);
+  write(dir, { "pkg/app/src/a.ts": SUB_A_STRING });
+  const fromRoot = parseReport(cli(["check", dir, "--json"]).stdout);
+  assert.deepEqual(fromRoot.apiChanges.map((change) => change.file), ["pkg/app/src/a.ts"]);
+});

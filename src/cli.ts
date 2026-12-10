@@ -27,8 +27,28 @@ function baseCacheDir(state: string, commit: string): string {
   return join(state, "cache", `${commit}-${QUERY_REVISION}`);
 }
 
+/**
+ * A plugin's cached base snapshot, its paths repo-root relative whatever folder start ran in (sarhad#66).
+ * The name changed with that format, so a cache written before it is ignored and rebuilt from git.
+ */
 function cacheFile(cacheDir: string, plugin: Plugin): string {
-  return join(cacheDir, `${plugin.id}.json`);
+  return join(cacheDir, `${plugin.id}.root-paths.json`);
+}
+
+/** A snapshot with its paths made repo-root relative: plugins report them relative to the folder they ran in. */
+interface RootRelativeOptions {
+  prefix: string; // the folder the plugin ran in, as `git rev-parse --show-prefix` prints it
+}
+
+function rootRelative(snapshot: Snapshot, options: RootRelativeOptions): Snapshot {
+  const { prefix } = options;
+  if (prefix === "") return snapshot;
+  const api: ApiEntry[] = [];
+  // Joined then normalized: a plugin file outside the subdirectory is "../" relative (pkg/app/../../common/x.ts).
+  for (const entry of snapshot.api) api.push({ ...entry, file: posix.normalize(prefix + entry.file) });
+  const diags: Diag[] = [];
+  for (const diag of snapshot.diags) diags.push({ ...diag, file: posix.normalize(prefix + diag.file) });
+  return { ...snapshot, api, diags };
 }
 
 async function snapshotAll(dir: string, plugins: Plugin[]) {
@@ -216,9 +236,13 @@ async function start(input: string): Promise<number> {
   mkdirSync(cacheDir, { recursive: true });
   // The working tree is the base right now, so check it in place: no worktree, warm caches.
   const plugins = PLUGINS.filter((p) => p.applies(repo));
-  for (const s of await snapshotAll(repo, plugins)) {
-    writeFileSync(cacheFile(cacheDir, PLUGINS.find((p) => p.id === s.plugin)!), JSON.stringify(s));
-    console.log(`${s.plugin}: base has ${s.diags.length} errors, ${s.api.length} public declarations (${s.ms} ms)`);
+  const prefix = git(repo, ["rev-parse", "--show-prefix"]);
+  // One snapshot per plugin, in the order the plugins were given.
+  const snapshots = await snapshotAll(repo, plugins);
+  for (const [index, plugin] of plugins.entries()) {
+    const snapshot = snapshots[index];
+    writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(rootRelative(snapshot, { prefix })));
+    console.log(`${snapshot.plugin}: base has ${snapshot.diags.length} errors, ${snapshot.api.length} public declarations (${snapshot.ms} ms)`);
   }
   recordScopes({ repo, scopesFile: join(cacheDir, "scopes.json") });
   // The base moves only once every snapshot and the scopes exist: a failed start keeps the previous base.
@@ -329,9 +353,10 @@ async function rebase(cmd: Rebase): Promise<number> {
   const plugins = PLUGINS.filter((p) => p.applies(repo));
   // One snapshot per plugin, in the order the plugins were given.
   const snapshots = await snapshotOfCommit({ repo, commit: onto, plugins });
+  const prefix = git(repo, ["rev-parse", "--show-prefix"]);
   for (const [index, plugin] of plugins.entries()) {
     const snapshot = snapshots[index];
-    writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(snapshot));
+    writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(rootRelative(snapshot, { prefix })));
     console.log(`${plugin.id}: new base has ${snapshot.diags.length} errors, ${snapshot.api.length} public declarations (${snapshot.ms} ms)`);
   }
   // The first record wins over any start run at the new base, so moving the base never widens a scope.
@@ -374,13 +399,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   // Change paths are repo-root relative; plugins report paths relative to `repo`. Prefix them so both match.
   const prefix = git(repo, ["rev-parse", "--show-prefix"]);
   function rootRel(snapshot: Snapshot): Snapshot {
-    if (prefix === "") return snapshot;
-    const api: ApiEntry[] = [];
-    // Joined then normalized: a plugin file outside the subdirectory is "../" relative (pkg/app/../../common/x.ts).
-    for (const entry of snapshot.api) api.push({ ...entry, file: posix.normalize(prefix + entry.file) });
-    const diags: Diag[] = [];
-    for (const diag of snapshot.diags) diags.push({ ...diag, file: posix.normalize(prefix + diag.file) });
-    return { ...snapshot, api, diags };
+    return rootRelative(snapshot, { prefix });
   }
 
   // Plugins: base from the cache written at start; a worktree only if it is missing.
@@ -388,7 +407,8 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const cached = plugins.map((p) => existsSync(cacheFile(cacheDir, p)) ? JSON.parse(readFileSync(cacheFile(cacheDir, p), "utf8")) as Snapshot : null);
   const missing = plugins.filter((_, i) => !cached[i]);
   const baseSnaps: Snapshot[] = [];
-  for (const snap of cached) if (snap) baseSnaps.push(rootRel(snap));
+  // The cache is already repo-root relative.
+  for (const snap of cached) if (snap) baseSnaps.push(snap);
   const nowSnaps = (await snapshotAll(repo, plugins)).map(rootRel);
   if (missing.length) {
     console.error(`WARN no cached base for ${baseShort}; rebuilding it from git, without untracked or ignored files. Run 'sarhad start' before the edits for an exact base`);

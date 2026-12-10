@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The cached base snapshot under `<git dir>/sarhad/cache/` now stores paths
+  relative to the repository root, whatever folder `start` ran in, as
+  `<plugin>.root-paths.json`. A cache written by an earlier sarhad is ignored:
+  `check` rebuilds the base from git with a `WARN` until `sarhad start` runs
+  again. Old `<plugin>.json` files are not removed.
 - `.scopes/` is read only from the repository root. `scopes`, `start` and
   `check` given a subdirectory used to read `<subdirectory>/.scopes/` and ignore
   the root one. Move a subdirectory's scope files to the root `.scopes/`; their

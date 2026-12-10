@@ -190,7 +190,7 @@ test("check rebuilds a missing base snapshot in a worktree and reports the same"
   const state = join(gitDir(repo), "sarhad");
   const cachedRun = sarhad(["check", repo, "--json"]);
   const base = readFileSync(join(state, "base"), "utf8").trim();
-  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "tsc.json"));
+  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "tsc.root-paths.json"));
   const rebuilt = sarhad(["check", repo, "--json"]);
   assert.equal(rebuilt.status, 1);
   assert.equal(rebuilt.status, cachedRun.status);
@@ -275,7 +275,7 @@ test("check rebuilds a missing base snapshot in a repo without node_modules and 
   const state = join(gitDir(repo), "sarhad");
   const cachedRun = sarhad(["check", repo, "--json"]);
   const base = readFileSync(join(state, "base"), "utf8").trim();
-  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "tsc.json"));
+  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "tsc.root-paths.json"));
   const rebuilt = sarhad(["check", repo, "--json"]);
   assert.equal(rebuilt.status, 1);
   assert.deepEqual(reportOf(rebuilt), reportOf(cachedRun));
