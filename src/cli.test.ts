@@ -1008,11 +1008,20 @@ test("scopes in text, and start prints the same findings without failing", () =>
   assert.match(started.stdout, /^ERROR src\/a\.ts: p and q both edit foo\n/);
 });
 
-test("scopes in a repo given as a subdirectory: globs match repo-root paths", () => {
-  const dir = init({});
-  write(dir, { "pkg/app/.scopes/p.yaml": "src/a.ts:\n  edit: [foo]\n", "pkg/app/.scopes/q.yaml": "src/a.ts:\n  edit: [foo]\n" });
+test("scopes in a repo given as a subdirectory: the root .scopes is read, and its globs match repo-root paths (sarhad#61)", () => {
+  const dir = init({ p: "src/a.ts:\n  edit: [foo]\n", q: "src/a.ts:\n  edit: [foo]\n" });
+  write(dir, { "pkg/app/.scopes/r.yaml": "src/a.ts: any\n" });
   const { report } = scopesOf(join(dir, "pkg", "app"));
-  assert.deepEqual(report.findings[0], { level: "ERROR", file: "src/a.ts", agents: ["p", "q"], message: "p and q both edit foo" });
+  assert.deepEqual(report.findings, [{ level: "ERROR", file: "src/a.ts", agents: ["p", "q"], message: "p and q both edit foo" }]);
+});
+
+test("start and check given a subdirectory read the root .scopes (sarhad#61)", () => {
+  const dir = init({ f: "src/**: any\n" });
+  const src = join(dir, "src");
+  assert.equal(cli(["start", src]).status, 0);
+  write(dir, { "src/b.ts": "export const x = 2;\n" });
+  const checked = cli(["check", src]);
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
 });
 
 test("start records the base even when a scope file does not parse", () => {

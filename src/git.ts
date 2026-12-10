@@ -33,9 +33,9 @@ interface StageOptions {
 }
 
 function stageTree(repo: string, options: StageOptions): void {
-  // ":/" is the top of the work tree: a bare "." would stage only the folder `repo` names. .scopes is read from `repo`.
+  // ":/" is the top of the work tree: a bare "." would stage only the folder `repo` names. .scopes is read from the root.
   git(repo, ["add", "-A", "--", ":/"], { env: options.env });
-  git(repo, ["reset", "-q", options.base, "--", ".scopes"], { env: options.env });
+  git(repo, ["reset", "-q", options.base, "--", ":/.scopes"], { env: options.env });
 }
 
 /** Commit of the working tree as it is, tracked and untracked (not ignored), without touching HEAD, index or stash. */
