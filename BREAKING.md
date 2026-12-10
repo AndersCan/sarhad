@@ -5,10 +5,21 @@
 - The release workflow refuses to run from any ref but `main`, failing with
   `releases publish from main only`. A manual run from a branch used to publish
   a release. Dispatch it from `main`, after the change merges.
+
+## 0.4.0
+
 - `start` exits 2 when `.scopes` is written and the tree has uncommitted edits
   to files no scope covers. It used to record them in the base, where `check`
   could never report them. Commit or discard them, or add them to a scope, then
   run `start` again.
+- Exported `declare const` and `let` in `.d.ts` output are now API entries, so
+  an exported constant whose type or value changes appears in `apiChanges`. A base
+  recorded by an earlier sarhad is not reused: `check` exits 2 and asks for
+  `sarhad start` again, which rebuilds the snapshot under the new query revision.
+  Old cache directories under `<git dir>/sarhad/cache/` are not removed.
+
+## 0.3.0
+
 - `split review` run from a subdirectory, or given one as `<repo>`, now
   reviews the whole repository. It used to leave out every change outside that
   folder, committed ones included.
@@ -24,6 +35,21 @@
   used to miss it, so such an edit outside every scope is now CREEP.
 - A file moved with `mv` outside every scope is now CREEP: `check` exits 1
   (it used to report clean). A pure rename with no edits is a `moved` row.
+- Two agents whose scopes both name one planned new file (an exact path not yet
+  tracked) with a shared edit name, or one `any` scope, is now an `ERROR`, so
+  `check` exits 1. Such plans passed as clean before. Give each agent its own
+  file, or give the names disjoint `edit` lists.
+- `split --out <dir>` now exits 2 and writes nothing when a chunk file it
+  would write is tracked by git; it used to overwrite it. `split review` no
+  longer leaves tracked `chunk-NN.md` files in `<dir>` out of the review.
+- `split` refuses an empty `--out`, `--base`, `--tiers` or `--path` value
+  with exit 2. An empty `--out` used to write into the current directory,
+  removing its chunk files.
+- `split conflict` now reads marker lines at each file's `conflict-marker-size`.
+  A file with another size no longer matches 7-character markers.
+
+## 0.2.0
+
 - With `diff.relative=true` in git config, a repo given as a subdirectory now
   reports changed files by their repo-root path (`pkg/app/a.ts`), not relative
   to that subdirectory (`a.ts`). Scope globs in `.scopes` that matched the old
@@ -62,18 +88,7 @@
   by an older sarhad has no scopes record, so `check` exits 2 until `sarhad start`
   runs again. A base recorded with a glued glob keeps that record on a re-run at
   the same HEAD: fix the glob, commit, then `sarhad start` again.
-- Exported `declare const` and `let` in `.d.ts` output are now API entries, so
-  an exported constant whose type or value changes appears in `apiChanges`. A base
-  recorded by an earlier sarhad is not reused: `check` exits 2 and asks for
-  `sarhad start` again, which rebuilds the snapshot under the new query revision.
-  Old cache directories under `<git dir>/sarhad/cache/` are not removed.
-- Two agents whose scopes both name one planned new file (an exact path not yet
-  tracked) with a shared edit name, or one `any` scope, is now an `ERROR`, so
-  `check` exits 1. Such plans passed as clean before. Give each agent its own
-  file, or give the names disjoint `edit` lists.
-- `split --out <dir>` now exits 2 and writes nothing when a chunk file it
-  would write is tracked by git; it used to overwrite it. `split review` no
-  longer leaves tracked `chunk-NN.md` files in `<dir>` out of the review.
-- `split` refuses an empty `--out`, `--base`, `--tiers` or `--path` value
-  with exit 2. An empty `--out` used to write into the current directory,
-  removing its chunk files.
+- A tsc crash or hang now exits 2 from `start` (it used to exit 0) and from
+  `check` (which reported against an empty snapshot). The output format is unchanged.
+- Dependency install scripts no longer run, via `.npmrc` `ignore-scripts=true`.
+  A future dependency that needs one must remove that setting.
