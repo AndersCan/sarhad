@@ -25,8 +25,11 @@ interface FixtureOptions {
   version?: string;
   /** Overrides github.event.before; "" stands in for a workflow_dispatch run. */
   before?: string;
-  /** Creates the release tag v<version> on the previous commit or on the pushed one. */
-  tag?: "previous" | "head";
+  /**
+   * Creates the release tag v<version> on the previous commit or on the pushed one. "origin" puts it on
+   * the previous commit in a bare origin only, so the checkout has no local tag.
+   */
+  tag?: "previous" | "head" | "origin";
 }
 
 interface RunStepOptions {
@@ -79,7 +82,18 @@ function fixture(options: FixtureOptions) {
   const head = git(dir, { args: ["rev-parse", "HEAD"] });
   if (options.tag) {
     const version = options.version ?? "0.2.0";
-    git(dir, { args: ["tag", `v${version}`, options.tag === "head" ? head : previous] });
+    const tagName = `v${version}`;
+    if (options.tag === "origin") {
+      const origin = join(dir, "origin.git");
+      mkdirSync(origin);
+      git(origin, { args: ["init", "-q", "--bare"] });
+      git(dir, { args: ["remote", "add", "origin", origin] });
+      git(dir, { args: ["tag", tagName, previous] });
+      git(dir, { args: ["push", "-q", "origin", tagName] });
+      git(dir, { args: ["tag", "-d", tagName] });
+    } else {
+      git(dir, { args: ["tag", tagName, options.tag === "head" ? head : previous] });
+    }
   }
   const ghScript = [
     "#!/bin/sh",
@@ -195,6 +209,16 @@ test("a push that leaves the version as it was, with no release, is skipped afte
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", exists: "false", skip: "true" });
   assert.equal(ghCalls(env.GH_LOG), "release view v0.1.0 --json assets -q .assets[].name");
+});
+
+test("a release whose tag exists only on origin is rebuilt from that tag's commit", () => {
+  const { dir, env, previous, head } = fixture({ release: true, assets: "", tag: "origin" });
+  assert.equal(git(dir, { args: ["tag", "--list", "v0.2.0"] }), "");
+  const result = runStep(steps[checkIndex], { env, cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
+  const outputs = readOutputs(env.GITHUB_OUTPUT);
+  assert.deepEqual(outputs, { tag: "v0.2.0", exists: "true", skip: "false", ref: previous });
+  assert.notEqual(outputs.ref, head);
 });
 
 test("a release without sarhad.tgz and no tag fails with the reason", () => {
