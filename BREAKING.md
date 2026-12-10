@@ -8,6 +8,11 @@
   exported, and an `export declare const` inside `declare namespace` is an entity.
   The query revision changes, so a base recorded by an earlier sarhad is not
   reused: `check` exits 2 and asks for `sarhad start` again.
+- A scope whose value is a scalar other than `any` or `append`, such as
+  `src/new.ts: add`, is refused: `scopes` and `check` exit 2 naming the glob
+  and the file, `scope "src/new.ts" in .scopes/alpha.yaml: "add" is not any,
+  append or a mapping`. It used to be accepted and claim nothing. Write
+  `any`, `append`, or a mapping with `edit` and `add`.
 
 ## 0.5.0
 

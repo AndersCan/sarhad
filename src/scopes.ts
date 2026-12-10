@@ -53,11 +53,18 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
     fileOf.set(agent, fileName);
     const doc = (parse(text) ?? {}) as Record<string, unknown>;
     for (const [glob, value] of Object.entries(doc)) {
-      const options = (value && typeof value === "object" ? value : {}) as { edit?: string[]; add?: boolean };
+      const options = (value && typeof value === "object" ? value : {}) as { edit?: string[] | string; add?: boolean };
       const compiled = globRe({ glob, fileName });
       if (!compiled.ok) return compiled;
+      const isScalar = value !== null && typeof value !== "object";
+      const isKnownScalar = value === "any" || value === "append";
+      if (isScalar && !isKnownScalar) {
+        return { ok: false, message: `scope "${glob}" in .scopes/${fileName}: "${value}" is not any, append or a mapping` };
+      }
+      // A scalar edit is one name; as a string, includes() would match by substring (sarhad#151).
+      const edit = typeof options.edit === "string" ? [options.edit] : options.edit ?? [];
       scopes.push({ agent, glob, re: compiled.re,
-        rule: { edit: options.edit ?? [], add: !!options.add, any: value === "any", append: value === "append" } });
+        rule: { edit, add: !!options.add, any: value === "any", append: value === "append" } });
     }
   }
   return { ok: true, scopes };
