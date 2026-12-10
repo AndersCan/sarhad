@@ -2,11 +2,12 @@
 import { type Change, diffChanges } from "../diff.ts";
 import { type ConflictRegion, conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
 import { type Entity, extract, supported } from "../entities.ts";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { fileChanges, git, ignored, workingPatch } from "../git.ts";
 import { type Row, type Unit, unitOf } from "./pack.ts";
 import { type TierPolicy, tierOf } from "./tiers.ts";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 
 /** Lines shown around a conflict block, so the agent sees what it joins. */
 const CONFLICT_CONTEXT = 3;
@@ -201,7 +202,8 @@ function unmergedFiles(repo: string): UnmergedFile[] {
 
 /**
  * Each file's `conflict-marker-size` attribute, the length git gives its conflict markers; a file left out has the default.
- * `source` names the tree to read it from, and the working tree when it is left out.
+ * `source` names the tree to read it from, and the working tree when it is left out. The tree is read into a scratch index
+ * rather than passed as `check-attr --source`, which git before 2.40 does not have.
  */
 interface MarkerSizesOptions {
   files: string[];
@@ -213,14 +215,45 @@ function markerSizes(top: string, options: MarkerSizesOptions): Map<string, numb
   const sizes = new Map<string, number>();
   if (files.length === 0) return sizes;
   const paths = files.join("\0");
-  const from = source === undefined ? [] : [`--source=${source}`];
-  const fields = git(top, ["check-attr", ...from, "-z", "--stdin", "conflict-marker-size"], { input: `${paths}\0` }).split("\0");
+  const fields = source === undefined
+    ? git(top, ["check-attr", "-z", "--stdin", "conflict-marker-size"], { input: `${paths}\0` }).split("\0")
+    : treeMarkerFields(top, { paths, source });
   for (let index = 0; index + 2 < fields.length; index += 3) {
     const size = Number.parseInt(fields[index + 2], 10);
     // Like git, a value that is not a positive number (`unspecified`, `set`, `0`) keeps the default.
     if (size > 0) sizes.set(fields[index], size);
   }
   return sizes;
+}
+
+/** `check-attr -z` fields for `paths` (NUL-joined) as the tree `source` sets them, read through a scratch index. */
+interface TreeMarkerFieldsOptions {
+  paths: string;
+  source: string;
+  scratch?: ScratchDir;
+}
+
+/** Makes and removes the folder that holds the scratch index. */
+interface ScratchDir {
+  make: () => string;
+  remove: (dir: string) => void;
+}
+
+const unsafeScratchDir: ScratchDir = {
+  make: () => mkdtempSync(join(tmpdir(), "sarhad-attr-")),
+  remove: (dir) => rmSync(dir, { recursive: true, force: true }),
+};
+
+function treeMarkerFields(top: string, options: TreeMarkerFieldsOptions): string[] {
+  const scratch = options.scratch ?? unsafeScratchDir;
+  const dir = scratch.make();
+  try {
+    const env = { ...process.env, GIT_INDEX_FILE: join(dir, "index") };
+    git(top, ["read-tree", options.source], { env });
+    return git(top, ["check-attr", "--cached", "-z", "--stdin", "conflict-marker-size"], { env, input: `${options.paths}\0` }).split("\0");
+  } finally {
+    scratch.remove(dir);
+  }
 }
 
 /** The text with the marker lines of its conflict blocks emptied, so both sides parse and every line keeps its number. */
