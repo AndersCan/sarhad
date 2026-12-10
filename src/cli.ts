@@ -445,9 +445,17 @@ async function check(input: string, asJson: boolean): Promise<number> {
     if (outside.length) warns.push(`${r.top} sig changed; mentioned outside every scope in ${outside.join(", ")}`);
   }
   for (const row of rows) {
-    // A suppression inside a member also shows in its container: name it once, at the innermost entity.
-    const own = row.newSuppressions.filter((comment) => !rows.some((other) =>
-      other.file === row.file && other.path.startsWith(`${row.path}::`) && other.newSuppressions.includes(comment)));
+    // A suppression inside a member also shows in its container: the container names only the copies its members do not account for.
+    const inside = rows.filter((other) => other.file === row.file && other.path.startsWith(`${row.path}::`));
+    const outermost = inside.filter((member) => !inside.some((other) => member.path.startsWith(`${other.path}::`)));
+    const accounted: string[] = [];
+    for (const member of outermost) accounted.push(...member.newSuppressions);
+    const own = row.newSuppressions.filter((comment) => {
+      const at = accounted.indexOf(comment);
+      if (at < 0) return true;
+      accounted.splice(at, 1);
+      return false;
+    });
     const comments = own.join(", ");
     if (own.length > 0) warns.push(`new suppression in ${row.file}::${row.path}: ${comments}`);
   }
