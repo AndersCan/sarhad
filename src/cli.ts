@@ -170,9 +170,12 @@ async function start(input: string): Promise<number> {
     try {
       previousHead = git(repo, ["log", "-1", "--format=%s", previous]) === SNAPSHOT_MESSAGE ? git(repo, ["rev-parse", `${previous}^`]) : previous;
     } catch {
-      // Pruned or missing: without it, HEAD cannot be compared, so refuse rather than re-baseline over edits that may be hidden.
-      console.error(`recorded base ${previousShort} cannot be read; commit or discard the changes, then delete ${baseFile} and run 'sarhad start ${repo}' again`);
-      return 2;
+      // Pruned or missing: HEAD cannot be compared, so refuse only while edits are pending; a clean tree hides none.
+      if (base !== git(repo, ["rev-parse", "HEAD"])) {
+        console.error(`recorded base ${previousShort} cannot be read; commit or discard the changes, then delete ${baseFile} and run 'sarhad start ${repo}' again`);
+        return 2;
+      }
+      previousHead = "";
     }
     const head = git(repo, ["rev-parse", "HEAD"]);
     const headUnmoved = previousHead === head;
