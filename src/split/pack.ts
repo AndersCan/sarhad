@@ -21,6 +21,8 @@ export interface Unit {
   spans?: Record<string, { start: number; end: number }>;
   /** For an entity the unit only removes, the 0-based indexes of the rows that remove it, so a part names it only where those rows sit. */
   removedRows?: Record<string, { start: number; end: number }>;
+  /** A file a staged or committed rename moved here: its old path goes in the scope of the chunk holding the file's first part. */
+  renamedFrom?: string;
   /** For a part, the unit it was cut from. */
   whole?: Unit;
 }

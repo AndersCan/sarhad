@@ -57,6 +57,9 @@ export function chunkScope(chunk: Chunk, options: { chunks: Chunk[] }): Record<s
     const edit = [...(entry.edits.get(chunk.id) ?? [])];
     if (edit.length > 0 || first) scope[file] = first ? { edit, add: true } : { edit };
   }
+  // A rename's old path has no unit of its own: its chunk is the one holding the new path's first part, so one scope covers it.
+  const from = chunk.units.find((unit) => unit.renamedFrom && index.get(unit.file)?.first === chunk.id)?.renamedFrom;
+  if (from) scope[from] = "any";
   return scope;
 }
 
