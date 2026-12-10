@@ -53,7 +53,9 @@ function tsExported(outer: Node, options: ExportedOptions): boolean {
   const { name, parent } = options;
   if (parent !== undefined) return parent;
   if (outer.type === "export_statement") return true;
-  if (outer.type === "variable_declarator" && outer.parent?.parent?.type === "export_statement") return true;
+  // `export declare const a, b` wraps the declarators in ambient_declaration, one level deeper.
+  const wrapper = outer.parent?.parent?.type === "ambient_declaration" ? outer.parent.parent.parent : outer.parent?.parent;
+  if (outer.type === "variable_declarator" && wrapper?.type === "export_statement") return true;
   return outer.tree.rootNode.children.some(
     (statement) =>
       statement.type === "export_statement" &&
