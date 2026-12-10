@@ -112,7 +112,12 @@ function recordScopes(options: ScopeRecord): void {
   } catch {
     // Unreadable scope files were already reported as "scopes not checked" by start: an empty record, replaced by a later start once they read.
   }
-  const recorded: Record<string, string> = existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, "utf8")).files : {};
+  let recorded: Record<string, string> = {};
+  try {
+    recorded = (existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, "utf8")).files : {}) ?? {};
+  } catch {
+    // A record that is not JSON is not a plan either: it is replaced below, as a record that does not parse as scopes is.
+  }
   // A record that does not parse is not a plan: a start on the same base replaces it.
   if (Object.keys(recorded).length > 0 && parsesAsScopes(recorded)) {
     const changed = JSON.stringify(recorded) !== JSON.stringify(current);
