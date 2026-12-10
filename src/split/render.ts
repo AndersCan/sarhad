@@ -183,9 +183,17 @@ export function renderText(result: SplitResult): string {
   }
   for (const warning of result.warnings) out.push(`WARN ${warning}`);
   const units = result.chunks.reduce((count, chunk) => count + chunk.units.length, 0);
-  out.push(result.chunks.length === 0
-    ? `result: nothing to split (${emptyReason(result)})`
-    : `result: ${result.chunks.length} ${result.chunks.length === 1 ? "chunk" : "chunks"}, ~${totalTokens(result.chunks)} tokens in ${units} ${units === 1 ? "unit" : "units"}, at most ${result.maxTokens} per chunk`);
+  const over = result.chunks.filter((chunk) => chunk.tokens > result.maxTokens).length;
+  const budget = over === 0 ? `at most ${result.maxTokens} per chunk` : `budget ${result.maxTokens} per chunk, ${over} over`;
+  if (result.chunks.length === 0) {
+    const reason = emptyReason(result);
+    out.push(`result: nothing to split (${reason})`);
+  } else {
+    const chunkWord = result.chunks.length === 1 ? "chunk" : "chunks";
+    const unitWord = units === 1 ? "unit" : "units";
+    const tokens = totalTokens(result.chunks);
+    out.push(`result: ${result.chunks.length} ${chunkWord}, ~${tokens} tokens in ${units} ${unitWord}, ${budget}`);
+  }
   return `${out.join("\n")}\n`;
 }
 
