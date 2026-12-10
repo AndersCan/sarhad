@@ -11,6 +11,15 @@ function scopesOf(files: Record<string, string>) {
   return parsed.ok ? parsed.scopes : [];
 }
 
+test("sarhad#94: alpha.yaml beside alpha.yml is refused, naming both files", () => {
+  const parsed = parseScopes({ "alpha.yaml": "src/a.ts: any\n", "alpha.yml": "src/b.ts: any\n" });
+  assert.deepEqual(parsed, { ok: false, message: ".scopes/alpha.yaml and .scopes/alpha.yml both name agent alpha; keep one file per agent" });
+});
+
+test("sarhad#94: two agents' files with other names are not duplicates", () => {
+  assert.equal(parseScopes({ "alpha.yaml": "src/a.ts: any\n", "beta.yml": "src/b.ts: any\n" }).ok, true);
+});
+
 test("a move inside one edit-list scope is claimed by that agent (sarhad#110)", async () => {
   const [move] = await diffChanges([{ file: "src/c.ts", oldFile: "src/b.ts", before: RUN, after: RUN }]);
   assert.deepEqual(claims(move, scopesOf({ "alpha.yaml": "src/**:\n  edit: [run]\n" })).agents, ["alpha"]);

@@ -44,13 +44,19 @@ export type ParsedScopes = { ok: true; scopes: Scope[] } | { ok: false; message:
 
 export function parseScopes(files: Record<string, string>): ParsedScopes {
   const scopes: Scope[] = [];
+  // alpha.yaml beside alpha.yml would give one agent two scope files: which one wins would depend on the name (sarhad#94).
+  const fileOf = new Map<string, string>();
   for (const [fileName, text] of Object.entries(files)) {
+    const agent = fileName.replace(/\.ya?ml$/, "");
+    const first = fileOf.get(agent);
+    if (first !== undefined) return { ok: false, message: `.scopes/${first} and .scopes/${fileName} both name agent ${agent}; keep one file per agent` };
+    fileOf.set(agent, fileName);
     const doc = (parse(text) ?? {}) as Record<string, unknown>;
     for (const [glob, value] of Object.entries(doc)) {
       const options = (value && typeof value === "object" ? value : {}) as { edit?: string[]; add?: boolean };
       const compiled = globRe({ glob, fileName });
       if (!compiled.ok) return compiled;
-      scopes.push({ agent: fileName.replace(/\.ya?ml$/, ""), glob, re: compiled.re,
+      scopes.push({ agent, glob, re: compiled.re,
         rule: { edit: options.edit ?? [], add: !!options.add, any: value === "any", append: value === "append" } });
     }
   }

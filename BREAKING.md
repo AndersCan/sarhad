@@ -5,6 +5,10 @@
 - The release workflow refuses to run from any ref but `main`, failing with
   `releases publish from main only`. A manual run from a branch used to publish
   a release. Dispatch it from `main`, after the change merges.
+- Two scope files naming one agent, such as `.scopes/alpha.yaml` beside
+  `.scopes/alpha.yml`, are refused: `scopes` and `check` exit 2 with
+  `both name agent alpha; keep one file per agent`. They used to be read as
+  one agent's scopes with the duplicate silent. Delete one of the two files.
 
 ## 0.4.0
 
