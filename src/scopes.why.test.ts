@@ -45,3 +45,13 @@ test("sarhad#144: a move refused at both ends shows the destination refusal, not
   assert.deepEqual(verdict.agents, []);
   assert.equal(verdict.why, "cannot add to lib/c.ts");
 });
+
+test("sarhad#60: a top-level change has no why when a scope covers its file, and says so when none does", async () => {
+  const before = "import { x } from \"./x.ts\";\nexport const a = x;\n";
+  const after = "import { x, y } from \"./x.ts\";\nexport const a = x;\n";
+  const changes = await diffChanges([{ file: "src/a.ts", before, after }]);
+  const top = changes.find((c) => c.path === "<top-level>");
+  assert.ok(top);
+  assert.deepEqual(claims(top, scopesOf({ "f.yaml": "src/a.ts:\n  edit: [a]\n" })), { agents: ["f"], why: "" });
+  assert.deepEqual(claims(top, scopesOf({ "f.yaml": "lib/**: any\n" })), { agents: [], why: "no scope covers this file" });
+});
