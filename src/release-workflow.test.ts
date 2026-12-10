@@ -11,8 +11,10 @@ const WORKFLOW = fileURLToPath(new URL("../.github/workflows/release.yml", impor
 const GUARD = "steps.v.outputs.skip != 'true'";
 
 interface Step {
+  name?: string;
   id?: string;
   if?: string;
+  env?: Record<string, string>;
   run?: string;
 }
 
@@ -23,6 +25,11 @@ interface FixtureOptions {
   version?: string;
   /** Overrides github.event.before; "" stands in for a workflow_dispatch run. */
   before?: string;
+  /**
+   * Creates the release tag v<version> on the previous commit or on the pushed one. "origin" puts it on
+   * the previous commit in a bare origin only, so the checkout has no local tag.
+   */
+  tag?: "previous" | "head" | "origin";
 }
 
 interface RunStepOptions {
@@ -32,7 +39,9 @@ interface RunStepOptions {
 
 const workflow = parse(readFileSync(WORKFLOW, "utf8"));
 const steps: Step[] = workflow.jobs.release.steps;
+const guardStep = steps[0];
 const checkIndex = steps.findIndex((step) => step.id === "v");
+const checkoutStep = steps[checkIndex + 1];
 const publishStep = steps[steps.length - 1];
 
 interface GitOptions {
@@ -70,6 +79,22 @@ function fixture(options: FixtureOptions) {
   const previous = git(dir, { args: ["rev-parse", "HEAD"] });
   writeFileSync(join(dir, "package.json"), JSON.stringify({ version: options.version ?? "0.2.0" }));
   git(dir, { args: ["commit", "-q", "--allow-empty", "-am", "push"] });
+  const head = git(dir, { args: ["rev-parse", "HEAD"] });
+  if (options.tag) {
+    const version = options.version ?? "0.2.0";
+    const tagName = `v${version}`;
+    if (options.tag === "origin") {
+      const origin = join(dir, "origin.git");
+      mkdirSync(origin);
+      git(origin, { args: ["init", "-q", "--bare"] });
+      git(dir, { args: ["remote", "add", "origin", origin] });
+      git(dir, { args: ["tag", tagName, previous] });
+      git(dir, { args: ["push", "-q", "origin", tagName] });
+      git(dir, { args: ["tag", "-d", tagName] });
+    } else {
+      git(dir, { args: ["tag", tagName, options.tag === "head" ? head : previous] });
+    }
+  }
   const ghScript = [
     "#!/bin/sh",
     'echo "$*" >> "$GH_LOG"',
@@ -92,7 +117,7 @@ function fixture(options: FixtureOptions) {
     GITHUB_SHA: "abc123",
     BEFORE: options.before ?? previous,
   };
-  return { dir, env };
+  return { dir, env, previous, head };
 }
 
 function runStep(step: Step, options: RunStepOptions) {
@@ -110,6 +135,10 @@ function readOutputs(outputFile: string): Record<string, string> {
   return result;
 }
 
+function output(result: ReturnType<typeof runStep>): string {
+  return `${result.stdout}${result.stderr}`;
+}
+
 test("every step after the version check is guarded by its skip output", () => {
   assert.ok(checkIndex > 0, "a step with id v follows checkout");
   for (const step of steps.slice(checkIndex + 1)) {
@@ -122,11 +151,33 @@ test("the workflow runs on pushes to main, not tags", () => {
   assert.deepEqual(workflow.on.push, { branches: ["main"] });
 });
 
-test("no release yet: the check says build and create", () => {
+test("the first step refuses any ref but main", () => {
+  assert.equal(guardStep.name, "Refuse refs other than main");
+  assert.equal(guardStep.if, undefined);
+  const { dir, env } = fixture({ release: false, assets: "" });
+  const refused = runStep(guardStep, { env: { ...env, REF: "refs/heads/x" }, cwd: dir });
+  assert.equal(refused.status, 1);
+  assert.match(output(refused), /releases publish from main only/);
+  const allowed = runStep(guardStep, { env: { ...env, REF: "refs/heads/main" }, cwd: dir });
+  assert.equal(allowed.status, 0, allowed.stderr);
+});
+
+test("the checkout after the version check builds the ref the check chose", () => {
+  assert.equal(checkoutStep.env?.REF, "${{ steps.v.outputs.ref }}");
+  const { dir, env, previous } = fixture({ release: true, assets: "", tag: "previous" });
+  const check = runStep(steps[checkIndex], { env, cwd: dir });
+  assert.equal(check.status, 0, check.stderr);
+  const outputs = readOutputs(env.GITHUB_OUTPUT);
+  const result = runStep(checkoutStep, { env: { ...env, REF: outputs.ref }, cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(dir, { args: ["rev-parse", "HEAD"] }), previous);
+});
+
+test("no release yet: the check says build and create from the pushed commit", () => {
   const { dir, env } = fixture({ release: false, assets: "" });
   const result = runStep(steps[checkIndex], { env, cwd: dir });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.2.0", exists: "false", skip: "false" });
+  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.2.0", exists: "false", skip: "false", ref: "abc123" });
 });
 
 test("release with sarhad.tgz attached is skipped", () => {
@@ -136,35 +187,61 @@ test("release with sarhad.tgz attached is skipped", () => {
   assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.2.0", exists: "true", skip: "true" });
 });
 
-test("release without sarhad.tgz is not skipped, so a run that died before the upload can finish", () => {
-  const { dir, env } = fixture({ release: true, assets: "" });
+test("release without sarhad.tgz is rebuilt from its tag's commit, not the pushed one (sarhad#108)", () => {
+  const { dir, env, previous, head } = fixture({ release: true, assets: "", tag: "previous" });
   const result = runStep(steps[checkIndex], { env, cwd: dir });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.2.0", exists: "true", skip: "false" });
+  const outputs = readOutputs(env.GITHUB_OUTPUT);
+  assert.deepEqual(outputs, { tag: "v0.2.0", exists: "true", skip: "false", ref: previous });
+  assert.notEqual(outputs.ref, head);
 });
 
-test("a push that leaves the version as it was is skipped before any gh call", () => {
+test("a docs push that leaves the version unchanged still mends a release without sarhad.tgz (sarhad#125)", () => {
+  const { dir, env, previous } = fixture({ release: true, assets: "", version: "0.1.0", tag: "previous" });
+  const result = runStep(steps[checkIndex], { env, cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", exists: "true", skip: "false", ref: previous });
+});
+
+test("a push that leaves the version as it was, with no release, is skipped after one gh call", () => {
   const { dir, env } = fixture({ release: false, assets: "", version: "0.1.0" });
   const result = runStep(steps[checkIndex], { env, cwd: dir });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", skip: "true" });
-  assert.equal(ghCalls(env.GH_LOG), "");
+  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", exists: "false", skip: "true" });
+  assert.equal(ghCalls(env.GH_LOG), "release view v0.1.0 --json assets -q .assets[].name");
+});
+
+test("a release whose tag exists only on origin is rebuilt from that tag's commit", () => {
+  const { dir, env, previous, head } = fixture({ release: true, assets: "", tag: "origin" });
+  assert.equal(git(dir, { args: ["tag", "--list", "v0.2.0"] }), "");
+  const result = runStep(steps[checkIndex], { env, cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
+  const outputs = readOutputs(env.GITHUB_OUTPUT);
+  assert.deepEqual(outputs, { tag: "v0.2.0", exists: "true", skip: "false", ref: previous });
+  assert.notEqual(outputs.ref, head);
+});
+
+test("a release without sarhad.tgz and no tag fails with the reason", () => {
+  const { dir, env } = fixture({ release: true, assets: "" });
+  const result = runStep(steps[checkIndex], { env, cwd: dir });
+  assert.equal(result.status, 1);
+  assert.match(output(result), /::error::release v0\.2\.0 has no tag to build from/);
 });
 
 test("without a previous commit (manual run) the version check falls back to gh", () => {
-  const { dir, env } = fixture({ release: true, assets: "", version: "0.1.0", before: "" });
+  const { dir, env, previous } = fixture({ release: true, assets: "", version: "0.1.0", before: "", tag: "previous" });
   const result = runStep(steps[checkIndex], { env, cwd: dir });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", exists: "true", skip: "false" });
+  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", exists: "true", skip: "false", ref: previous });
   assert.equal(ghCalls(env.GH_LOG), "release view v0.1.0 --json assets -q .assets[].name");
 });
 
 test("a previous commit missing from the checkout falls back to the gh check", () => {
   const unknownSha = "0123456789abcdef0123456789abcdef01234567";
-  const { dir, env } = fixture({ release: true, assets: "", version: "0.1.0", before: unknownSha });
+  const { dir, env, previous } = fixture({ release: true, assets: "", version: "0.1.0", before: unknownSha, tag: "previous" });
   const result = runStep(steps[checkIndex], { env, cwd: dir });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", exists: "true", skip: "false" });
+  assert.deepEqual(readOutputs(env.GITHUB_OUTPUT), { tag: "v0.1.0", exists: "true", skip: "false", ref: previous });
   assert.equal(ghCalls(env.GH_LOG), "release view v0.1.0 --json assets -q .assets[].name");
 });
 

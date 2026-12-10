@@ -68,4 +68,4 @@ Prototype. [How it works](https://anderscan.github.io/sarhad/how-it-works/#limit
 
 `npm ci` installs the dependencies, `node src/cli.ts` runs the sources, `npm run typecheck` runs `tsc -p .`, and `npm test` runs the acceptance script and then the Node test runner. `npm run build` compiles to `dist/`. The docs site lives in `docs/`: `cd docs && npm ci && npm run dev` serves it locally.
 
-Releasing: bump `version` in `package.json` in a pull request. When that change merges to `main`, the release workflow publishes `v<version>` with `sarhad.tgz` attached, after the typecheck and tests pass. A merge that does not change the version publishes nothing.
+Releasing: bump `version` in `package.json` in a pull request. When that change merges to `main`, the release workflow publishes `v<version>` with `sarhad.tgz` attached, after the typecheck and tests pass. A merge that does not change the version publishes nothing. The workflow runs from `main` only, and a release that exists without `sarhad.tgz` is rebuilt from its tag's commit.

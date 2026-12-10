@@ -1,8 +1,11 @@
 # Publishes release v<version> with sarhad.tgz when main carries a version that has no release yet.
 # A version bump merged to main is the whole release step. A push without a new version does nothing.
-# The version is compared with the one at github.event.before (the previous main tip), so a docs-only push
-# stops before any gh call. With no usable previous commit (manual run, force-push) the gh check decides.
-# A release that exists without sarhad.tgz (an earlier run died before the upload) is completed, not skipped.
+# Runs from main only: any other ref fails at the first step.
+# The version is compared with the one at github.event.before (the previous main tip). A push that leaves it
+# unchanged makes one gh call and publishes nothing unless the release lacks sarhad.tgz.
+# With no usable previous commit (manual run, force-push) the gh check decides.
+# A release that exists without sarhad.tgz (an earlier run died before the upload) is rebuilt from its tag's commit,
+# not from the pushed one, so a later push can't change what gets uploaded.
 # The package is compiled JavaScript, so `npm install -g <release url>` needs no build tools.
 name: release
 on:
@@ -19,6 +22,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Refuse refs other than main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          [ "$REF" = refs/heads/main ] || { echo "::error::releases publish from main only"; exit 1; }
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -38,21 +46,40 @@ jobs:
           if [ -n "$BEFORE" ]; then
             PREV=$(git show "$BEFORE:package.json" 2>/dev/null | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version' 2>/dev/null || true)
           fi
-          if [ "$PREV" = "$VERSION" ]; then
+          if ASSETS=$(gh release view "$V" --json assets -q '.assets[].name' 2>/dev/null); then
+            EXISTS=true
+          else
+            EXISTS=false
+            ASSETS=""
+          fi
+          echo "exists=$EXISTS" >> "$GITHUB_OUTPUT"
+          if printf '%s\n' "$ASSETS" | grep -qx sarhad.tgz; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if ASSETS=$(gh release view "$V" --json assets -q '.assets[].name' 2>/dev/null); then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            ASSETS=""
-          fi
-          if printf '%s\n' "$ASSETS" | grep -qx sarhad.tgz; then
+          if [ "$PREV" = "$VERSION" ] && [ "$EXISTS" = false ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          if [ "$EXISTS" = false ]; then
+            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          REF=$(git rev-parse -q --verify "refs/tags/$V^{commit}" || true)
+          if [ -z "$REF" ]; then
+            git fetch -q origin tag "$V" 2>/dev/null || true
+            REF=$(git rev-parse -q --verify "refs/tags/$V^{commit}" || true)
+          fi
+          if [ -z "$REF" ]; then
+            echo "::error::release $V has no tag to build from"
+            exit 1
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+      - if: steps.v.outputs.skip != 'true'
+        env:
+          REF: ${{ steps.v.outputs.ref }}
+        run: git checkout -q --detach "$REF"
       - if: steps.v.outputs.skip != 'true'
         run: npm ci
       - if: steps.v.outputs.skip != 'true'

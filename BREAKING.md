@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The release workflow refuses to run from any ref but `main`, failing with
+  `releases publish from main only`. A manual run from a branch used to publish
+  a release. Dispatch it from `main`, after the change merges.
 - `start` exits 2 when `.scopes` is written and the tree has uncommitted edits
   to files no scope covers. It used to record them in the base, where `check`
   could never report them. Commit or discard them, or add them to a scope, then
