@@ -70,6 +70,8 @@
   `src/a**/util.ts`, `a**` or `**a/b.ts` is refused: `check` exits 2 and names the
   glob and file. `start` still records the base and prints a `WARN`, so the
   refusal shows on the next `check`. Use `*` inside a name (`src/a*/util.ts`).
+  `split --path` and the globs in a `--tiers` file follow the same rule: such a
+  glob exits 2 and names the option or tiers file.
 - `start` pins the snapshot's author and committer to `sarhad <sarhad@localhost>`,
   so a dirty tree gets the same base sha whatever `user.name` or `user.email` is
   set, and works with none set. A dirty tree's base sha changes once, on the first
