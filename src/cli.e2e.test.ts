@@ -1,9 +1,9 @@
 // Re-running start on the same base after fixing a broken scope file: the unparseable record is replaced, so check runs.
 import { after, test } from "node:test";
+import { dirname, join } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 
@@ -20,6 +20,20 @@ interface GitOptions { args: string[] }
 function git(dir: string, options: GitOptions): void {
   const result = spawnSync("git", options.args, { cwd: dir, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
+}
+
+interface GitCaptureOptions { dir: string; args: string[] }
+function gitOut(options: GitCaptureOptions): string {
+  const result = spawnSync("git", ["-C", options.dir, ...options.args], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+function write(dir: string, files: Record<string, string>): void {
+  for (const file of Object.keys(files)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), files[file]);
+  }
 }
 
 test("sarhad: start on the same base replaces a scope record that does not parse, so check exits 0", () => {
@@ -101,4 +115,152 @@ test("review-1: start replaces a scope record that is not JSON", () => {
 
   const restarted = cli(["start", dir]);
   assert.equal(restarted.status, 0, restarted.stderr);
+});
+
+test("start after a commit with a clean tree re-baselines even when the recorded base was pruned", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-start-"));
+  dirs.push(dir);
+  write(dir, { "src/a.ts": "export const a = 1;\n", "src/b.ts": "export const b = 1;\n", ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
+  for (const args of [["init", "-q"], ["config", "user.email", "t@x"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-qm", "base"]]) gitOut({ dir, args });
+  write(dir, { "src/b.ts": "export const b = 2;\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  const gitDir = gitOut({ dir, args: ["rev-parse", "--absolute-git-dir"] });
+  const baseFile = join(gitDir, "sarhad", "base");
+  const recorded = readFileSync(baseFile, "utf8").trim();
+  gitOut({ dir, args: ["add", "-A"] });
+  gitOut({ dir, args: ["commit", "-qm", "commit b edit"] });
+  gitOut({ dir, args: ["gc", "--prune=now", "-q"] });
+  assert.notEqual(spawnSync("git", ["-C", dir, "cat-file", "-e", recorded], { encoding: "utf8" }).status, 0);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 0, restarted.stderr);
+  const head = gitOut({ dir, args: ["rev-parse", "HEAD"] });
+  assert.equal(readFileSync(baseFile, "utf8").trim(), head);
+});
+
+interface DiscardOptions { stderr: string }
+function runDiscardThenStart(dir: string, options: DiscardOptions): void {
+  const discard = /^discard with: (.+)$/m.exec(options.stderr);
+  assert.ok(discard, options.stderr);
+  const discarded = spawnSync("sh", ["-c", discard[1]], { encoding: "utf8" });
+  assert.equal(discarded.status, 0, discarded.stderr);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 0, restarted.stderr);
+}
+
+interface RepoOptions { files: Record<string, string> }
+function committedRepo(options: RepoOptions): string {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-start-"));
+  dirs.push(dir);
+  write(dir, options.files);
+  for (const args of [["init", "-q"], ["config", "user.email", "t@x"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-qm", "base"]]) gitOut({ dir, args });
+  return dir;
+}
+
+test("start refusal names an edited and an untracked file, and its discard command clears only them", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", "notes.txt": "kept\n", ".scopes/g.yaml": "src/a.ts: any\nsrc/new.ts: any\n" } });
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/a.ts": "export const a = 2;\n", "src/new.ts": "export const n = 1;\n", "notes.txt": "kept\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /^changed: src\/a\.ts, src\/new\.ts$/m);
+  assert.match(refused.stderr, /^discard with: git --literal-pathspecs -C \S+ checkout \w+ -- src\/a\.ts && git --literal-pathspecs -C \S+ rm -q --cached --ignore-unmatch -- src\/new\.ts && git --literal-pathspecs -C \S+ clean -q -f -- src\/new\.ts && git --literal-pathspecs -C \S+ reset -q -- src\/a\.ts src\/new\.ts$/m);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+  assert.equal(readFileSync(join(dir, "src/a.ts"), "utf8"), "export const a = 1;\n");
+  assert.equal(existsSync(join(dir, "src/new.ts")), false);
+  assert.equal(readFileSync(join(dir, "notes.txt"), "utf8"), "kept\n");
+});
+
+test("start refusal with only tracked edits shows no remove step", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\n" } });
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/a.ts": "export const a = 2;\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /^discard with: git --literal-pathspecs -C \S+ checkout \w+ -- src\/a\.ts && git --literal-pathspecs -C \S+ reset -q -- src\/a\.ts$/m);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+});
+
+test("start refusal with only an untracked file shows no checkout step", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\nsrc/new.ts: any\n" } });
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/new.ts": "export const n = 1;\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  assert.doesNotMatch(refused.stderr, /checkout/);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+  assert.equal(existsSync(join(dir, "src/new.ts")), false);
+});
+
+test("start refusal discard command quotes names, keeps globs literal, and clears staged, renamed and new files", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", "src/old.ts": "export const o = 1;\n", "tmpkeep.txt": "kept\n", ".scopes/g.yaml": "src/*.ts: any\n" } });
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/my notes.ts": "export const m = 1;\n", "tmp*": "x\n", "src/it's.ts": "export const i = 1;\n", "src/staged.ts": "export const s = 1;\n" });
+  gitOut({ dir, args: ["add", "src/staged.ts"] });
+  gitOut({ dir, args: ["mv", "src/old.ts", "src/moved.ts"] });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /'src\/my notes\.ts'/);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+  assert.equal(gitOut({ dir, args: ["status", "--porcelain"] }), "");
+  assert.equal(readFileSync(join(dir, "tmpkeep.txt"), "utf8"), "kept\n");
+  assert.equal(readFileSync(join(dir, "src/old.ts"), "utf8"), "export const o = 1;\n");
+});
+
+test("start refusal discard command restores a snapshot base, leaving the edits pending at start", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\n" } });
+  write(dir, { "src/a.ts": "export const a = 2;\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/a.ts": "export const a = 3;\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+  assert.equal(readFileSync(join(dir, "src/a.ts"), "utf8"), "export const a = 2;\n");
+  assert.equal(gitOut({ dir, args: ["diff", "--cached", "--name-only"] }), "");
+});
+
+test("start refusal for a repo in a subdirectory gives a discard command that works from anywhere", () => {
+  const top = committedRepo({ files: { "pkg/src/a.ts": "export const a = 1;\n", "pkg/.scopes/g.yaml": "src/a.ts: any\nsrc/new.ts: any\n" } });
+  const dir = join(top, "pkg");
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/a.ts": "export const a = 2;\n", "src/new.ts": "export const n = 1;\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+  assert.equal(gitOut({ dir: top, args: ["status", "--porcelain"] }), "");
+});
+
+test("start refuses when the recorded base was pruned and edits are pending", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\n" } });
+  write(dir, { "src/a.ts": "export const a = 2;\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  gitOut({ dir, args: ["gc", "--prune=now", "-q"] });
+  write(dir, { "src/a.ts": "export const a = 3;\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /cannot be read/);
+});
+
+test("rebase refusal for a snapshot base names steps that clear it, so following them lets rebase proceed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-start-"));
+  dirs.push(dir);
+  write(dir, { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\n" });
+  for (const args of [["init", "-q"], ["config", "user.email", "t@x"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-qm", "base"]]) gitOut({ dir, args });
+  const onto = gitOut({ dir, args: ["rev-parse", "HEAD"] });
+  write(dir, { "src/a.ts": "export const a = 2;\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  const refused = cli(["rebase", onto, dir]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /holds edits that were not committed when start ran, and a rebase cannot carry them; /);
+  const advice = /; (.+)$/m.exec(refused.stderr.trim());
+  assert.ok(advice, refused.stderr);
+  assert.match(advice[1], /commit the edits/);
+  const start = /'(sarhad start [^']+)'/.exec(advice[1]);
+  assert.ok(start, refused.stderr);
+  gitOut({ dir, args: ["add", "-A"] });
+  gitOut({ dir, args: ["commit", "-qm", "agent edits"] });
+  const startArgs = start[1].split(" ").slice(1);
+  const restarted = cli(startArgs);
+  assert.equal(restarted.status, 0, restarted.stderr);
+  const rebased = cli(["rebase", onto, dir]);
+  assert.doesNotMatch(rebased.stderr, /holds edits/);
 });

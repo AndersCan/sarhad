@@ -46,7 +46,7 @@ Refusals exit 2. `sarhad rebase` refuses when:
 - `<onto>` names no commit.
 - `<onto>` does not contain the recorded base. The base only moves forward.
 - HEAD does not contain `<onto>`. Run `git rebase <onto>` first.
-- `start` took the base with uncommitted edits. Run `sarhad check` before rebasing.
+- `start` took the base with uncommitted edits. Run `sarhad check`, commit the edits, then run `sarhad start` again before rebasing.
 
 ```sh
 $ sarhad rebase nosuch .
@@ -56,5 +56,5 @@ sarhad: HEAD is not on ahead (53f4d17e3828); run 'git rebase ahead' first
 $ sarhad start .
 base ceb1fb6c09be recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
 $ sarhad rebase main .
-sarhad: base ceb1fb6c09be holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check /home/you/shop' before rebasing
+sarhad: base ceb1fb6c09be holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check /home/you/shop', commit the edits, then run 'sarhad start /home/you/shop' again before rebasing
 ```

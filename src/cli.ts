@@ -170,9 +170,12 @@ async function start(input: string): Promise<number> {
     try {
       previousHead = git(repo, ["log", "-1", "--format=%s", previous]) === SNAPSHOT_MESSAGE ? git(repo, ["rev-parse", `${previous}^`]) : previous;
     } catch {
-      // Pruned or missing: without it, HEAD cannot be compared, so refuse rather than re-baseline over edits that may be hidden.
-      console.error(`recorded base ${previousShort} cannot be read; commit or discard the changes, then delete ${baseFile} and run 'sarhad start ${repo}' again`);
-      return 2;
+      // Pruned or missing: HEAD cannot be compared, so refuse only while edits are pending; a clean tree hides none.
+      if (base !== git(repo, ["rev-parse", "HEAD"])) {
+        console.error(`recorded base ${previousShort} cannot be read; commit or discard the changes, then delete ${baseFile} and run 'sarhad start ${repo}' again`);
+        return 2;
+      }
+      previousHead = "";
     }
     const head = git(repo, ["rev-parse", "HEAD"]);
     const headUnmoved = previousHead === head;
@@ -180,6 +183,12 @@ async function start(input: string): Promise<number> {
     const editsPending = base !== head && git(repo, ["rev-parse", `${base}^{tree}`]) !== git(repo, ["rev-parse", `${previous}^{tree}`]);
     if (headUnmoved && editsPending) {
       console.error(`working tree changed since base ${previousShort}; run 'sarhad check ${repo}', then commit or discard the changes before 'sarhad start' again`);
+      const changes = fileChanges(repo, previous);
+      const changedFiles = [...new Set(changes.flatMap((change) => change.oldFile === undefined ? [change.file] : [change.file, change.oldFile]))].sort();
+      const changedList = changedFiles.join(", ");
+      const discard = discardCommand(repo, { base: previous, files: changedFiles });
+      console.error(`changed: ${changedList}`);
+      console.error(`discard with: ${discard}`);
       return 2;
     }
   }
@@ -295,7 +304,7 @@ async function rebase(cmd: Rebase): Promise<number> {
   }
   // Edits left uncommitted at start live only in the snapshot commit, which no rebase carries along.
   if (git(repo, ["log", "-1", "--format=%s", base]) === SNAPSHOT_MESSAGE) {
-    console.error(`sarhad: base ${baseShort} holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check ${repo}' before rebasing`);
+    console.error(`sarhad: base ${baseShort} holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check ${repo}', commit the edits, then run 'sarhad start ${repo}' again before rebasing`);
     return 2;
   }
   const resolved = spawnSync("git", ["-C", repo, "rev-parse", "--verify", "-q", `${cmd.onto}^{commit}`], { encoding: "utf8" });
@@ -548,3 +557,41 @@ async function main(): Promise<void> {
 
 await main();
 
+interface DiscardCommandOptions {
+  base: string;
+  files: string[];
+}
+
+/**
+ * A shell command that puts `files` (paths from the top of the work tree) back as they are in `base` and touches no other
+ * file: files in `base` are checked out from it, the rest are removed, and the index is reset for all of them.
+ */
+function discardCommand(repo: string, options: DiscardCommandOptions): string {
+  const top = git(repo, ["rev-parse", "--show-toplevel"]);
+  const listed = git(top, ["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "--full-tree", options.base, "--", ...options.files]);
+  const inBase = new Set(listed.split("\0"));
+  const restored = options.files.filter((file) => inBase.has(file));
+  const added = options.files.filter((file) => !inBase.has(file));
+  const gitAtTop = `git --literal-pathspecs -C ${shellQuote(top)}`;
+  const restoredWords = shellWords(restored);
+  const addedWords = shellWords(added);
+  const allWords = shellWords(options.files);
+  const steps: string[] = [];
+  if (restored.length > 0) steps.push(`${gitAtTop} checkout ${options.base} -- ${restoredWords}`);
+  if (added.length > 0) steps.push(`${gitAtTop} rm -q --cached --ignore-unmatch -- ${addedWords}`, `${gitAtTop} clean -q -f -- ${addedWords}`);
+  steps.push(`${gitAtTop} reset -q -- ${allWords}`);
+  return steps.join(" && ");
+}
+
+/** `texts` as shell words joined by spaces, each quoted by `shellQuote`. */
+function shellWords(texts: string[]): string {
+  const words = texts.map(shellQuote);
+  return words.join(" ");
+}
+
+/** `text` as one shell word: unchanged when it holds only characters no shell treats specially, else single-quoted. */
+function shellQuote(text: string): string {
+  if (/^[\w./@%+=:,-]+$/.test(text)) return text;
+  const escaped = text.replaceAll("'", `'\\''`);
+  return `'${escaped}'`;
+}

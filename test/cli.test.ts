@@ -476,7 +476,7 @@ test("rebase refuses a base taken with uncommitted edits, and a repo with no bas
   assert.equal(sarhad(["start", repo]).status, 0);
   const dirty = sarhad(["rebase", "main", repo]);
   assert.equal(dirty.status, 2);
-  assert.match(dirty.stderr, /holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check .+' before rebasing\n$/);
+  assert.match(dirty.stderr, /holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check .+', commit the edits, then run 'sarhad start .+' again before rebasing\n$/);
 });
 
 test("after rebase, a compiler error the upstream commits brought in is the base's, not new", () => {
