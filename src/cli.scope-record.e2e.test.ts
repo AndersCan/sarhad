@@ -80,3 +80,25 @@ test("sarhad: start on a clean tree with an unreadable scope entry warns, record
   const rechecked = cli(["check", dir]);
   assert.equal(rechecked.status, 0, rechecked.stderr || rechecked.stdout);
 });
+
+test("review-1: start replaces a scope record that is not JSON", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-review-1-"));
+  dirs.push(dir);
+  mkdirSync(join(dir, ".scopes"));
+  writeFileSync(join(dir, ".scopes", "agentA.yaml"), "a.ts: any\n");
+  writeFileSync(join(dir, "a.ts"), "export const a = 1;\n");
+  git(dir, { args: ["init", "-q"] });
+  git(dir, { args: ["config", "user.email", "t@x"] });
+  git(dir, { args: ["config", "user.name", "t"] });
+  git(dir, { args: ["add", "-A"] });
+  git(dir, { args: ["commit", "-qm", "base"] });
+
+  assert.equal(cli(["start", dir]).status, 0);
+  const cacheDir = join(dir, ".git", "sarhad", "cache");
+  const [base] = readdirSync(cacheDir);
+  const record = join(cacheDir, base, "scopes.json");
+  writeFileSync(record, "not json{");
+
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 0, restarted.stderr);
+});
