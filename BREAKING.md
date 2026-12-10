@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `.scopes/` is read only from the repository root. `scopes`, `start` and
+  `check` given a subdirectory used to read `<subdirectory>/.scopes/` and ignore
+  the root one. Move a subdirectory's scope files to the root `.scopes/`; their
+  globs already name repo-root paths.
 - `it.only(...)`, `test.each([...])(...)` and test cases with a template-literal
   title are now entities, as `it("...")` is, so an edit to an existing one under
   an `append` scope is CREEP. Every declarator of `export declare const a, b` is

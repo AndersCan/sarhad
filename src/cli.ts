@@ -60,8 +60,13 @@ function preflight(input: string): string {
 
 type FindingsOutcome = { ok: true; findings: Finding[] } | { ok: false; message: string };
 
+/** The scope files, always from `.scopes/` at the repo root: their globs name repo-root paths, whatever folder sarhad is given. */
+function rootScopeFiles(repo: string): Record<string, string> {
+  return readScopeFiles(git(repo, ["rev-parse", "--show-toplevel"]));
+}
+
 function findingsOf(repo: string): FindingsOutcome {
-  const parsed = parseScopes(readScopeFiles(repo));
+  const parsed = parseScopes(rootScopeFiles(repo));
   if (!parsed.ok) return parsed;
   // Globs match repo-root paths, so list from the root (`:/`) even when repo is a subdirectory.
   const files = git(repo, ["ls-files", "--full-name", "-z", "--", ":/"]).split("\0").filter(Boolean);
@@ -108,7 +113,7 @@ function recordScopes(options: ScopeRecord): void {
   const { repo, scopesFile } = options;
   let current: Record<string, string> = {};
   try {
-    current = readScopeFiles(repo);
+    current = rootScopeFiles(repo);
   } catch {
     // Unreadable scope files were already reported as "scopes not checked" by start: an empty record, replaced by a later start once they read.
   }
@@ -133,7 +138,7 @@ function recordScopes(options: ScopeRecord): void {
 /** The scopes as written; `unreadable` when scope files exist but do not read or parse. */
 function scopesAsWritten(repo: string): { scopes: Scope[] } | { unreadable: string } {
   try {
-    const parsed = parseScopes(readScopeFiles(repo));
+    const parsed = parseScopes(rootScopeFiles(repo));
     return parsed.ok ? { scopes: parsed.scopes } : { unreadable: parsed.message };
   } catch (error: unknown) {
     return { unreadable: error instanceof Error ? error.message : String(error) };

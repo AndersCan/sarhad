@@ -23,7 +23,7 @@ src/new-feature/**: any          # anything goes
 
 ### One file per agent
 
-Each agent gets one file, `.scopes/<agent>.yaml`. Every path the file does not name is denied.
+Each agent gets one file, `.scopes/<agent>.yaml`. Every path the file does not name is denied. The `.scopes/` folder sits at the repository root, and sarhad reads it only from there, whichever folder it is given: its globs name repo-root paths.
 
 ### The four forms
 
