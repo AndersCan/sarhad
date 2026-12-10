@@ -311,7 +311,7 @@ async function rebase(cmd: Rebase): Promise<number> {
   }
   // Edits left uncommitted at start live only in the snapshot commit, which no rebase carries along.
   if (git(repo, ["log", "-1", "--format=%s", base]) === SNAPSHOT_MESSAGE) {
-    console.error(`sarhad: base ${baseShort} holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check ${repo}' before rebasing`);
+    console.error(`sarhad: base ${baseShort} holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check ${repo}', commit the edits, then run 'sarhad start ${repo}' again before rebasing`);
     return 2;
   }
   const resolved = spawnSync("git", ["-C", repo, "rev-parse", "--verify", "-q", `${cmd.onto}^{commit}`], { encoding: "utf8" });
