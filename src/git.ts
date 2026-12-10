@@ -33,7 +33,8 @@ interface StageOptions {
 }
 
 function stageTree(repo: string, options: StageOptions): void {
-  git(repo, ["add", "-A", "--", "."], { env: options.env });
+  // ":/" is the top of the work tree: a bare "." would stage only the folder `repo` names. .scopes is read from `repo`.
+  git(repo, ["add", "-A", "--", ":/"], { env: options.env });
   git(repo, ["reset", "-q", options.base, "--", ".scopes"], { env: options.env });
 }
 
