@@ -1,4 +1,4 @@
-import { enclosing, mentionLines } from "./mentions.ts";
+import { enclosing, mentionLines, mentionOffsets } from "./mentions.ts";
 import assert from "node:assert/strict";
 import { extract } from "../entities.ts";
 import { test } from "node:test";
@@ -59,4 +59,63 @@ test("enclosing bounds a run of plain top-level lines by the blank line before i
   const entities = (await extract(TS_FILE, text)) ?? [];
   assert.deepEqual(enclosing(2, { entities }), { names: ["<top-level>"], start: 1, end: 2 });
   assert.deepEqual(enclosing(4, { entities }), { names: ["<top-level>"], start: 4, end: 4 });
+});
+
+test("mentionOffsets is undefined for a file with no grammar", async function () {
+  assert.equal(await mentionOffsets("notes.txt", { text: "git", name: "git" }), undefined);
+});
+
+test("mentionOffsets returns the start offset of each identifier that names the symbol, ascending", async function () {
+  const text = "git(git, 1);\nfoo(git);\n";
+  assert.deepEqual(await mentionOffsets(TS_FILE, { text, name: "git" }), [0, 4, 17]);
+});
+
+test("mentionOffsets skips identifiers that hold another name", async function () {
+  const text = "foo(bar, git);\n";
+  assert.deepEqual(await mentionOffsets(TS_FILE, { text, name: "git" }), [9]);
+});
+
+test("mentionOffsets skips a string and a comment that hold the name", async function () {
+  const text = "const s = \"git\";\n// git\n";
+  assert.deepEqual(await mentionOffsets(TS_FILE, { text, name: "git" }), []);
+});
+
+test("mentionLines counts a regex pattern whose name sits at its very start", async function () {
+  const text = "const pattern = /git.x/;\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "git" }), [1]);
+});
+
+test("mentionLines counts a regex pattern whose name sits at its very end", async function () {
+  const text = "const pattern = /x.git/;\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "git" }), [1]);
+});
+
+test("mentionLines does not count a regex name preceded by a dollar sign", async function () {
+  const text = "const pattern = /a$git/;\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "git" }), []);
+});
+
+test("mentionLines does not count a regex name followed by a dollar sign", async function () {
+  const text = "const pattern = /git$x/;\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "git" }), []);
+});
+
+test("mentionLines does not count a regex name joined to an underscore on either side", async function () {
+  const text = "const a = /a_git/;\nconst b = /git_x/;\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "git" }), []);
+});
+
+test("mentionLines does not count a regex name joined to a digit on either side", async function () {
+  const text = "const a = /1git/;\nconst b = /git2/;\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "git" }), []);
+});
+
+test("mentionLines does not count a regex name joined to a letter on either side", async function () {
+  const text = "const a = /agit/;\nconst b = /gitx/;\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "git" }), []);
+});
+
+test("mentionLines counts a regex name bounded by punctuation on both sides", async function () {
+  const text = "const pattern = /(git)|\\.git\\b/;\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "git" }), [1]);
 });

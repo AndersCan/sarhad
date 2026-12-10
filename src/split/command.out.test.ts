@@ -517,13 +517,13 @@ test("callers: the split function refuses a run without --symbol, with the usage
   assert.deepEqual(outcome, { exit: 2, stderr: "split callers needs --symbol <file>::<name>" });
 });
 
-test("callers: at 160 tokens the two call sites split into two chunks, and the total counts both", () => {
+test("callers: at 160 tokens an import joins its file's call-site chunk, and the total counts both", () => {
   const repo = repoWith(CALLERS_FILES);
   const run = sarhad(repo, { args: ["split", "callers", "--max-tokens", "160", "--symbol", "src/git.ts::git", "--json"] });
   assert.equal(run.status, 0, run.stderr);
   const report: CallersReport & { totalTokens: number } = JSON.parse(run.stdout);
-  assert.deepEqual(report.chunks.map((chunk) => chunk.units.length), [1, 1]);
-  assert.equal(report.totalTokens, 318);
+  assert.deepEqual(report.chunks.map((chunk) => chunk.units.length), [2]);
+  assert.equal(report.totalTokens, 207);
 });
 
 test("implement: a repository with no code to split and no --path is not a --path miss", () => {
