@@ -80,12 +80,22 @@ function countHolding(rows: Row[], options: HoldingOptions): number {
  */
 function seenBy(change: Change, hunk: Hunk): Change | undefined {
   if (!hits(change.after, { lines: hunk.added }) && !hits(change.before, { lines: hunk.removed })) return undefined;
-  // A suppression counts for the hunk only when its added rows outnumber its removed rows, matched by the comment's first line.
+  /**
+   * A suppression counts for the hunk only when its added rows outnumber its removed rows, matched by the comment's first line.
+   * Removed rows count only from this entity's old lines, so a sibling dropping the same comment does not cancel it.
+   */
+  const ownRemoved: Row[] = [];
+  let removedIndex = 0;
+  for (const row of hunk.rows) {
+    if (!row.text.startsWith("-")) continue;
+    if (hits(change.before, { lines: [hunk.removed[removedIndex]] })) ownRemoved.push(row);
+    removedIndex++;
+  }
   const newSuppressions: string[] = [];
   for (const comment of change.newSuppressions) {
     const firstLine = comment.split("\n")[0].trim();
     const added = countHolding(hunk.rows, { sign: "+", text: firstLine });
-    const removed = countHolding(hunk.rows, { sign: "-", text: firstLine });
+    const removed = countHolding(ownRemoved, { sign: "-", text: firstLine });
     if (added > removed) newSuppressions.push(comment);
   }
   if (!change.headerChanged) return { ...change, newSuppressions };
