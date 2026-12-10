@@ -62,7 +62,8 @@ function isPlannedFile(glob: string, options: IsPlannedFileOptions): boolean {
   if (/[*?\\]/.test(glob) || glob.endsWith("/")) return false;
   if (options.files.some((file) => file.startsWith(glob + "/"))) return false;
   const slash = glob.lastIndexOf("/");
-  if (slash < 0) return true;
+  // A root-level path has no folder to check, and a typo of a tracked root file is likelier than a new one.
+  if (slash < 0) return false;
   const folder = glob.slice(0, slash) + "/";
   return options.files.some((file) => file.startsWith(folder));
 }
