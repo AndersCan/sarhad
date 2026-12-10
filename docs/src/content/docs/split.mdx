@@ -129,7 +129,7 @@ wrote /tmp/impl/chunk-02.md
 
 Copy each `chunk-NN.yaml` into `.scopes/`, the folder of per-agent scope files ([scopes](/sarhad/scopes/)). A file a chunk holds whole gets `any`, so `chunk-01.yaml` reads `src/a.ts: any` and `src/b.ts: any`.
 
-A file spread over chunks is scoped by entity. Each entity is `edit` in the chunk holding its first part, and `add` goes to the chunk with the file's first lines. Symlinks and submodules are skipped.
+A file spread over chunks is scoped by entity. Each entity is `edit` in the chunk holding its first part, and `add` goes to the chunk with the file's first lines. Symlinks and submodules are skipped. A file whose name holds `*` or `?` is not supported: its key in a chunk scope is a glob that also claims other files ([globs](/sarhad/scopes/#globs)).
 
 ### callers
 
