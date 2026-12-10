@@ -116,10 +116,10 @@ function recordScopes(options: ScopeRecord): void {
   try {
     recorded = (existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, "utf8")).files : {}) ?? {};
   } catch {
-    // A record that is not JSON is not a plan either: it is replaced below, as a record that does not parse as scopes is.
+    // A record that is not JSON is not a plan: it is replaced below.
   }
-  // A record that does not parse is not a plan: a start on the same base replaces it.
-  if (Object.keys(recorded).length > 0 && parsesAsScopes(recorded)) {
+  // A record that parses as JSON is kept even when its scopes do not parse: a start after widening a malformed scope file must stay fail-closed.
+  if (Object.keys(recorded).length > 0) {
     const changed = JSON.stringify(recorded) !== JSON.stringify(current);
     if (changed) console.error("WARN .scopes changed since this base was recorded; check keeps the first record");
     return;
@@ -128,14 +128,6 @@ function recordScopes(options: ScopeRecord): void {
   const temporary = `${scopesFile}.${process.pid}.tmp`;
   writeFileSync(temporary, JSON.stringify({ version: 1, files: current }));
   renameSync(temporary, scopesFile);
-}
-
-function parsesAsScopes(files: Record<string, string>): boolean {
-  try {
-    return parseScopes(files).ok;
-  } catch {
-    return false;
-  }
 }
 
 /** The scopes as written; `unreadable` when scope files exist but do not read or parse. */

@@ -36,7 +36,7 @@ function write(dir: string, files: Record<string, string>): void {
   }
 }
 
-test("sarhad: start on the same base replaces a scope record that does not parse, so check exits 0", () => {
+test("sarhad: start on the same base keeps a scope record that does not parse, so widening it cannot pass check", () => {
   const dir = mkdtempSync(join(tmpdir(), "sarhad-scope-record-"));
   dirs.push(dir);
   mkdirSync(join(dir, ".scopes"));
@@ -54,8 +54,8 @@ test("sarhad: start on the same base replaces a scope record that does not parse
   assert.equal(restarted.status, 0, restarted.stderr);
 
   const checked = cli(["check", dir]);
-  assert.equal(checked.status, 0, checked.stderr || checked.stdout);
-  assert.match(checked.stdout, /result: clean/);
+  assert.notEqual(checked.status, 0, checked.stdout);
+  assert.doesNotMatch(checked.stdout, /result: clean/);
 });
 
 test("sarhad: start on a clean tree with an unreadable scope entry warns, records the base and exits 0", () => {
