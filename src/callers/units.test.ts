@@ -74,3 +74,11 @@ test("callerUnits: a file outside the patterns is not searched, though it names 
     rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test("fileCallerUnits: a call on the definition's line outside the definition is still shown", async () => {
+  const text =
+    "export function applyDiscount(x: number): number { return x + 1; } export const run = (): number => applyDiscount(1);\n";
+  assert.deepEqual(await fileCallerUnits("cart.ts", { text, name: "applyDiscount", skip: [{ start: 1, end: 1 }] }), [
+    unitOf({ file: "cart.ts", entities: ["applyDiscount", "run"], rows: [mention(1)(text.slice(0, -1))] }),
+  ]);
+});
