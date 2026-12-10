@@ -35,7 +35,7 @@ Files sarhad does not parse, such as `.md` and `.json`, are one `<file>` entity.
 
 ### Renames and moves
 
-A rename needs the old and new names in `edit`. A move needs an `edit` entry naming the moved entity in the old file, and `add` or `append` on the new one, both held by the same agent.
+A rename needs the old and new names in `edit`. A move needs an `edit` entry naming the moved entity in the old file, and `add` or `append` on the new one, both held by the same agent. A move between two files that one scope of one agent covers, such as `src/**` with `edit: [run]` for `run` moved from `src/b.ts` to `src/c.ts`, is that agent's own rename: that scope's `edit` list, or `any`, is enough.
 
 ### Imports and statements
 
