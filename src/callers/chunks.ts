@@ -31,11 +31,28 @@ export function packCallers(units: Unit[], options: PackCallersOptions): Chunk[]
   return chunks;
 }
 
-/** A unit whose marked lines are all import or re-export statements. */
+/** A unit whose marked lines all lie inside import or re-export statements, including ones spanning several rows. */
 function isImportOnly(one: Unit): boolean {
-  const marked = one.rows.filter((row) => row.text.startsWith(MENTION_MARK));
-  return marked.length > 0 && marked.every((row) => isImportLine(row.text.slice(MENTION_MARK.length).trim()));
+  let inStatement = false;
+  let marked = 0;
+  for (const row of one.rows) {
+    const isMarked = row.text.startsWith(MENTION_MARK);
+    const line = (isMarked ? row.text.slice(MENTION_MARK.length) : row.text).trim();
+    const wasInStatement: boolean = inStatement;
+    const isImport = wasInStatement || isImportLine(line) || OPENS_STATEMENT.test(line);
+    if (isMarked) {
+      marked += 1;
+      if (!isImport) return false;
+    }
+    inStatement = wasInStatement ? !CLOSES_STATEMENT.test(line) : OPENS_STATEMENT.test(line);
+  }
+  return marked > 0;
 }
+
+/** An import or re-export whose braces are not closed on its row, such as `import {`. */
+const OPENS_STATEMENT = /^(?:import(?:\s+type)?|export)\s*\{[^}]*$/;
+/** The row that ends a multi-row statement: its `from "<path>"`, or a `;`. */
+const CLOSES_STATEMENT = /\bfrom\s*["']|;/;
 
 function isImportLine(line: string): boolean {
   if (line.startsWith("import ")) return true;

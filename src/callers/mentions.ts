@@ -40,6 +40,9 @@ interface CollectMentionOffsetsOptions {
 function collectMentionOffsets(node: Node, options: CollectMentionOffsetsOptions): void {
   if (node.childCount === 0) {
     if (isIdentifierType(node.type) && node.text === options.name) options.offsets.push(node.startIndex);
+    if (node.type === "regex_pattern") {
+      for (const index of wholeWordIndexes(node.text, { name: options.name })) options.offsets.push(node.startIndex + index);
+    }
     return;
   }
   for (const child of node.children) if (child) collectMentionOffsets(child, options);
@@ -53,7 +56,7 @@ interface CollectMentionRowsOptions {
 function collectMentionRows(node: Node, options: CollectMentionRowsOptions): void {
   if (node.childCount === 0) {
     if (isIdentifierType(node.type) && node.text === options.name) options.rows.add(node.startPosition.row);
-    if (node.type === "regex_pattern" && hasWholeWord(node.text, { name: options.name })) {
+    if (node.type === "regex_pattern" && wholeWordIndexes(node.text, { name: options.name }).length > 0) {
       for (let row = node.startPosition.row; row <= node.endPosition.row; row++) options.rows.add(row);
     }
     return;
@@ -65,15 +68,18 @@ function isIdentifierType(type: string): boolean {
   return type.endsWith("identifier") || type.endsWith("identifier_pattern");
 }
 
-interface HasWholeWordOptions {
+interface WholeWordIndexesOptions {
   name: string;
 }
 
-/** True when `options.name` occurs in `pattern` not preceded or followed by an identifier character. */
-function hasWholeWord(pattern: string, options: HasWholeWordOptions): boolean {
+/**
+ * The indexes in `pattern` where `options.name` occurs as a whole word: not followed by an identifier character, and
+ * not preceded by one. An escape such as `\b` or `\w` before the name is a boundary, not part of an identifier.
+ */
+function wholeWordIndexes(pattern: string, options: WholeWordIndexesOptions): number[] {
   const escaped = options.name.replace(/[$]/g, "\\$");
-  const word = new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`);
-  return word.test(pattern);
+  const word = new RegExp(`(?:(?<![A-Za-z0-9_$])|(?<=\\\\[A-Za-z]))${escaped}(?![A-Za-z0-9_$])`, "g");
+  return [...pattern.matchAll(word)].map((match) => match.index);
 }
 
 /** The code around one mention: the top-level entity names it falls in, and the first and last line of that code. */
