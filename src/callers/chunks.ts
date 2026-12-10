@@ -50,13 +50,13 @@ function isImportOnly(one: Unit): boolean {
 }
 
 /** An import or re-export whose braces are not closed on its row, such as `import {`. */
-const OPENS_STATEMENT = /^(?:import(?:\s+type)?|export)\s*\{[^}]*$/;
+const OPENS_STATEMENT = /^(?:import(?:\s+type)?(?:\s+\w+\s*,)?|export(?:\s+type)?)\s*\{[^}]*$/;
 /** The row that ends a multi-row statement: its `from "<path>"`, or a `;`. */
 const CLOSES_STATEMENT = /\bfrom\s*["']|;/;
 
 function isImportLine(line: string): boolean {
   if (line.startsWith("import ")) return true;
-  return (line.startsWith("export {") || line.startsWith("export *")) && line.includes(" from ");
+  return (line.startsWith("export {") || line.startsWith("export type {") || line.startsWith("export *")) && line.includes(" from ");
 }
 
 interface PlaceImportOptions {
