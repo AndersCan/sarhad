@@ -59,7 +59,8 @@ interface IsPlannedFileOptions {
  * Its folder missing, or a glob that matches nothing, is more likely a typo.
  */
 function isPlannedFile(glob: string, options: IsPlannedFileOptions): boolean {
-  if (/[*?]/.test(glob) || glob.endsWith("/")) return false;
+  if (/[*?\\]/.test(glob) || glob.endsWith("/")) return false;
+  if (options.files.some((file) => file.startsWith(glob + "/"))) return false;
   const slash = glob.lastIndexOf("/");
   if (slash < 0) return true;
   const folder = glob.slice(0, slash) + "/";
@@ -92,9 +93,15 @@ export function scopeFindings(check: ScopeCheck): Finding[] {
     for (const scope of scopes) if (scope.re.test(file)) matched.add(scope);
     findings.push(...pairFindings(file, { scopes }));
   }
-  // A planned file is not tracked yet, so the loop above never sees it: check its pairs the same way.
+  // A planned file is not tracked yet, so the loop above never sees it: check its pairs the same way, and an exact path two agents name.
   const planned = new Set<string>();
-  for (const scope of scopes) if (!matched.has(scope) && isPlannedFile(scope.glob, { files })) planned.add(scope.glob);
+  for (const scope of scopes) {
+    if (matched.has(scope)) continue;
+    const agentsNamingGlob = new Set<string>();
+    for (const other of scopes) if (other.glob === scope.glob) agentsNamingGlob.add(other.agent);
+    const shared = !/[*?]/.test(scope.glob) && agentsNamingGlob.size >= 2;
+    if (shared || isPlannedFile(scope.glob, { files })) planned.add(scope.glob);
+  }
   for (const file of planned) findings.push(...pairFindings(file, { scopes }));
   for (const scope of scopes) {
     if (matched.has(scope) || isPlannedFile(scope.glob, { files })) continue;
