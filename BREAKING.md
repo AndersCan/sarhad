@@ -13,6 +13,11 @@
   and the file, `scope "src/new.ts" in .scopes/alpha.yaml: "add" is not any,
   append or a mapping`. It used to be accepted and claim nothing. Write
   `any`, `append`, or a mapping with `edit` and `add`.
+- A created or deleted file with no entities (comments only, or empty) is now
+  one `<file>` row (`added` or `deleted`); it used to produce no row. Created
+  outside every `add`, `append` or `any` scope, or deleted outside an `any`
+  scope, it is CREEP and `check` exits 1. A comment-only file moved with a heavy
+  edit, which git reports as a delete and an add, is now caught this way.
 
 ## 0.5.0
 

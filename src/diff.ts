@@ -75,6 +75,18 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
       out.push({ ...mk("<file>", "moved", wholeFile(oldText), wholeFile(newText)), oldPath: "<file>" });
       continue;
     }
+    // A created or deleted comment-only file that git did not pair (a heavy edit makes a move look like delete plus add).
+    const unpairedComment = !movedFile && noEntities;
+    const createdComment = unpairedComment && oldText === null;
+    const deletedComment = unpairedComment && newText === null;
+    if (createdComment && newText !== null) {
+      out.push(mk("<file>", "added", undefined, wholeFile(newText)));
+      continue;
+    }
+    if (deletedComment && oldText !== null) {
+      out.push(mk("<file>", "deleted", wholeFile(oldText)));
+      continue;
+    }
     for (const [p, ae] of a) {
       const be = b.get(p);
       if (!be) adds.push(mk(p, "added", undefined, ae));
