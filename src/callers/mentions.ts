@@ -23,6 +23,28 @@ export async function mentionLines(file: string, options: MentionLinesOptions): 
   return lines;
 }
 
+/** The character offsets in `text` of the identifier leaves that name `name`, ascending; undefined when no grammar covers `file`. */
+export async function mentionOffsets(file: string, options: MentionLinesOptions): Promise<number[] | undefined> {
+  const tree = await syntaxTree(file, { text: options.text });
+  if (!tree) return undefined;
+  const offsets: number[] = [];
+  collectMentionOffsets(tree.rootNode, { name: options.name, offsets });
+  return offsets;
+}
+
+interface CollectMentionOffsetsOptions {
+  name: string;
+  offsets: number[];
+}
+
+function collectMentionOffsets(node: Node, options: CollectMentionOffsetsOptions): void {
+  if (node.childCount === 0) {
+    if (isIdentifierType(node.type) && node.text === options.name) options.offsets.push(node.startIndex);
+    return;
+  }
+  for (const child of node.children) if (child) collectMentionOffsets(child, options);
+}
+
 interface CollectMentionRowsOptions {
   name: string;
   rows: Set<number>;
