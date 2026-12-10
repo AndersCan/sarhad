@@ -48,3 +48,42 @@ test("start after a commit with a clean tree re-baselines even when the recorded
   const head = git({ dir, args: ["rev-parse", "HEAD"] });
   assert.equal(readFileSync(baseFile, "utf8").trim(), head);
 });
+
+interface DiscardOptions { stderr: string }
+function runDiscardThenStart(dir: string, options: DiscardOptions): void {
+  const discard = /^discard with: (.+)$/m.exec(options.stderr);
+  assert.ok(discard, options.stderr);
+  const discarded = spawnSync("sh", ["-c", discard[1]], { encoding: "utf8" });
+  assert.equal(discarded.status, 0, discarded.stderr);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 0, restarted.stderr);
+}
+
+test("start refusal names the untracked file and a discard command that clears it, so following it lets start exit 0", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-start-"));
+  dirs.push(dir);
+  write(dir, { "src/a.ts": "export const a = 1;\n", "notes.txt": "kept\n", ".scopes/g.yaml": "src/a.ts: any\nsrc/new.ts: any\n" });
+  for (const args of [["init", "-q"], ["config", "user.email", "t@x"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-qm", "base"]]) git({ dir, args });
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/a.ts": "export const a = 2;\n", "src/new.ts": "export const n = 1;\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /^changed: .*src\/new\.ts/m);
+  assert.match(refused.stderr, /^discard with: git -C \S+ checkout -- src\/a\.ts && git -C \S+ clean -f -- src\/new\.ts$/m);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+  assert.equal(readFileSync(join(dir, "notes.txt"), "utf8"), "kept\n");
+});
+
+test("start refusal with only tracked edits shows only the checkout step, and following it lets start exit 0", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-start-"));
+  dirs.push(dir);
+  write(dir, { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\n" });
+  for (const args of [["init", "-q"], ["config", "user.email", "t@x"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-qm", "base"]]) git({ dir, args });
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/a.ts": "export const a = 2;\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /^discard with: git -C \S+ checkout -- src\/a\.ts$/m);
+  assert.doesNotMatch(refused.stderr, /clean/);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+});
