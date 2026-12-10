@@ -7,6 +7,18 @@ import type { FileChange } from "./diff.ts";
 export const git = (repo: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string } = {}) =>
   execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe", ...opts }).trim();
 
+interface NulOutputOptions {
+  args: string[];
+  env?: NodeJS.ProcessEnv;
+  input: string;
+}
+
+/** A git command's NUL-separated fields, untrimmed: trimming would drop the leading space of a path such as " a.txt". */
+export function gitFields(repo: string, options: NulOutputOptions): string[] {
+  const { args, env, input } = options;
+  return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe", env, input }).split("\0");
+}
+
 export const stateDir = (repo: string) => join(git(repo, ["rev-parse", "--absolute-git-dir"]), "sarhad");
 
 export const SNAPSHOT_MESSAGE = "sarhad base snapshot";

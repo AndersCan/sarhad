@@ -2,8 +2,8 @@
 import { type Change, diffChanges } from "../diff.ts";
 import { type ConflictRegion, conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
 import { type Entity, extract, supported } from "../entities.ts";
+import { fileChanges, git, gitFields, ignored, workingPatch } from "../git.ts";
 import { lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { fileChanges, git, ignored, workingPatch } from "../git.ts";
 import { type Row, type Unit, unitOf } from "./pack.ts";
 import { type TierPolicy, tierOf } from "./tiers.ts";
 import { join } from "node:path";
@@ -216,7 +216,7 @@ function markerSizes(top: string, options: MarkerSizesOptions): Map<string, numb
   if (files.length === 0) return sizes;
   const paths = files.join("\0");
   const fields = source === undefined
-    ? git(top, ["check-attr", "-z", "--stdin", "conflict-marker-size"], { input: `${paths}\0` }).split("\0")
+    ? gitFields(top, { args: ["check-attr", "-z", "--stdin", "conflict-marker-size"], input: `${paths}\0` })
     : treeMarkerFields(top, { paths, source });
   for (let index = 0; index + 2 < fields.length; index += 3) {
     const size = Number.parseInt(fields[index + 2], 10);
@@ -250,7 +250,7 @@ function treeMarkerFields(top: string, options: TreeMarkerFieldsOptions): string
   try {
     const env = { ...process.env, GIT_INDEX_FILE: join(dir, "index") };
     git(top, ["read-tree", options.source], { env });
-    return git(top, ["check-attr", "--cached", "-z", "--stdin", "conflict-marker-size"], { env, input: `${options.paths}\0` }).split("\0");
+    return gitFields(top, { args: ["check-attr", "--cached", "-z", "--stdin", "conflict-marker-size"], env, input: `${options.paths}\0` });
   } finally {
     scratch.remove(dir);
   }
