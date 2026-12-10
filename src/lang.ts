@@ -9,10 +9,14 @@ import type { Node } from "web-tree-sitter";
 
 const req = createRequire(import.meta.url);
 
-/** An installed package carries its grammars in grammars/ (copied by the build); a checkout reads them from node_modules. */
+/**
+ * An installed package carries its grammars in grammars/ (copied by the build); a checkout reads them from node_modules.
+ * A checkout runs src/*.ts, so a grammars/ copy left by an earlier build there would shadow the version package-lock pins.
+ */
 function grammar(specifier: string): string {
   const bundled = fileURLToPath(new URL(`../grammars/${basename(specifier)}`, import.meta.url));
-  return existsSync(bundled) ? bundled : req.resolve(specifier);
+  const fromCheckout = import.meta.url.endsWith(".ts");
+  return !fromCheckout && existsSync(bundled) ? bundled : req.resolve(specifier);
 }
 const queryText = (name: string) => readFileSync(new URL(`../queries/${name}.scm`, import.meta.url), "utf8");
 /** Digest of every query file. A base snapshot cached under another revision holds entities this one would not produce. */
