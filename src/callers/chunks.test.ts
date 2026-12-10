@@ -134,3 +134,41 @@ test("callerScope writes only edit, for every file", function () {
     "src/b.ts": { edit: [] },
   });
 });
+
+interface ImportUnitOptions {
+  tokens: number;
+}
+
+function importUnit(file: string, options: ImportUnitOptions): Unit {
+  return {
+    file,
+    rows: [{ text: '> import { applyDiscount } from "./cart.ts";', line: 1 }],
+    tokens: options.tokens,
+    entities: ["<top-level>"],
+  };
+}
+
+test("packCallers puts import-only units into the chunk that holds the call sites", function () {
+  const site = unit("src/site.ts", { tokens: 60, entities: ["checkout"] });
+  const imports = [1, 2, 3, 4].map((n) => importUnit(`src/imp${n}.ts`, { tokens: 72 }));
+  const chunks = packCallers([site, ...imports], { budget: 153 });
+  assert.deepEqual(chunks, [{ id: 1, tokens: 60 + 4 * 72, units: [site, ...imports] }]);
+});
+
+test("packCallers does not make a chunk of import-only units when the budget is tight", function () {
+  const site = unit("src/site.ts", { tokens: 100, entities: ["checkout"] });
+  const imports = [1, 2, 3, 4].map((n) => importUnit(`src/imp${n}.ts`, { tokens: 72 }));
+  const chunks = packCallers([site, ...imports], { budget: 153 });
+  assert.equal(chunks.length, 1);
+  assert.deepEqual(chunks[0].units, [site, ...imports]);
+});
+
+test("packCallers packs only import-only units as before when there are no call sites", function () {
+  const a = importUnit("src/a.ts", { tokens: 60 });
+  const b = importUnit("src/b.ts", { tokens: 40 });
+  const c = importUnit("src/c.ts", { tokens: 41 });
+  assert.deepEqual(packCallers([a, b, c], { budget: 100 }), [
+    { id: 1, tokens: 100, units: [a, b] },
+    { id: 2, tokens: 41, units: [c] },
+  ]);
+});
