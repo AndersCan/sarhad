@@ -51,6 +51,13 @@ test("fileCallerUnits: two tests whose suite title holds :: merge into one unit 
   ]);
 });
 
+test("fileCallerUnits: a regex literal naming the symbol is a call site", async () => {
+  const text = "const s = /applyDiscount\\b/;\n";
+  const units = await fileCallerUnits(FILE, { text, name: "applyDiscount", skip: [] });
+  assert.equal(units.length, 1);
+  assert.ok(units[0].rows.some((row) => row.text.startsWith(MENTION_MARK)));
+});
+
 interface RunGitInOptions {
   args: string[];
 }

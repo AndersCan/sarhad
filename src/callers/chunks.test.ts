@@ -1,6 +1,7 @@
 import { callerScope, packCallers } from "./chunks.ts";
 import type { Chunk, Unit } from "../split/pack.ts";
 import assert from "node:assert/strict";
+import { fileCallerUnits } from "./units.ts";
 import { test } from "node:test";
 
 interface UnitOptions {
@@ -260,4 +261,13 @@ test("packCallers places an import in the earlier chunk when two lightest chunks
     { id: 1, tokens: 110, units: [a, imp] },
     { id: 2, tokens: 60, units: [b] },
   ]);
+});
+
+test("a multi-line import is not left alone in a chunk of its own", async () => {
+  const a = 'import {\n  applyDiscount,\n} from "./defs.ts";\n';
+  const b = "export function g() { return applyDiscount(1); }\n";
+  const [multiLineImport] = await fileCallerUnits("src/a.ts", { text: a, name: "applyDiscount", skip: [] });
+  const [multiLineSite] = await fileCallerUnits("src/b.ts", { text: b, name: "applyDiscount", skip: [] });
+  const chunks = packCallers([multiLineImport, multiLineSite], { budget: multiLineSite.tokens + 1 });
+  assert.ok(chunks.every((chunk) => chunk.units.some((one) => one.file !== "src/a.ts")));
 });

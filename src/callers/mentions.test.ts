@@ -119,3 +119,8 @@ test("mentionLines counts a regex name bounded by punctuation on both sides", as
   const text = "const pattern = /(git)|\\.git\\b/;\n";
   assert.deepEqual(await mentionLines(TS_FILE, { text, name: "git" }), [1]);
 });
+
+test("mentionLines counts a regex with a word boundary escape before the name", async function () {
+  const text = "const r = /\\bapplyDiscount\\b/;\n";
+  assert.deepEqual(await mentionLines(TS_FILE, { text, name: "applyDiscount" }), [1]);
+});
