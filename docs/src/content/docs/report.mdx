@@ -49,7 +49,7 @@ export function main(): string {
 }
 ```
 
-`start` prints a scope collision and still records the base, exiting 0:
+`start` prints a scope collision and still records the base, exiting 0. Scope files that do not parse are refused instead: `start` exits 2 and records nothing until they read.
 
 ```
 ERROR src/util.ts: alpha and beta both edit pad

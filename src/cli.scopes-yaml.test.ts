@@ -40,19 +40,17 @@ function init(files: Record<string, string>): string {
   return dir;
 }
 
-test("sarhad#157: a committed scope file that is not valid YAML makes check exit 2 and name the file and the fix", () => {
+test("sarhad#157: a committed scope file that is not valid YAML makes start exit 2 and name the file and the fix", () => {
   const dir = init({ ".scopes/alpha.yml": '"src/a.ts": [\n' });
-  assert.equal(cli(["start", dir]).status, 0);
-  const checked = cli(["check", dir]);
-  assert.equal(checked.status, 2, checked.stdout);
-  assert.ok(checked.stderr.includes(".scopes/alpha.yml:"), checked.stderr);
-  assert.ok(checked.stderr.includes("fix .scopes, commit"), checked.stderr);
+  const started = cli(["start", dir]);
+  assert.equal(started.status, 2, started.stdout);
+  assert.ok(started.stderr.includes(".scopes/alpha.yml:"), started.stderr);
+  assert.ok(started.stderr.includes("fix .scopes, then run 'sarhad start"), started.stderr);
 });
 
-test("sarhad#141: duplicate scope files make check exit 2 and name the fix, not just a commit", () => {
+test("sarhad#141: duplicate scope files make start exit 2 and name the fix", () => {
   const dir = init({ ".scopes/alpha.yaml": "src/a.ts:\n  edit: [a]\n", ".scopes/alpha.yml": "src/b.ts:\n  edit: [b]\n" });
-  assert.equal(cli(["start", dir]).status, 0);
-  const checked = cli(["check", dir]);
-  assert.equal(checked.status, 2, checked.stdout);
-  assert.ok(checked.stderr.includes("fix .scopes, commit"), checked.stderr);
+  const started = cli(["start", dir]);
+  assert.equal(started.status, 2, started.stdout);
+  assert.ok(started.stderr.includes("keep one file per agent; fix .scopes, then run 'sarhad start"), started.stderr);
 });

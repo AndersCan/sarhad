@@ -135,7 +135,7 @@ function recordScopes(options: ScopeRecord): void {
   try {
     current = rootScopeFiles(repo);
   } catch {
-    // Unreadable scope files were already reported as "scopes not checked" by start: an empty record, replaced by a later start once they read.
+    // start refused scope files that do not read before this; one that stopped reading since is an empty record, replaced by a later start.
   }
   let recorded: Record<string, string> = {};
   try {
@@ -167,15 +167,21 @@ function scopesAsWritten(repo: string): { scopes: Scope[] } | { unreadable: stri
 
 async function start(input: string): Promise<number> {
   const repo = preflight(input);
-  /** A planning bug is cheapest to fix now; start still records the base, so it fails on neither one nor an unreadable scope file. */
+  /**
+   * A planning bug is cheapest to fix now: start prints the findings and still records the base. Scope files that do not
+   * read are refused instead (sarhad#188): a base recorded without scopes leaves no check for the edits made after it.
+   */
+  let outcome: FindingsOutcome;
   try {
-    const outcome = findingsOf(repo);
-    if (outcome.ok) printFindings(outcome.findings);
-    else console.error(`WARN scopes not checked: ${outcome.message}`);
+    outcome = findingsOf(repo);
   } catch (error: unknown) {
-    const reason = error instanceof Error ? error.message : String(error);
-    console.error(`WARN scopes not checked: ${reason}`);
+    outcome = { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
+  if (!outcome.ok) {
+    console.error(`sarhad: scopes do not read: ${outcome.message}; fix .scopes, then run 'sarhad start ${repo}' again`);
+    return 2;
+  }
+  printFindings(outcome.findings);
   const state = stateDir(repo);
   const base = snapshotCommit(repo);
   // A base taken with edits pending is a snapshot on top of its HEAD; refuse to re-baseline over them while HEAD has not moved.

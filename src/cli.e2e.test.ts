@@ -36,7 +36,7 @@ function write(dir: string, files: Record<string, string>): void {
   }
 }
 
-test("sarhad: start on the same base keeps a scope record that does not parse, so widening it cannot pass check", () => {
+test("sarhad#188: start on scope files that do not parse exits 2 and records nothing, so no edits go unchecked", () => {
   const dir = mkdtempSync(join(tmpdir(), "sarhad-scope-record-"));
   dirs.push(dir);
   mkdirSync(join(dir, ".scopes"));
@@ -48,17 +48,15 @@ test("sarhad: start on the same base keeps a scope record that does not parse, s
   git(dir, { args: ["add", "-A"] });
   git(dir, { args: ["commit", "-qm", "base"] });
 
-  assert.equal(cli(["start", dir]).status, 0);
-  writeFileSync(join(dir, ".scopes", "agentA.yaml"), "a.ts: any\n");
-  const restarted = cli(["start", dir]);
-  assert.equal(restarted.status, 0, restarted.stderr);
-
+  const started = cli(["start", dir]);
+  assert.equal(started.status, 2, started.stdout);
+  assert.match(started.stderr, /^sarhad: scopes do not read: [\s\S]*; fix \.scopes, then run 'sarhad start .+' again$/m);
+  assert.equal(existsSync(join(dir, ".git", "sarhad", "base")), false);
   const checked = cli(["check", dir]);
-  assert.notEqual(checked.status, 0, checked.stdout);
-  assert.doesNotMatch(checked.stdout, /result: clean/);
+  assert.equal(checked.status, 2, checked.stdout);
 });
 
-test("sarhad: start on a clean tree with an unreadable scope entry warns, records the base and exits 0", () => {
+test("sarhad: start with an unreadable scope entry exits 2 and records nothing; once it reads, start and check pass", () => {
   const dir = mkdtempSync(join(tmpdir(), "sarhad-scope-unreadable-"));
   dirs.push(dir);
   mkdirSync(join(dir, ".scopes", "broken.yaml"), { recursive: true });
@@ -71,12 +69,9 @@ test("sarhad: start on a clean tree with an unreadable scope entry warns, record
   git(dir, { args: ["commit", "-qm", "base"] });
 
   const started = cli(["start", dir]);
-  assert.equal(started.status, 0, started.stderr || started.stdout);
-  assert.match(started.stderr, /WARN scopes not checked/);
-  assert.equal(existsSync(join(dir, ".git", "sarhad", "base")), true);
-
-  const checked = cli(["check", dir]);
-  assert.notEqual(checked.status, 2, checked.stderr || checked.stdout);
+  assert.equal(started.status, 2, started.stderr || started.stdout);
+  assert.match(started.stderr, /^sarhad: scopes do not read: /);
+  assert.equal(existsSync(join(dir, ".git", "sarhad", "base")), false);
 
   rmSync(join(dir, ".scopes", "broken.yaml"), { recursive: true });
   writeFileSync(join(dir, ".scopes", "broken.yaml"), "b.ts: any\n");
