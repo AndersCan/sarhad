@@ -2,9 +2,9 @@
 # A version bump merged to main is the whole release step. A push without a new version does nothing.
 # Runs from main only: any other ref fails at the first step.
 # The version is compared with the one at github.event.before (the previous main tip). A push that leaves it
-# unchanged makes one gh call and publishes nothing unless the release lacks sarhad.tgz.
+# unchanged makes one gh call and publishes nothing, unless its release exists without sarhad.tgz (see below).
 # With no usable previous commit (manual run, force-push) the gh check decides.
-# A gh error other than a missing release fails the run; it is never read as "no release".
+# A gh error other than a missing release fails the run, a gh that cannot run included; it is never read as "no release".
 # A release that exists without sarhad.tgz (an earlier run died before the upload) is rebuilt from its tag's commit,
 # not from the pushed one, so a later push can't change what gets uploaded.
 # The package is compiled JavaScript, so `npm install -g <release url>` needs no build tools.
@@ -49,7 +49,7 @@ jobs:
           fi
           if ASSETS=$(gh release view "$V" --json assets -q '.assets[].name' 2>&1); then
             EXISTS=true
-          elif printf '%s\n' "$ASSETS" | grep -qiE 'not found|HTTP 404'; then
+          elif printf '%s\n' "$ASSETS" | grep -qiE 'release not found|HTTP 404'; then
             EXISTS=false
             ASSETS=""
           else
