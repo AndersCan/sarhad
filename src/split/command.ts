@@ -160,10 +160,12 @@ function outProblemOf(out: string): string | undefined {
   // existsSync is false for a path under a file, so the check starts from the nearest existing parent.
   const parent = nearestExisting(dirname(absolute));
   if (parent !== undefined && isFileAt(parent)) return `--out ${out}: a parent of it is a file; give a folder`;
-  // existsSync follows links, so a link whose target is missing reads as absent; lstat sees the link itself.
-  const link = lstatSync(absolute, { throwIfNoEntry: false });
-  if (link?.isSymbolicLink() && !existsSync(absolute)) return `--out ${out} is a link to nothing; give a folder`;
-  return undefined;
+  // existsSync follows links, so a link whose target is missing reads as absent; lstat sees the link itself, here or above `out`.
+  for (let path = absolute; ; path = dirname(path)) {
+    const link = lstatSync(path, { throwIfNoEntry: false });
+    if (link?.isSymbolicLink() && !existsSync(path)) return path === absolute ? `--out ${out} is a link to nothing; give a folder` : `--out ${out}: ${path} is a link to nothing; give a folder`;
+    if (dirname(path) === path) return undefined;
+  }
 }
 
 /** Why a write failed because the folder refuses it, in words; undefined for any other failure. */
