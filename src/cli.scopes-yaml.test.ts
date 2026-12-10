@@ -54,3 +54,11 @@ test("sarhad#141: duplicate scope files make start exit 2 and name the fix", () 
   assert.equal(started.status, 2, started.stdout);
   assert.ok(started.stderr.includes("keep one file per agent; fix .scopes, then run 'sarhad start"), started.stderr);
 });
+
+test("sarhad#192: a scope file that is a bare number makes start exit 2 and record no base", () => {
+  const dir = init({ ".scopes/alpha.yaml": "42\n" });
+  const started = cli(["start", dir]);
+  assert.equal(started.status, 2, started.stdout);
+  assert.ok(started.stderr.includes('.scopes/alpha.yaml: "42" is not a mapping of globs'), started.stderr);
+  assert.doesNotMatch(started.stdout, /recorded/);
+});
