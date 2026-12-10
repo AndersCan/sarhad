@@ -222,6 +222,13 @@ test("a gh outage while reading the release fails the run instead of skipping it
   assert.match(output(result), /::error::gh could not read release v0\.1\.0: HTTP 502/);
 });
 
+test("a gh that cannot run fails the run instead of reading as no release (sarhad#132)", () => {
+  const { dir, env } = fixture({ release: false, assets: "", version: "0.1.0", ghError: "step.sh: line 8: gh: command not found" });
+  const result = runStep(steps[checkIndex], { env, cwd: dir });
+  assert.equal(result.status, 1);
+  assert.match(output(result), /::error::gh could not read release v0\.1\.0: .*command not found/);
+});
+
 test("a release whose tag exists only on origin is rebuilt from that tag's commit", () => {
   const { dir, env, previous, head } = fixture({ release: true, assets: "", tag: "origin" });
   assert.equal(git(dir, { args: ["tag", "--list", "v0.2.0"] }), "");
