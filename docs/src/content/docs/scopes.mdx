@@ -117,7 +117,7 @@ sarhad start /home/you/shop
 ```
 working tree changed since base ba06e3981ca0; run 'sarhad check /home/you/shop', then commit or discard the changes before 'sarhad start' again
 changed: src/a.ts, src/new.ts
-discard with: git -C /home/you/shop checkout -- src/a.ts && git -C /home/you/shop clean -f -- src/new.ts
+discard with: git --literal-pathspecs -C /home/you/shop checkout ba06e3981ca0d2f4b8e1c7a9035b6d4e2f1a8c70 -- src/a.ts && git --literal-pathspecs -C /home/you/shop rm -q --cached --ignore-unmatch -- src/new.ts && git --literal-pathspecs -C /home/you/shop clean -q -f -- src/new.ts && git --literal-pathspecs -C /home/you/shop reset -q -- src/a.ts src/new.ts
 ```
 
-The command exits 2 here. The changed paths include untracked files. The discard step names only those paths, so files `start` did not see change are left alone; it omits the `clean` step when no untracked file changed. Each message names its fix. The base is the commit `sarhad start` records, and uncommitted edits would enter it unchecked, so `start` refuses rather than record them. With no scopes written, `start` skips the uncovered-edits case.
+The command exits 2 here. The changed paths include untracked files. The discard command names only those paths, quoted and matched literally, so files `start` did not see change are left alone. It restores each path as the recorded base has it, removes paths the base lacks (staged or untracked), and unstages them. A step with no paths is left out. Each message names its fix. The base is the commit `sarhad start` records, and uncommitted edits would enter it unchecked, so `start` refuses rather than record them. With no scopes written, `start` skips the uncovered-edits case.

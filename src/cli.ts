@@ -183,19 +183,12 @@ async function start(input: string): Promise<number> {
     const editsPending = base !== head && git(repo, ["rev-parse", `${base}^{tree}`]) !== git(repo, ["rev-parse", `${previous}^{tree}`]);
     if (headUnmoved && editsPending) {
       console.error(`working tree changed since base ${previousShort}; run 'sarhad check ${repo}', then commit or discard the changes before 'sarhad start' again`);
-      const changedFiles = [...new Set(fileChanges(repo, previous).map((change) => change.file))].sort();
-      const untracked = new Set(git(repo, ["ls-files", "--others", "--exclude-standard", "-z"]).split("\0"));
-      const untrackedPaths = changedFiles.filter((file) => untracked.has(file));
-      const trackedPaths = changedFiles.filter((file) => !untracked.has(file));
-      const discardSteps: string[] = [];
-      const trackedList = trackedPaths.join(" ");
-      const untrackedList = untrackedPaths.join(" ");
+      const changes = fileChanges(repo, previous);
+      const changedFiles = [...new Set(changes.flatMap((change) => change.oldFile === undefined ? [change.file] : [change.file, change.oldFile]))].sort();
       const changedList = changedFiles.join(", ");
-      if (trackedPaths.length > 0) discardSteps.push(`git -C ${repo} checkout -- ${trackedList}`);
-      if (untrackedPaths.length > 0) discardSteps.push(`git -C ${repo} clean -f -- ${untrackedList}`);
-      const discardCommand = discardSteps.join(" && ");
+      const discard = discardCommand(repo, { base: previous, files: changedFiles });
       console.error(`changed: ${changedList}`);
-      if (discardSteps.length > 0) console.error(`discard with: ${discardCommand}`);
+      console.error(`discard with: ${discard}`);
       return 2;
     }
   }
@@ -564,3 +557,41 @@ async function main(): Promise<void> {
 
 await main();
 
+interface DiscardCommandOptions {
+  base: string;
+  files: string[];
+}
+
+/**
+ * A shell command that puts `files` (paths from the top of the work tree) back as they are in `base` and touches no other
+ * file: files in `base` are checked out from it, the rest are removed, and the index is reset for all of them.
+ */
+function discardCommand(repo: string, options: DiscardCommandOptions): string {
+  const top = git(repo, ["rev-parse", "--show-toplevel"]);
+  const listed = git(top, ["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "--full-tree", options.base, "--", ...options.files]);
+  const inBase = new Set(listed.split("\0"));
+  const restored = options.files.filter((file) => inBase.has(file));
+  const added = options.files.filter((file) => !inBase.has(file));
+  const gitAtTop = `git --literal-pathspecs -C ${shellQuote(top)}`;
+  const restoredWords = shellWords(restored);
+  const addedWords = shellWords(added);
+  const allWords = shellWords(options.files);
+  const steps: string[] = [];
+  if (restored.length > 0) steps.push(`${gitAtTop} checkout ${options.base} -- ${restoredWords}`);
+  if (added.length > 0) steps.push(`${gitAtTop} rm -q --cached --ignore-unmatch -- ${addedWords}`, `${gitAtTop} clean -q -f -- ${addedWords}`);
+  steps.push(`${gitAtTop} reset -q -- ${allWords}`);
+  return steps.join(" && ");
+}
+
+/** `texts` as shell words joined by spaces, each quoted by `shellQuote`. */
+function shellWords(texts: string[]): string {
+  const words = texts.map(shellQuote);
+  return words.join(" ");
+}
+
+/** `text` as one shell word: unchanged when it holds only characters no shell treats specially, else single-quoted. */
+function shellQuote(text: string): string {
+  if (/^[\w./@%+=:,-]+$/.test(text)) return text;
+  const escaped = text.replaceAll("'", `'\\''`);
+  return `'${escaped}'`;
+}

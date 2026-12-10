@@ -147,33 +147,97 @@ function runDiscardThenStart(dir: string, options: DiscardOptions): void {
   assert.equal(restarted.status, 0, restarted.stderr);
 }
 
-test("start refusal names the untracked file and a discard command that clears it, so following it lets start exit 0", () => {
+interface RepoOptions { files: Record<string, string> }
+function committedRepo(options: RepoOptions): string {
   const dir = mkdtempSync(join(tmpdir(), "sarhad-start-"));
   dirs.push(dir);
-  write(dir, { "src/a.ts": "export const a = 1;\n", "notes.txt": "kept\n", ".scopes/g.yaml": "src/a.ts: any\nsrc/new.ts: any\n" });
+  write(dir, options.files);
   for (const args of [["init", "-q"], ["config", "user.email", "t@x"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-qm", "base"]]) gitOut({ dir, args });
+  return dir;
+}
+
+test("start refusal names an edited and an untracked file, and its discard command clears only them", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", "notes.txt": "kept\n", ".scopes/g.yaml": "src/a.ts: any\nsrc/new.ts: any\n" } });
   assert.equal(cli(["start", dir]).status, 0);
-  write(dir, { "src/a.ts": "export const a = 2;\n", "src/new.ts": "export const n = 1;\n" });
+  write(dir, { "src/a.ts": "export const a = 2;\n", "src/new.ts": "export const n = 1;\n", "notes.txt": "kept\n" });
   const refused = cli(["start", dir]);
   assert.equal(refused.status, 2);
-  assert.match(refused.stderr, /^changed: .*src\/new\.ts/m);
-  assert.match(refused.stderr, /^discard with: git -C \S+ checkout -- src\/a\.ts && git -C \S+ clean -f -- src\/new\.ts$/m);
+  assert.match(refused.stderr, /^changed: src\/a\.ts, src\/new\.ts$/m);
+  assert.match(refused.stderr, /^discard with: git --literal-pathspecs -C \S+ checkout \w+ -- src\/a\.ts && git --literal-pathspecs -C \S+ rm -q --cached --ignore-unmatch -- src\/new\.ts && git --literal-pathspecs -C \S+ clean -q -f -- src\/new\.ts && git --literal-pathspecs -C \S+ reset -q -- src\/a\.ts src\/new\.ts$/m);
   runDiscardThenStart(dir, { stderr: refused.stderr });
+  assert.equal(readFileSync(join(dir, "src/a.ts"), "utf8"), "export const a = 1;\n");
+  assert.equal(existsSync(join(dir, "src/new.ts")), false);
   assert.equal(readFileSync(join(dir, "notes.txt"), "utf8"), "kept\n");
 });
 
-test("start refusal with only tracked edits shows only the checkout step, and following it lets start exit 0", () => {
-  const dir = mkdtempSync(join(tmpdir(), "sarhad-start-"));
-  dirs.push(dir);
-  write(dir, { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\n" });
-  for (const args of [["init", "-q"], ["config", "user.email", "t@x"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-qm", "base"]]) gitOut({ dir, args });
+test("start refusal with only tracked edits shows no remove step", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\n" } });
   assert.equal(cli(["start", dir]).status, 0);
   write(dir, { "src/a.ts": "export const a = 2;\n" });
   const refused = cli(["start", dir]);
   assert.equal(refused.status, 2);
-  assert.match(refused.stderr, /^discard with: git -C \S+ checkout -- src\/a\.ts$/m);
-  assert.doesNotMatch(refused.stderr, /clean/);
+  assert.match(refused.stderr, /^discard with: git --literal-pathspecs -C \S+ checkout \w+ -- src\/a\.ts && git --literal-pathspecs -C \S+ reset -q -- src\/a\.ts$/m);
   runDiscardThenStart(dir, { stderr: refused.stderr });
+});
+
+test("start refusal with only an untracked file shows no checkout step", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\nsrc/new.ts: any\n" } });
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/new.ts": "export const n = 1;\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  assert.doesNotMatch(refused.stderr, /checkout/);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+  assert.equal(existsSync(join(dir, "src/new.ts")), false);
+});
+
+test("start refusal discard command quotes names, keeps globs literal, and clears staged, renamed and new files", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", "src/old.ts": "export const o = 1;\n", "tmpkeep.txt": "kept\n", ".scopes/g.yaml": "src/*.ts: any\n" } });
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/my notes.ts": "export const m = 1;\n", "tmp*": "x\n", "src/it's.ts": "export const i = 1;\n", "src/staged.ts": "export const s = 1;\n" });
+  gitOut({ dir, args: ["add", "src/staged.ts"] });
+  gitOut({ dir, args: ["mv", "src/old.ts", "src/moved.ts"] });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /'src\/my notes\.ts'/);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+  assert.equal(gitOut({ dir, args: ["status", "--porcelain"] }), "");
+  assert.equal(readFileSync(join(dir, "tmpkeep.txt"), "utf8"), "kept\n");
+  assert.equal(readFileSync(join(dir, "src/old.ts"), "utf8"), "export const o = 1;\n");
+});
+
+test("start refusal discard command restores a snapshot base, leaving the edits pending at start", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\n" } });
+  write(dir, { "src/a.ts": "export const a = 2;\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/a.ts": "export const a = 3;\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+  assert.equal(readFileSync(join(dir, "src/a.ts"), "utf8"), "export const a = 2;\n");
+  assert.equal(gitOut({ dir, args: ["diff", "--cached", "--name-only"] }), "");
+});
+
+test("start refusal for a repo in a subdirectory gives a discard command that works from anywhere", () => {
+  const top = committedRepo({ files: { "pkg/src/a.ts": "export const a = 1;\n", "pkg/.scopes/g.yaml": "src/a.ts: any\nsrc/new.ts: any\n" } });
+  const dir = join(top, "pkg");
+  assert.equal(cli(["start", dir]).status, 0);
+  write(dir, { "src/a.ts": "export const a = 2;\n", "src/new.ts": "export const n = 1;\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  runDiscardThenStart(dir, { stderr: refused.stderr });
+  assert.equal(gitOut({ dir: top, args: ["status", "--porcelain"] }), "");
+});
+
+test("start refuses when the recorded base was pruned and edits are pending", () => {
+  const dir = committedRepo({ files: { "src/a.ts": "export const a = 1;\n", ".scopes/g.yaml": "src/a.ts: any\n" } });
+  write(dir, { "src/a.ts": "export const a = 2;\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+  gitOut({ dir, args: ["gc", "--prune=now", "-q"] });
+  write(dir, { "src/a.ts": "export const a = 3;\n" });
+  const refused = cli(["start", dir]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /cannot be read/);
 });
 
 test("rebase refusal for a snapshot base names steps that clear it, so following them lets rebase proceed", () => {
