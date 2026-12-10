@@ -1,5 +1,6 @@
 // Packs call-site units into chunks in the order given, and says what each chunk may change.
 import type { Chunk, Unit } from "../split/pack.ts";
+import { MENTION_MARK } from "./units.ts";
 
 interface PackCallersOptions {
   budget: number;
@@ -8,10 +9,13 @@ interface PackCallersOptions {
 /**
  * Packs units into chunks in order, keeping units whole. A unit joins the last chunk while the total stays within
  * `budget`; a unit over the budget gets a chunk of its own. Chunks are numbered from 1 and carry no tier.
+ * Import-only units go in after the others, into a chunk of their file, else the first that fits, else the lightest.
  */
 export function packCallers(units: Unit[], options: PackCallersOptions): Chunk[] {
+  const sites = units.filter((one) => !isImportOnly(one));
+  const imports = units.filter((one) => isImportOnly(one));
   const chunks: Chunk[] = [];
-  for (const one of units) {
+  for (const one of sites.length > 0 ? sites : units) {
     const last = chunks.at(-1);
     if (last && last.tokens + one.tokens <= options.budget) {
       last.units.push(one);
@@ -20,7 +24,37 @@ export function packCallers(units: Unit[], options: PackCallersOptions): Chunk[]
       chunks.push({ id: chunks.length + 1, tokens: one.tokens, units: [one] });
     }
   }
+  if (sites.length > 0) {
+    for (const one of imports) placeImport(chunks, { one, budget: options.budget });
+    for (const chunk of chunks) chunk.units.sort((a, b) => units.indexOf(a) - units.indexOf(b));
+  }
   return chunks;
+}
+
+/** A unit whose marked lines are all import or re-export statements. */
+function isImportOnly(one: Unit): boolean {
+  const marked = one.rows.filter((row) => row.text.startsWith(MENTION_MARK));
+  return marked.length > 0 && marked.every((row) => isImportLine(row.text.slice(MENTION_MARK.length).trim()));
+}
+
+function isImportLine(line: string): boolean {
+  if (line.startsWith("import ")) return true;
+  return (line.startsWith("export {") || line.startsWith("export *")) && line.includes(" from ");
+}
+
+interface PlaceImportOptions {
+  one: Unit;
+  budget: number;
+}
+
+function placeImport(chunks: Chunk[], options: PlaceImportOptions): void {
+  const { one, budget } = options;
+  const sameFile = chunks.find((chunk) => chunk.units.some((other) => other.file === one.file));
+  const fits = chunks.find((chunk) => chunk.tokens + one.tokens <= budget);
+  const lightest = chunks.reduce((least, chunk) => (chunk.tokens < least.tokens ? chunk : least));
+  const target = sameFile ?? fits ?? lightest;
+  target.units.push(one);
+  target.tokens += one.tokens;
 }
 
 /**
