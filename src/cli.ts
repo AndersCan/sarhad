@@ -106,7 +106,12 @@ interface ScopeRecord {
 
 function recordScopes(options: ScopeRecord): void {
   const { repo, scopesFile } = options;
-  const current = readScopeFiles(repo);
+  let current: Record<string, string> = {};
+  try {
+    current = readScopeFiles(repo);
+  } catch {
+    // Unreadable scope files were already reported as "scopes not checked" by start: an empty record, replaced by a later start once they read.
+  }
   const recorded: Record<string, string> = existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, "utf8")).files : {};
   // A record that does not parse is not a plan: a start on the same base replaces it.
   if (Object.keys(recorded).length > 0 && parsesAsScopes(recorded)) {
