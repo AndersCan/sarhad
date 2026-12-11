@@ -51,7 +51,7 @@ interface ProjectFile {
  * The folder the base's plugins ran in. `prefix` is undefined for a base written before project.json existed; a version
  * this sarhad does not know is refused, not guessed at.
  */
-type RecordedProject = { ok: true; prefix: string | undefined } | { ok: false; version: number };
+type RecordedProject = { ok: true; prefix: string | undefined } | { ok: false; reason: string };
 
 /** The text of a base's project.json, or undefined when the base has none. */
 function unsafeReadProject(cacheDir: string): string | undefined {
@@ -60,9 +60,14 @@ function unsafeReadProject(cacheDir: string): string | undefined {
 
 function parseProject(text: string | undefined): RecordedProject {
   if (text === undefined) return { ok: true, prefix: undefined };
-  const project: ProjectFile = JSON.parse(text);
-  if (project.version !== PROJECT_VERSION) return { ok: false, version: project.version };
-  return { ok: true, prefix: project.prefix };
+  const parsed: unknown = JSON.parse(text);
+  const isObject = typeof parsed === "object" && parsed !== null;
+  const recordedVersion = isObject && "version" in parsed ? parsed.version : undefined;
+  const recordedPrefix = isObject && "prefix" in parsed ? parsed.prefix : undefined;
+  if (!Number.isInteger(recordedVersion)) return { ok: false, reason: "has an unreadable project.json" };
+  if (recordedVersion !== PROJECT_VERSION) return { ok: false, reason: "was recorded by a newer sarhad" };
+  if (recordedPrefix !== undefined && typeof recordedPrefix !== "string") return { ok: false, reason: "has an unreadable project.json" };
+  return { ok: true, prefix: recordedPrefix };
 }
 
 /** A snapshot with its paths made repo-root relative: plugins report them relative to the folder they ran in. */
@@ -360,7 +365,7 @@ async function rebase(cmd: Rebase): Promise<number> {
   const root = git(repo, ["rev-parse", "--show-toplevel"]);
   const project = parseProject(unsafeReadProject(baseCacheDir(state, base)));
   if (!project.ok) {
-    console.error(`sarhad: base ${baseShort} was recorded by a newer sarhad; run 'sarhad start ${root}' again`);
+    console.error(`sarhad: base ${baseShort} ${project.reason}; run 'sarhad start ${root}' again`);
     return 2;
   }
   // The folder the base's plugins ran in; a base from before project.json ran them in the folder given.
@@ -539,7 +544,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const root = git(repo, ["rev-parse", "--show-toplevel"]);
   const project = parseProject(unsafeReadProject(cacheDir));
   if (!project.ok) {
-    console.error(`sarhad: base ${shortBase} was recorded by a newer sarhad; run 'sarhad start ${root}' again`);
+    console.error(`sarhad: base ${shortBase} ${project.reason}; run 'sarhad start ${root}' again`);
     return 2;
   }
   // The folder start ran the plugins in: check runs them there too, so its API and paths match the base's.
