@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { fileChanges, git, SNAPSHOT_MESSAGE, snapshotCommit, stateDir } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
+import { sameApi } from "./api-order.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { tscChannel, typescript } from "./plugins/typescript.ts";
@@ -538,7 +539,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
     const idx = (a: ApiEntry[]) => new Map(a.map((e) => [`${e.file}|${e.path}`, e.decl]));
     const [b, a] = [idx(was.api), idx(now.api)];
     for (const k of new Set([...b.keys(), ...a.keys()])) {
-      if (b.get(k) === a.get(k)) continue;
+      if (sameApi(b.get(k), { after: a.get(k) })) continue;
       const [file, path] = k.split("|");
       apiChanges.push({ plugin: now.plugin, file, path, before: b.get(k), after: a.get(k) });
     }
