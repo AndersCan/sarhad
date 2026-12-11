@@ -32,6 +32,42 @@ export async function mentionOffsets(file: string, options: MentionLinesOptions)
   return offsets;
 }
 
+interface MentionedOutsideCommentsOptions {
+  text: string;
+  name: string;
+}
+
+/**
+ * True when a whole-word `name` remains in `text` once every comment is removed, so it is named in code or a string;
+ * false when it occurs only in comments; undefined when no grammar covers `file`.
+ */
+export async function mentionedOutsideComments(file: string, options: MentionedOutsideCommentsOptions): Promise<boolean | undefined> {
+  const tree = await syntaxTree(file, { text: options.text });
+  if (!tree) return undefined;
+  const comments: Node[] = [];
+  collectComments(tree.rootNode, { comments });
+  let code = "";
+  let next = 0;
+  for (const comment of comments) {
+    code += options.text.slice(next, comment.startIndex);
+    next = comment.endIndex;
+  }
+  code += options.text.slice(next);
+  return wholeWordIndexes(code, { name: options.name }).length > 0;
+}
+
+interface CollectCommentsOptions {
+  comments: Node[];
+}
+
+function collectComments(node: Node, options: CollectCommentsOptions): void {
+  if (node.type === "comment") {
+    options.comments.push(node);
+    return;
+  }
+  for (const child of node.children) if (child) collectComments(child, options);
+}
+
 interface CollectMentionOffsetsOptions {
   name: string;
   offsets: number[];
