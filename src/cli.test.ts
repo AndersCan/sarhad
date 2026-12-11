@@ -825,6 +825,100 @@ test("sarhad#46: a compiler error in a file outside the subdirectory is listed u
   assert.ok(!report.newErrors.some((e) => e.file.includes("..")), `newErrors: ${JSON.stringify(report.newErrors)}`);
 });
 
+test("sarhad#66: start at the root, check from a package folder: apiChanges equal the root check's, one entry", () => {
+  const dir = init({});
+  write(dir, {
+    "tsconfig.json": `{ "compilerOptions": { "strict": true, "target": "es2022", "module": "nodenext", "declaration": true, "skipLibCheck": true }, "include": ["pkg/app/src"] }\n`,
+    "pkg/app/src/a.ts": "export function f(a: number): number {\n  return a;\n}\n",
+  });
+  for (const args of [["add", "-A"], ["commit", "-qm", "pkg"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", dir]).status, 0);
+  writeFileSync(join(dir, "pkg", "app", "src", "a.ts"), "export function f(a: number, b: string): number {\n  return a;\n}\n");
+  const fromRoot = cli(["check", dir, "--json"]);
+  const fromFolder = cli(["check", join(dir, "pkg", "app"), "--json"]);
+  assert.equal(fromFolder.status, fromRoot.status, fromFolder.stderr);
+  const rootReport = parseReport(fromRoot.stdout);
+  const folderReport = parseReport(fromFolder.stdout);
+  assert.equal(rootReport.apiChanges.length, 1, JSON.stringify(rootReport.apiChanges));
+  assert.deepEqual(folderReport.apiChanges, rootReport.apiChanges);
+});
+
+test("sarhad#66: rebase over a base whose project.json names another version exits 2 and moves nothing", () => {
+  const dir = repo({});
+  const state = join(dir, ".git", "sarhad");
+  const base = readFileSync(join(state, "base"), "utf8").trim();
+  writeFileSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "project.json"), JSON.stringify({ version: 2, prefix: "" }));
+  const result = cli(["rebase", "HEAD", dir]);
+  assert.equal(result.status, 2, result.stdout);
+  assert.match(result.stderr, /was recorded by a newer sarhad/);
+  assert.equal(readFileSync(join(state, "base"), "utf8").trim(), base);
+});
+
+test("sarhad#66: a base whose project.json names a version this sarhad does not know exits 2", () => {
+  const dir = repo({});
+  const state = join(dir, ".git", "sarhad");
+  const base = readFileSync(join(state, "base"), "utf8").trim();
+  writeFileSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "project.json"), JSON.stringify({ version: 2, prefix: "" }));
+  const result = cli(["check", dir]);
+  assert.equal(result.status, 2, result.stdout);
+  assert.match(result.stderr, /was recorded by a newer sarhad/);
+});
+
+function headOf(dir: string): string {
+  return spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).stdout.trim();
+}
+
+test("sarhad#66: rebase from a package folder over a base with no project.json records the folder it ran in", () => {
+  const [dir, sub] = subRepo();
+  const state = join(dir, ".git", "sarhad");
+  const base = readFileSync(join(state, "base"), "utf8").trim();
+  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "project.json"));
+  write(dir, { "README.md": "next\n" });
+  for (const args of [["add", "-A"], ["commit", "-qm", "next"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  const onto = headOf(dir);
+  const result = cli(["rebase", onto, sub]);
+  assert.equal(result.status, 0, result.stderr);
+  const moved = JSON.parse(readFileSync(join(state, "cache", `${onto}-${QUERY_REVISION}`, "project.json"), "utf8"));
+  assert.deepEqual(moved, { version: 1, prefix: "pkg/app/" });
+});
+
+test("sarhad#66: check from a package folder over a base with no project.json runs the plugin in that folder", () => {
+  const [dir, sub] = subRepo();
+  const state = join(dir, ".git", "sarhad");
+  const base = readFileSync(join(state, "base"), "utf8").trim();
+  rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "project.json"));
+  write(sub, { "src/a.ts": SUB_A_STRING });
+  const report = parseReport(cli(["check", sub, "--json"]).stdout);
+  assert.equal(report.apiChanges.length, 1, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
+  assert.match(report.apiChanges[0].after ?? "", /: string;$/, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
+});
+
+test("sarhad#66: check from a package folder with the base's cache missing rebuilds it in that folder", () => {
+  const [dir, sub] = subRepo();
+  write(sub, { "src/a.ts": SUB_A_STRING });
+  dropCache({ dir, plugin: "tsc" });
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  const report = parseReport(result.stdout);
+  assert.equal(report.apiChanges.length, 1, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
+  assert.match(report.apiChanges[0].before ?? "", /: number;$/, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
+});
+
+test("sarhad#66: a project.json that is not an object with a version exits 2 naming it, in check and rebase", () => {
+  for (const text of ["null", "\"x\"", "{}", "{\"version\":1,\"prefix\":3}"]) {
+    const dir = repo({});
+    const state = join(dir, ".git", "sarhad");
+    const base = readFileSync(join(state, "base"), "utf8").trim();
+    writeFileSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "project.json"), text);
+    for (const args of [["check", dir], ["rebase", "HEAD", dir]]) {
+      const result = cli(args);
+      assert.equal(result.status, 2, `${text} ${args[0]}: ${result.stderr}`);
+      assert.match(result.stderr, /has an unreadable project\.json/, `${text} ${args[0]}: ${result.stderr}`);
+      assert.doesNotMatch(result.stderr, /TypeError/);
+    }
+  }
+});
+
 test("repo given as a subdirectory absent at base, base cache missing: the base is empty, with no ENOENT", () => {
   const dir = init({});
   assert.equal(cli(["start", dir]).status, 0);
@@ -834,10 +928,9 @@ test("repo given as a subdirectory absent at base, base cache missing: the base 
   const result = cli(["check", sub, "--json"]);
   assert.doesNotMatch(result.stderr, /ENOENT/);
   assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
+  // start ran at the root, whose tsconfig does not include pkg/app: check runs the same folder, so pkg/app is not an API (sarhad#66).
   const report = parseReport(result.stdout);
-  const api = report.apiChanges.find((a) => a.file === "pkg/app/src/a.ts" && a.path === "foo");
-  assert.ok(api, `apiChanges: ${JSON.stringify(report.apiChanges)}`);
-  assert.equal(api.before, undefined);
+  assert.deepEqual(report.apiChanges, []);
 });
 
 test("exported const whose inferred type changes through an edit elsewhere: listed in apiChanges", () => {
