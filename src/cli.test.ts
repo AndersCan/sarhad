@@ -809,6 +809,22 @@ test("repo given as a subdirectory: new compiler errors are listed under repo-ro
   assert.ok(report.newErrors.some((e) => e.file === "pkg/app/src/c.ts"), `newErrors: ${JSON.stringify(report.newErrors)}`);
 });
 
+test("sarhad#46: a compiler error in a file outside the subdirectory is listed under its repo-root path", () => {
+  const dir = init({});
+  write(dir, { "common/x.ts": "export function x(): number {\n  return 1;\n}\n" });
+  const sub = join(dir, "pkg", "app");
+  write(sub, { "tsconfig.json": `{ "compilerOptions": { "strict": true, "target": "es2022", "module": "nodenext", "rootDir": "../..", "declaration": true, "skipLibCheck": true }, "include": ["src", "../../common"] }\n`, "src/a.ts": SUB_A });
+  for (const args of [["add", "-A"], ["commit", "-qm", "sub"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  assert.equal(cli(["start", sub]).status, 0);
+  writeFileSync(join(dir, "common", "x.ts"), "export function x(): number {\n  return \"x\";\n}\n");
+  const result = cli(["check", sub, "--json"]);
+  assert.doesNotMatch(result.stderr, /ENOENT/);
+  assert.equal(result.status, 1, result.stderr);
+  const report = parseReport(result.stdout);
+  assert.ok(report.newErrors.some((e) => e.file === "common/x.ts" && e.code === "TS2322"), `newErrors: ${JSON.stringify(report.newErrors)}`);
+  assert.ok(!report.newErrors.some((e) => e.file.includes("..")), `newErrors: ${JSON.stringify(report.newErrors)}`);
+});
+
 test("repo given as a subdirectory absent at base, base cache missing: the base is empty, with no ENOENT", () => {
   const dir = init({});
   assert.equal(cli(["start", dir]).status, 0);
