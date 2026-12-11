@@ -37,6 +37,13 @@ test("sarhad#120: a scope value that is a scalar other than any or append is ref
   });
 });
 
+test("a scope value that is a list is refused, not read as no rights", () => {
+  assert.deepEqual(parseScopes({ "a.yaml": "src/**: [a]\n" }), {
+    ok: false,
+    message: 'scope "src/**" in .scopes/a.yaml: a list is not any, append or a mapping with edit and add',
+  });
+});
+
 test("sarhad#120: a null scope value keeps today's empty rule", () => {
   const parsed = parseScopes({ "alpha.yaml": "src/new.ts:\n" });
   assert.equal(parsed.ok, true);

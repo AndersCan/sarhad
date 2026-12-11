@@ -69,6 +69,10 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       if (isScalar && !isKnownScalar) {
         return { ok: false, message: `scope "${glob}" in .scopes/${fileName}: "${value}" is not any, append or a mapping` };
       }
+      // A list such as [a] has no edit or add keys, so it read as no rights and every edit under it was CREEP with no hint why.
+      if (Array.isArray(value)) {
+        return { ok: false, message: `scope "${glob}" in .scopes/${fileName}: a list is not any, append or a mapping with edit and add` };
+      }
       // A scalar edit is one name; as a string, includes() would match by substring (sarhad#151).
       const edit = typeof options.edit === "string" ? [options.edit] : options.edit ?? [];
       scopes.push({ agent, glob, re: compiled.re,

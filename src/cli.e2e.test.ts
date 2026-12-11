@@ -259,3 +259,28 @@ test("rebase refusal for a snapshot base names steps that clear it, so following
   const rebased = cli(["rebase", onto, dir]);
   assert.doesNotMatch(rebased.stderr, /holds edits/);
 });
+
+test("a plain move of a named entity inside one agent's edit list is clean; a list-form scope is refused by start", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-move-scope-"));
+  dirs.push(dir);
+  mkdirSync(join(dir, ".scopes"));
+  mkdirSync(join(dir, "src"));
+  writeFileSync(join(dir, ".scopes", "a.yaml"), "src/**:\n  edit: [b]\n");
+  writeFileSync(join(dir, "src", "b.ts"), "export function b() { return 1; }\n");
+  git(dir, { args: ["init", "-q"] });
+  git(dir, { args: ["config", "user.email", "t@x"] });
+  git(dir, { args: ["config", "user.name", "t"] });
+  git(dir, { args: ["add", "-A"] });
+  git(dir, { args: ["commit", "-qm", "base"] });
+
+  assert.equal(cli(["start", dir]).status, 0);
+  git(dir, { args: ["mv", "src/b.ts", "src/c.ts"] });
+  const checked = cli(["check", dir]);
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  assert.match(checked.stdout, /clean/);
+
+  writeFileSync(join(dir, ".scopes", "a.yaml"), "src/**: [a]\n");
+  const listed = cli(["start", dir]);
+  assert.equal(listed.status, 2, listed.stdout);
+  assert.match(listed.stderr, /scope "src\/\*\*" in \.scopes\/a\.yaml: a list is not any, append or a mapping with edit and add/);
+});
