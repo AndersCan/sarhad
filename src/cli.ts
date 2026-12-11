@@ -60,10 +60,14 @@ function unsafeReadProject(cacheDir: string): string | undefined {
 
 function parseProject(text: string | undefined): RecordedProject {
   if (text === undefined) return { ok: true, prefix: undefined };
-  const parsed: unknown = JSON.parse(text);
-  const isObject = typeof parsed === "object" && parsed !== null;
-  const recordedVersion = isObject && "version" in parsed ? parsed.version : undefined;
-  const recordedPrefix = isObject && "prefix" in parsed ? parsed.prefix : undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: "has an unreadable project.json" };
+  }
+  const recordedVersion = typeof parsed === "object" && parsed !== null && "version" in parsed ? parsed.version : undefined;
+  const recordedPrefix = typeof parsed === "object" && parsed !== null && "prefix" in parsed ? parsed.prefix : undefined;
   if (!Number.isInteger(recordedVersion)) return { ok: false, reason: "has an unreadable project.json" };
   if (recordedVersion !== PROJECT_VERSION) return { ok: false, reason: "was recorded by a newer sarhad" };
   if (recordedPrefix !== undefined && typeof recordedPrefix !== "string") return { ok: false, reason: "has an unreadable project.json" };
