@@ -480,7 +480,8 @@ async function signatureHints(options: SignatureHintsOptions): Promise<string[]>
   const changedSignatures = options.rows.filter((row) => row.sig);
   const candidates = changedSignatures.map((row): HintCandidate => {
     let hits: string[] = [];
-    try { hits = git(repo, ["grep", "-l", "-w", "--untracked", "-F", row.top]).split("\n").filter(Boolean); } catch { /* none */ }
+    // Run from the root, so every file is searched and every path is root-relative, whatever folder sarhad was given.
+    try { hits = git(top, ["grep", "-l", "-w", "--untracked", "-F", row.top]).split("\n").filter(Boolean); } catch { /* none */ }
     const outside = hits.filter((hit) => hit !== row.file && !hit.startsWith(".scopes/") && !inAnyScope(hit, scopes));
     const narrowable = options.narrow && row.type !== "deleted" ? outside.filter((hit) => SCRIPT.test(hit)) : [];
     return { row, outside, narrowable };
@@ -518,7 +519,7 @@ async function keptHits(candidate: HintCandidate, options: KeptHitsOptions): Pro
   const declaration = await declarationOf({ top: options.top, file: candidate.row.file, name: candidate.row.top });
   if (!declaration) return candidate.outside;
   const verdicts = await Promise.all(candidate.narrowable.map((hit) => {
-    const file = resolve(options.repo, hit);
+    const file = resolve(options.top, hit);
     const text = readFileSync(file, "utf8");
     return namesOtherSymbol({ session, file, text, name: candidate.row.top, declaration, realPath, opened: options.opened });
   }));

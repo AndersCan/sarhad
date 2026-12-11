@@ -1464,3 +1464,13 @@ test("sarhad#59: a tsc error with no file, such as a missing files entry, is cou
   assert.equal(started.status, 0, started.stderr);
   assert.match(started.stdout, /^tsc: base has 1 errors/m);
 });
+
+test("a changed signature names the same files outside every scope from a subfolder as from the root", () => {
+  const [dir, sub] = subRepo();
+  write(dir, { "README.md": "call foo here\n" });
+  write(sub, { "src/a.ts": SUB_A_STRING });
+  const fromRoot = check(dir).report.warnings;
+  const fromSub = check(sub).report.warnings;
+  assert.ok(fromRoot.includes("foo sig changed; mentioned outside every scope in README.md"), fromRoot.join("\n"));
+  assert.deepEqual(fromSub, fromRoot);
+});
