@@ -93,16 +93,18 @@ Step 7. The base record and its cache live in `.git/sarhad/` inside the reposito
 
 ## Speed
 
-On the two largest repositories the swarm fences, `start` and each `check` take about 6 s, and almost all of that is the TypeScript plugin.
+On the two largest repositories the swarm fences, `start` and each `check` take about 2 s, and almost all of that is the TypeScript plugin.
 
 | repository | tracked files / .ts | `start` | `check` (clean) | `check` (after a one-line edit) |
 |---|---|---|---|---|
-| justus c92c1ea | 1354 / 722 | 5.7 s | 5.5 s (tsc 5066 ms) | 5.7 s (tsc 4976 ms) |
-| mantaq 8e78ad9 | 940 / 714 | 6.1 s | 5.4 s (tsc 4748 ms) | 5.7 s (tsc 4949 ms) |
+| justus c1c84faa | 1357 / 722 | 2.0 s (tsc 1818 ms) | 1.6 s (tsc 1429–1531 ms) | 1.6–2.5 s (tsc 1374–2318 ms) |
+| mantaq 8e78ad9 | 940 / 714 | 1.5 s (tsc 1426 ms) | 1.5 s (tsc 1338–1371 ms) | 1.5–1.7 s (tsc 1371–1569 ms) |
 
-10 CPUs, sarhad 0.5.1, 2026-12-11, dependencies installed.
+10 CPUs, sarhad 0.5.1, 2026-12-11, dependencies installed (`pnpm install --frozen-lockfile`). Each `check` is one run; the ranges cover three runs. The edits were one appended comment line in `apps/backend/src/adapters/address-log.ts` (justus) and `apps/docs/playwright.config.ts` (mantaq), reverted after each run.
 
-Four checks at once on justus: 14.4 s wall, 12–14 s each.
+justus c1c84faa still reports 3146 base errors with dependencies installed (mostly TS2835, relative imports without extensions under `node16` resolution). Its times above were measured on that base. mantaq 8e78ad9 reports 95.
+
+Four checks at once on justus: 5.9 s wall, 5.6–5.7 s each.
 
 No plugin is near 60 s. A 60 s timeout per call leaves room under load.
 
