@@ -843,6 +843,17 @@ test("sarhad#66: start at the root, check from a package folder: apiChanges equa
   assert.deepEqual(folderReport.apiChanges, rootReport.apiChanges);
 });
 
+test("sarhad#66: rebase over a base whose project.json names another version exits 2 and moves nothing", () => {
+  const dir = repo({});
+  const state = join(dir, ".git", "sarhad");
+  const base = readFileSync(join(state, "base"), "utf8").trim();
+  writeFileSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "project.json"), JSON.stringify({ version: 2, prefix: "" }));
+  const result = cli(["rebase", "HEAD", dir]);
+  assert.equal(result.status, 2, result.stdout);
+  assert.match(result.stderr, /was recorded by a newer sarhad/);
+  assert.equal(readFileSync(join(state, "base"), "utf8").trim(), base);
+});
+
 test("sarhad#66: a base whose project.json names a version this sarhad does not know exits 2", () => {
   const dir = repo({});
   const state = join(dir, ".git", "sarhad");
