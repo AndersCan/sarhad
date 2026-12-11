@@ -108,7 +108,7 @@ No plugin is near 60 s. A 60 s timeout per call leaves room under load.
 
 Install dependencies first. Without them, `tsc` reports thousands of extra base errors and the times mean nothing.
 
-To re-measure, run `time sarhad check <repo> --json | jq .timings`. The text output prints the same milliseconds after each plugin line. Re-measure when a plugin changes. A plugin over 60 s on either repo gets a sarhad issue that includes its timing.
+To re-measure, run `sarhad start <repo>` on a clean tree, then `time sarhad check <repo> --json | jq .timings`. `check` exits 2 when no base is recorded. The text output prints the same milliseconds after each plugin line. Re-measure when a plugin changes. A plugin over 60 s on either repo gets a sarhad issue that includes its timing.
 
 ## Limits
 
