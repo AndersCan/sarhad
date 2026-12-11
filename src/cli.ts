@@ -6,17 +6,21 @@
 // sarhad --help | --version
 import { claims, inAnyScope, parseScopes, readScopeFiles, type Scope } from "./scopes.ts";
 import { type Command, HELP, parseArgs } from "./args.ts";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { fileChanges, git, SNAPSHOT_MESSAGE, snapshotCommit, stateDir } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
-import { typescript } from "./plugins/typescript.ts";
+import { tscChannel, typescript } from "./plugins/typescript.ts";
+import { config } from "./config.ts";
+import { extract } from "./entities.ts";
+import { type Declaration, namesOtherSymbol } from "./lsp/resolve.ts";
+import { openSession, type Session } from "./lsp/session.ts";
 import { QUERY_REVISION } from "./lang.ts";
 import { split } from "./split/command.ts";
 
@@ -374,6 +378,111 @@ async function rebase(cmd: Rebase): Promise<number> {
   return 0;
 }
 
+interface DeclarationOfOptions {
+  top: string;
+  /** The changed file, relative to the work tree top. */
+  file: string;
+  /** The top-level entity's name. */
+  name: string;
+}
+
+/** The span of the top-level entity `name` in `file` as it is now; undefined when no grammar or no such entity. */
+async function declarationOf(options: DeclarationOfOptions): Promise<Declaration | undefined> {
+  const file = join(options.top, options.file);
+  const entities = await extract(file, readFileSync(file, "utf8"));
+  const entity = entities?.find((found) => found.path === options.name && !found.parent);
+  return entity ? { file, startLine: entity.startLine, endLine: entity.endLine } : undefined;
+}
+
+/** A path with its symlinks resolved, or as given when it cannot be: a language server may answer either form. */
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/** A definition answers in milliseconds; a server that takes longer is stuck, and the hint stays. */
+const LSP_REQUEST_MS = 10_000;
+
+/** Files the TypeScript language server reads: TypeScript and JavaScript, with their module variants. */
+const SCRIPT = /\.[cm]?[jt]sx?$/;
+
+type HintRow = Pick<Change, "file" | "top" | "type"> & { sig: boolean };
+
+interface SignatureHintsOptions {
+  repo: string;
+  rows: HintRow[];
+  scopes: Scope[];
+  /** Whether the TypeScript plugin applies, so its language server can narrow the hints. */
+  narrow: boolean;
+}
+
+/** A changed signature, the files outside every scope that name it, and those of them the server may rule out. */
+interface HintCandidate {
+  row: HintRow;
+  outside: string[];
+  narrowable: string[];
+}
+
+/**
+ * One warning per changed signature that files outside every scope name, found by `git grep -w`. When the
+ * TypeScript plugin applies, a script file is left out once the language server shows that every mention in
+ * it resolves to another declaration; a deleted entity has no declaration, so its hint stays textual.
+ */
+async function signatureHints(options: SignatureHintsOptions): Promise<string[]> {
+  const { repo, scopes } = options;
+  const top = git(repo, ["rev-parse", "--show-toplevel"]);
+  const changedSignatures = options.rows.filter((row) => row.sig);
+  const candidates = changedSignatures.map((row): HintCandidate => {
+    let hits: string[] = [];
+    try { hits = git(repo, ["grep", "-l", "-w", "--untracked", "-F", row.top]).split("\n").filter(Boolean); } catch { /* none */ }
+    const outside = hits.filter((hit) => hit !== row.file && !hit.startsWith(".scopes/") && !inAnyScope(hit, scopes));
+    const narrowable = options.narrow && row.type !== "deleted" ? outside.filter((hit) => SCRIPT.test(hit)) : [];
+    return { row, outside, narrowable };
+  });
+  const needsServer = candidates.some((candidate) => candidate.narrowable.length > 0);
+  const channel = needsServer ? tscChannel({ tscPath: config.tscPath, cwd: top }) : undefined;
+  const session = channel ? await openSession({ channel, rootUri: pathToFileURL(top).href, timeoutMs: LSP_REQUEST_MS }) : undefined;
+  try {
+    const opened = new Set<string>();
+    const kept = await Promise.all(candidates.map((candidate) => keptHits(candidate, { repo, top, session, opened })));
+    const warns: string[] = [];
+    for (const [index, candidate] of candidates.entries()) {
+      const files = kept[index] ?? candidate.outside;
+      const list = files.join(", ");
+      if (files.length > 0) warns.push(`${candidate.row.top} sig changed; mentioned outside every scope in ${list}`);
+    }
+    return warns;
+  } finally {
+    await session?.close();
+  }
+}
+
+interface KeptHitsOptions {
+  repo: string;
+  top: string;
+  session: Session | undefined;
+  /** Files already sent to the server with didOpen, shared by every candidate. */
+  opened: Set<string>;
+}
+
+/** The candidate's outside files, less those the server shows use another symbol of the same name. */
+async function keptHits(candidate: HintCandidate, options: KeptHitsOptions): Promise<string[]> {
+  const { session } = options;
+  if (!session || candidate.narrowable.length === 0) return candidate.outside;
+  const declaration = await declarationOf({ top: options.top, file: candidate.row.file, name: candidate.row.top });
+  if (!declaration) return candidate.outside;
+  const verdicts = await Promise.all(candidate.narrowable.map((hit) => {
+    const file = resolve(options.repo, hit);
+    const text = readFileSync(file, "utf8");
+    return namesOtherSymbol({ session, file, text, name: candidate.row.top, declaration, realPath, opened: options.opened });
+  }));
+  const dropped = new Set(candidate.narrowable.filter((_, index) => verdicts[index]));
+  return candidate.outside.filter((hit) => !dropped.has(hit));
+}
+
 async function check(input: string, asJson: boolean): Promise<number> {
   const repo = preflight(input);
   const state = stateDir(repo);
@@ -468,13 +577,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
     && !rows.some((r) => r.file === a.file && r.top === a.path && (r.type === "added" || r.type === "deleted")));
   // Hints: files mentioning a changed signature that no scope covers. Textual, so a hint only;
   // the compiler errors below are the evidence.
-  const warns: string[] = [];
-  for (const r of rows.filter((r) => r.sig)) {
-    let hits: string[] = [];
-    try { hits = git(repo, ["grep", "-l", "-w", "--untracked", "-F", r.top]).split("\n").filter(Boolean); } catch { /* none */ }
-    const outside = hits.filter((f) => f !== r.file && !f.startsWith(".scopes/") && !inAnyScope(f, scopes));
-    if (outside.length) warns.push(`${r.top} sig changed; mentioned outside every scope in ${outside.join(", ")}`);
-  }
+  const warns = await signatureHints({ repo, rows, scopes, narrow: plugins.some((plugin) => plugin.id === "tsc") });
   for (const row of rows) {
     // A suppression inside a member also shows in its container: the container names only the copies its members do not account for.
     const inside = rows.filter((other) => other.file === row.file && other.path.startsWith(`${row.path}::`));

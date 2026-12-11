@@ -110,7 +110,7 @@ An added suppression counts as a code change: `@ts-ignore`, `@ts-expect-error`, 
 ### Compiler errors, hints and API deltas
 
 The `tsc:` line counts new compiler errors, with each file, line and code. A new error outside every scope also gets `WARN new tsc error outside every scope`.
-`WARN <name> sig changed; mentioned outside every scope in <files>` is a textual hint: the names appear in those files, and no scope covers them. The compiler error is the evidence.
+`WARN <name> sig changed; mentioned outside every scope in <files>` is a textual hint: the names appear in those files, and no scope covers them. The compiler error is the evidence. In a TypeScript project, `check` asks the project's `tsc --lsp` where each mention in a TypeScript or JavaScript file points, and leaves a file out when every mention there resolves to another symbol of the same name. When the server cannot answer, or the name appears only in comments or strings, the file stays.
 The `api:` line shows the old and new declaration as the compiler emits them. `…` stands for shared text cut from each side. A shared start longer than 24 characters keeps only its last 20 characters before the difference, and a shared end is always cut. The rest is the part that differs.
 `API changed with no edit to it: <file> <entity>: <old> → <new>` is an entity whose inferred API changed while its own text did not, for example a function whose inferred return type comes from a declaration changed in another file.
 

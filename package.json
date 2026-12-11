@@ -7,7 +7,7 @@
   "bin": { "sarhad": "dist/cli.js" },
   "engines": { "node": ">=22.18" },
   "scripts": {
-    "test": "test/acceptance.sh && node --test src/*.test.ts src/split/*.test.ts src/callers/*.test.ts test/*.test.ts",
+    "test": "test/acceptance.sh && node --test src/*.test.ts src/split/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts test/*.test.ts",
     "typecheck": "tsc -p .",
     "build": "tsc -p tsconfig.build.json && node scripts/copy-grammars.ts"
   },
