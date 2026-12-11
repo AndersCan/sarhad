@@ -905,7 +905,7 @@ test("sarhad#66: check from a package folder with the base's cache missing rebui
 });
 
 test("sarhad#66: a project.json that is not an object with a version exits 2 naming it, in check and rebase", () => {
-  for (const text of ["null", "\"x\"", "{}", "{\"version\":1,\"prefix\":3}"]) {
+  for (const text of ["null", "\"x\"", "{}", "{\"version\":1,\"prefix\":3}", "{\"version\":1,\"pre", ""]) {
     const dir = repo({});
     const state = join(dir, ".git", "sarhad");
     const base = readFileSync(join(state, "base"), "utf8").trim();
@@ -915,6 +915,7 @@ test("sarhad#66: a project.json that is not an object with a version exits 2 nam
       assert.equal(result.status, 2, `${text} ${args[0]}: ${result.stderr}`);
       assert.match(result.stderr, /has an unreadable project\.json/, `${text} ${args[0]}: ${result.stderr}`);
       assert.doesNotMatch(result.stderr, /TypeError/);
+      assert.doesNotMatch(result.stderr, /SyntaxError|in JSON at position/);
     }
   }
 });
