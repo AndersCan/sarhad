@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `check` and `rebase` run the tsc plugin in the folder `start` was given, recorded
+  in the base cache as `project.json` (version 1). A check from another folder used
+  to compare different projects, so its API changes could be phantom or missing.
+  Bases from older versions keep the old behaviour. A base whose `project.json`
+  names another version is refused with exit 2: run `sarhad start` again.
 - A scope file that parses to a bare scalar, such as `42`, is refused with
   `"42" is not a mapping of globs`. It used to read as a file with no rules.
   A file holding only `null` or `~` is refused the same way; only a blank or
