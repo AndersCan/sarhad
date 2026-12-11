@@ -1,5 +1,5 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { mentionOffsets } from "../callers/mentions.ts";
+import { mentionedOutsideComments, mentionOffsets } from "../callers/mentions.ts";
 import type { Session } from "./session.ts";
 
 /** Where a changed entity is declared in the current tree: an absolute path and its 1-based line span. */
@@ -24,12 +24,16 @@ export interface NamesOtherSymbolOptions {
 
 /**
  * True only when the language server resolves every identifier named `name` in `file` to a definition
- * outside the declaration. Any doubt is false and keeps the hint, including no identifier at all: `m["parse"]()` uses it.
+ * outside the declaration, or when the name appears only in comments. Any doubt is false and keeps the hint, including
+ * no identifier at all when the name also appears outside comments: `m["parse"]()` uses it.
  */
 export async function namesOtherSymbol(options: NamesOtherSymbolOptions): Promise<boolean> {
   const offsets = await mentionOffsets(options.file, { text: options.text, name: options.name });
   if (!offsets) return false;
-  if (offsets.length === 0) return false;
+  if (offsets.length === 0) {
+    const outside = await mentionedOutsideComments(options.file, { text: options.text, name: options.name });
+    return outside === false;
+  }
   const uri = pathToFileURL(options.file).href;
   if (!options.opened.has(uri)) {
     options.opened.add(uri);
