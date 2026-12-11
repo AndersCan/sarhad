@@ -1,7 +1,7 @@
 // .scopes/<agent>.yaml:  <glob>: any | append | { edit: [names], add: bool }
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { parse } from "yaml";
+import { isScalar, parse, parseDocument } from "yaml";
 import type { Change } from "./diff.ts";
 
 type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean };
@@ -42,6 +42,12 @@ export function readScopeFiles(repo: string): Record<string, string> {
 
 export type ParsedScopes = { ok: true; scopes: Scope[] } | { ok: false; message: string };
 
+/** True when the YAML holds no value at all: blank, only comments, or only a `---` marker. */
+function isEmptyDocument(text: string): boolean {
+  const contents = parseDocument(text).contents;
+  return contents === null || (isScalar(contents) && contents.source === "");
+}
+
 export function parseScopes(files: Record<string, string>): ParsedScopes {
   const scopes: Scope[] = [];
   // alpha.yaml beside alpha.yml would give one agent two scope files: which one wins would depend on the name (sarhad#94).
@@ -53,13 +59,14 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
     fileOf.set(agent, fileName);
     let doc: Record<string, unknown>;
     try {
-      doc = (parse(text) ?? {}) as Record<string, unknown>;
+      // Only a document with no content reads as no rules; `null` or `~` is a bare scalar like any other.
+      doc = (parse(text) ?? (isEmptyDocument(text) ? {} : null)) as Record<string, unknown>;
     } catch (error: unknown) {
       const reason = error instanceof Error ? error.message : String(error);
       return { ok: false, message: `.scopes/${fileName}: ${reason}` };
     }
     // A file that parses to a bare scalar would otherwise read as no rules: every edit is CREEP with no hint why (sarhad#192).
-    if (typeof doc !== "object") return { ok: false, message: `.scopes/${fileName}: "${String(doc)}" is not a mapping of globs` };
+    if (doc === null || typeof doc !== "object") return { ok: false, message: `.scopes/${fileName}: "${String(doc)}" is not a mapping of globs` };
     for (const [glob, value] of Object.entries(doc)) {
       const options = (value && typeof value === "object" ? value : {}) as { edit?: string[] | string; add?: boolean };
       const compiled = globRe({ glob, fileName });
