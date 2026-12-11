@@ -1,10 +1,11 @@
 // TypeScript 7 (native). One tsc run per checkout gives both the errors and the .d.ts API:
 // declaration emit type-checks the whole program.
-import { spawnSync } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve, relative, dirname } from "node:path";
 import { config } from "../config.ts";
 import { extract } from "../entities.ts";
+import type { Channel } from "../lsp/session.ts";
 import type { Plugin, Diag, ApiEntry } from "./types.ts";
 
 function walk(d: string, out: string[] = []) {
@@ -72,6 +73,45 @@ function tsc(options: TscOptions) {
     "--outDir", out, "--pretty", "false", ...extra], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28, timeout: config.tscTimeoutMs, killSignal: "SIGKILL" });
   if (result.error) throw result.error;
   return result;
+}
+
+interface ServerCommand {
+  tscPath: string;
+  cwd: string;
+}
+
+/** The real spawn of `tsc --lsp --stdio`. */
+function unsafeSpawnServer(command: ServerCommand): ChildProcessWithoutNullStreams {
+  return spawn(command.tscPath, ["--lsp", "--stdio"], { cwd: command.cwd });
+}
+
+interface TscChannelOptions extends ServerCommand {
+  spawnServer?: typeof unsafeSpawnServer;
+}
+
+/** The project's tsc as an LSP channel. */
+export function tscChannel(options: TscChannelOptions): Channel {
+  const { spawnServer = unsafeSpawnServer } = options;
+  const child = spawnServer({ tscPath: options.tscPath, cwd: options.cwd });
+  // Its log goes to stderr; drained so a full pipe never blocks it.
+  child.stderr.resume();
+  // A write after the server has exited fails with EPIPE; the session learns of the exit from onExit.
+  child.stdin.on("error", () => {});
+  return {
+    write(text) {
+      child.stdin.write(text);
+    },
+    onData(listener) {
+      child.stdout.on("data", listener);
+    },
+    onExit(listener) {
+      child.on("exit", listener);
+      child.on("error", listener);
+    },
+    kill() {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    },
+  };
 }
 
 export const typescript: Plugin = {
