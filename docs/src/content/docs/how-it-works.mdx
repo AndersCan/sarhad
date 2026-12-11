@@ -106,7 +106,7 @@ justus c1c84faa still reports 3146 base errors with dependencies installed (most
 
 Four checks at once on justus: 5.9 s wall, 5.6–5.7 s each.
 
-No plugin is near 60 s. A 60 s timeout per call leaves room under load.
+No plugin is near 60 s. Each tsc call is stopped after 600 s by default; set SWARM_TSC_TIMEOUT_MS (milliseconds) to change it.
 
 Install dependencies first. Without them, `tsc` reports thousands of extra base errors and the times mean nothing.
 
