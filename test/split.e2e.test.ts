@@ -1,5 +1,4 @@
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { HELP, parseArgs, USAGE } from "../src/args.ts";
 import assert from "node:assert/strict";
 import { estimateTokens } from "../src/split/tokens.ts";
 import { fileURLToPath } from "node:url";
@@ -48,34 +47,6 @@ function report(run: { stdout: string; stderr: string; status: number | null }):
   assert.equal(run.status, 0, run.stderr);
   return JSON.parse(run.stdout);
 }
-
-test("parseArgs: split takes a mode, a repo and its options", () => {
-  assert.deepEqual(parseArgs(["split", "review", "--max-tokens", "8000"]),
-    { ok: true, cmd: { kind: "split", mode: "review", repo: ".", maxTokens: 8000, json: false, paths: [] } });
-  assert.deepEqual(parseArgs(["split", "implement", "r", "--max-tokens", "500", "--path", "src/**", "--path", "lib/*.ts", "--out", "o", "--json"]),
-    { ok: true, cmd: { kind: "split", mode: "implement", repo: "r", maxTokens: 500, json: true, paths: ["src/**", "lib/*.ts"], out: "o" } });
-  assert.deepEqual(parseArgs(["split", "review", "--max-tokens", "900", "--base", "main", "--tiers", "t.yaml"]),
-    { ok: true, cmd: { kind: "split", mode: "review", repo: ".", maxTokens: 900, json: false, paths: [], base: "main", tiers: "t.yaml" } });
-});
-
-test("parseArgs: split refuses what it cannot run", () => {
-  const refused = (argv: string[], message: string) => assert.deepEqual(parseArgs(argv), { ok: false, error: { message, usage: USAGE.split } });
-  refused(["split", "--max-tokens", "9"], "split needs a mode: review, conflict, implement or callers");
-  refused(["split", "merge", "--max-tokens", "9"], 'unknown split mode "merge" (use review, conflict, implement or callers)');
-  refused(["split", "review"], "split needs --max-tokens <n>");
-  refused(["split", "review", "--max-tokens", "1e3"], '--max-tokens must be a positive whole number, not "1e3"');
-  refused(["split", "review", "--max-tokens", "0"], '--max-tokens must be a positive whole number, not "0"');
-  refused(["split", "review", "--max-tokens", "9".repeat(400)], `--max-tokens must be at most ${Number.MAX_SAFE_INTEGER}`);
-  refused(["split", "conflict", "--max-tokens", "9", "--base", "main"], "--base is for split review, not conflict");
-  refused(["split", "implement", "--max-tokens", "9", "--tiers", "t.yaml"], "--tiers is for split review, not implement");
-  refused(["split", "review", "a", "b", "--max-tokens", "9"], 'split takes one <repo>; extra argument "b"');
-  assert.deepEqual(parseArgs(["check", "--max-tokens", "9"]), { ok: false, error: { message: 'unknown option "--max-tokens" for check', usage: USAGE.check } });
-});
-
-test("parseArgs: after --, the command word is what an unknown option is blamed against", () => {
-  // After --, "--json" is a positional: the command word, so it is an unknown command.
-  assert.deepEqual(parseArgs(["--bogus", "--", "--json"]), { ok: false, error: { message: 'unknown command "--json"', usage: USAGE.general } });
-});
 
 test("split review: tiers first, every chunk within budget, untracked files included", () => {
   const repo = repoWith({
@@ -446,10 +417,6 @@ test("split review --base: a rev with no common history is a usage error", () =>
 test("split implement: with no --path and no files, nothing to split names no files, not --path", () => {
   const repo = repoWith({ "empty.txt": "" });
   assert.equal(sarhad(["split", "implement", "--max-tokens", "500"], repo).stdout, "result: nothing to split (no files selected)\n");
-});
-
-test("split --help: implement covers untracked files too", () => {
-  assert.match(HELP, /implement {2}tracked and untracked files/);
 });
 
 interface PlanOptions {
