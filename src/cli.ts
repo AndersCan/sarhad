@@ -575,7 +575,17 @@ async function check(input: string, asJson: boolean): Promise<number> {
   // Plugins: base from the cache written at start; a worktree only if it is missing.
   const folder = join(root, prefix);
   const plugins = PLUGINS.filter((p) => p.applies(folder));
-  const cached = plugins.map((p) => existsSync(cacheFile(cacheDir, p)) ? JSON.parse(readFileSync(cacheFile(cacheDir, p), "utf8")) as Snapshot : null);
+  let cached: (Snapshot | undefined)[];
+  try {
+    cached = plugins.map((p) => {
+      if (!existsSync(cacheFile(cacheDir, p))) return undefined;
+      const snap: Snapshot = JSON.parse(readFileSync(cacheFile(cacheDir, p), "utf8"));
+      return snap;
+    });
+  } catch {
+    console.error(`sarhad: base ${shortBase} has an unreadable plugin cache; run 'sarhad start ${root}' again`);
+    return 2;
+  }
   const missing = plugins.filter((_, i) => !cached[i]);
   const baseSnaps: Snapshot[] = [];
   // The cache is already repo-root relative.
