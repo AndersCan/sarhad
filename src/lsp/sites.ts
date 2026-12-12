@@ -133,7 +133,10 @@ interface DefinitionRangesOptions {
   positions: Position[];
 }
 
-/** The character ranges of the top-level statements that hold a definition's name. */
+/**
+ * The character ranges of the top-level statements that hold a definition's name, narrowed to the variable declarator
+ * that holds it when there is one, so a sibling declarator in the same statement stays a caller.
+ */
 function definitionRanges(root: SyntaxNode, options: DefinitionRangesOptions): { start: number; end: number }[] {
   const ranges: { start: number; end: number }[] = [];
   for (const position of options.positions) {
@@ -141,10 +144,21 @@ function definitionRanges(root: SyntaxNode, options: DefinitionRangesOptions): {
     if (offset === undefined) continue;
     for (const child of root.children) {
       const holds = child !== null && child.startIndex <= offset && offset < child.endIndex;
-      if (holds) ranges.push({ start: child.startIndex, end: child.endIndex });
+      if (holds) ranges.push(declaratorOrSelf(child, { offset }));
     }
   }
   return ranges;
+}
+
+/** The nearest variable declarator within `statement` that holds `offset`, or `statement` when there is none. */
+function declaratorOrSelf(statement: SyntaxNode, options: OffsetOptions): { start: number; end: number } {
+  const whole = { start: statement.startIndex, end: statement.endIndex };
+  let node = statement.descendantForIndex(options.offset);
+  while (node !== null && node.id !== statement.id) {
+    if (node.type === "variable_declarator") return { start: node.startIndex, end: node.endIndex };
+    node = node.parent;
+  }
+  return whole;
 }
 
 function sarhadLine(text: string, position: Position): number | undefined {
