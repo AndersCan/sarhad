@@ -82,6 +82,13 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       if (Array.isArray(value)) {
         return { ok: false, message: `scope "${glob}" in .scopes/${fileName}: a list is not any, append or a mapping with edit and add` };
       }
+      // An edit that is neither a name nor a list of names read as no rights, so every edit under it was CREEP with no hint why (sarhad#226).
+      const rawEdit: unknown = options.edit;
+      const isNameList = Array.isArray(rawEdit) && rawEdit.every((name) => typeof name === "string");
+      const isEditValue = rawEdit == null || typeof rawEdit === "string" || isNameList;
+      if (!isEditValue) {
+        return { ok: false, message: `scope "${glob}" in .scopes/${fileName}: edit must be a name or a list of names` };
+      }
       // A scalar edit is one name; as a string, includes() would match by substring (sarhad#151).
       const edit = typeof options.edit === "string" ? [options.edit] : options.edit ?? [];
       scopes.push({ agent, glob, re: compiled.re,
