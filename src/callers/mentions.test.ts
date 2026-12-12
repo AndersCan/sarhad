@@ -1,4 +1,4 @@
-import { enclosing, mentionLines, mentionOffsets } from "./mentions.ts";
+import { enclosing, mentionCountOutsideComments, mentionedOutsideComments, mentionLines, mentionOffsets } from "./mentions.ts";
 import assert from "node:assert/strict";
 import { extract } from "../entities.ts";
 import { test } from "node:test";
@@ -123,4 +123,21 @@ test("mentionLines counts a regex name bounded by punctuation on both sides", as
 test("mentionLines counts a regex with a word boundary escape before the name", async function () {
   const text = "const r = /\\bapplyDiscount\\b/;\n";
   assert.deepEqual(await mentionLines(TS_FILE, { text, name: "applyDiscount" }), [1]);
+});
+
+test("mentionCountOutsideComments counts identifier and string mentions but not comment ones", async function () {
+  const text = "// parse\nimport { parse } from \"./other.ts\";\nexport const total = parse(\"y\") + a[\"parse\"](\"x\");\n";
+  assert.equal(await mentionCountOutsideComments(TS_FILE, { text, name: "parse" }), 3);
+});
+
+test("mentionCountOutsideComments is undefined for a file with no grammar", async function () {
+  assert.equal(await mentionCountOutsideComments("notes.txt", { text: "parse", name: "parse" }), undefined);
+});
+
+test("mentionedOutsideComments is undefined for a file with no grammar", async function () {
+  assert.equal(await mentionedOutsideComments("notes.txt", { text: "parse", name: "parse" }), undefined);
+});
+
+test("mentionedOutsideComments is false when the name occurs only in a comment", async function () {
+  assert.equal(await mentionedOutsideComments(TS_FILE, { text: "// parse\nexport const z = 1;\n", name: "parse" }), false);
 });

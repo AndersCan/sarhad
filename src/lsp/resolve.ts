@@ -1,5 +1,5 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { mentionedOutsideComments, mentionOffsets } from "../callers/mentions.ts";
+import { mentionCountOutsideComments, mentionedOutsideComments, mentionOffsets } from "../callers/mentions.ts";
 import type { Session } from "./session.ts";
 
 /** Where a changed entity is declared in the current tree: an absolute path and its 1-based line span. */
@@ -34,6 +34,8 @@ export async function namesOtherSymbol(options: NamesOtherSymbolOptions): Promis
     const outside = await mentionedOutsideComments(options.file, { text: options.text, name: options.name });
     return outside === false;
   }
+  const named = await mentionCountOutsideComments(options.file, { text: options.text, name: options.name });
+  if (named === undefined || named > offsets.length) return false;
   const uri = pathToFileURL(options.file).href;
   if (!options.opened.has(uri)) {
     options.opened.add(uri);
