@@ -113,6 +113,20 @@ test("split review: tiers first, every chunk within budget, untracked files incl
   assert.match(written, /## empty\.txt\n\n```diff\nnew empty file\n```/);
 });
 
+test("split review: binary, empty, rename-only and mode-only files are low, with their note", () => {
+  const repo = repoWith({ "old.ts": "export function kept(): number {\n  return 1;\n}\n", "mode.sh": "echo hi\n", "bin.dat": "\u0000\u0001\u0002" });
+  git(repo, ["mv", "old.ts", "moved.ts"]);
+  write(repo, { "empty.txt": "", "bin.dat": "\u0000\u0009\u0003" });
+  spawnSync("chmod", ["+x", join(repo, "mode.sh")]);
+  const units = report(sarhad(["split", "review", "--max-tokens", "600", "--json"], repo)).chunks.flatMap((chunk) => chunk.units);
+  for (const [file, note] of [["moved.ts", "renamed from old.ts, content unchanged"], ["mode.sh", "mode changed"], ["empty.txt", "new empty file"], ["bin.dat", "binary file changed"]]) {
+    const unit = units.find((candidate) => candidate.file === file);
+    assert.ok(unit, `${file} is reviewed`);
+    assert.equal(unit.tier, "low", `${file}: ${unit.why}`);
+    assert.equal(unit.why, note, file);
+  }
+});
+
 test("split review --tiers: a path forces the tier, the note travels with the chunk, --out writes files within budget", () => {
   const repo = repoWith({ "src/a.ts": "export const a = 1;\n", "docs/guide.md": "# guide\n" });
   write(repo, { "src/a.ts": "export const a = 2;\n", "docs/guide.md": "# guide\n\nstep one\n", "tiers.yaml": "low:\n  paths: [\"docs/**\", tiers.yaml]\n  note: Skim for typos only.\nhigh:\n  note: Read every caller.\n" });

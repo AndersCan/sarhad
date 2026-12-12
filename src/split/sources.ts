@@ -5,7 +5,7 @@ import { type Entity, extract, supported } from "../entities.ts";
 import { fileChanges, git, gitFields, ignored, workingPatch } from "../git.ts";
 import { lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { type Row, type Unit, unitOf } from "./pack.ts";
-import { type TierPolicy, tierOf } from "./tiers.ts";
+import { policyTierOf, tierOf, type TierPolicy } from "./tiers.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -121,7 +121,8 @@ export async function reviewUnits(repo: string, options: ReviewOptions): Promise
     if (patch.binary || patch.hunks.length === 0) {
       const what = noHunkNote(patch);
       const rows = [{ text: what }];
-      const tiered = tierOf({ file: patch.file, changes: ofFile }, options);
+      // No code to read: low with its note, unless the policy names the path.
+      const tiered = policyTierOf(patch.file, options) ?? { tier: "low" as const, why: what };
       units.push(unitOf({ file: patch.file, rows, entities: entityNames(ofFile), ...tiered }));
       continue;
     }
