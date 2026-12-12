@@ -9,23 +9,50 @@ import type { Node } from "web-tree-sitter";
 
 const req = createRequire(import.meta.url);
 
+const QUERY_DIR = new URL("../queries/", import.meta.url);
+
+/** Where the grammars come from, as the module finds them; a test passes its own. */
+interface GrammarOptions {
+  fromCheckout?: boolean;
+  exists?: (path: string) => boolean;
+  resolve?: (specifier: string) => string;
+}
+
+export function unsafeGrammarExists(path: string): boolean {
+  return existsSync(path);
+}
+
 /**
  * An installed package carries its grammars in grammars/ (copied by the build); a checkout reads them from node_modules.
  * A checkout runs src/*.ts, so a grammars/ copy left by an earlier build there would shadow the version package-lock pins.
  */
-function grammar(specifier: string): string {
+export function grammar(specifier: string, options: GrammarOptions = {}): string {
   const bundled = fileURLToPath(new URL(`../grammars/${basename(specifier)}`, import.meta.url));
-  const fromCheckout = import.meta.url.endsWith(".ts");
-  return !fromCheckout && existsSync(bundled) ? bundled : req.resolve(specifier);
+  const fromCheckout = options.fromCheckout ?? import.meta.url.endsWith(".ts");
+  const exists = options.exists ?? unsafeGrammarExists;
+  const resolve = options.resolve ?? req.resolve;
+  return !fromCheckout && exists(bundled) ? bundled : resolve(specifier);
 }
-const queryText = (name: string) => readFileSync(new URL(`../queries/${name}.scm`, import.meta.url), "utf8");
+function queryText(name: string): string {
+  return readFileSync(new URL(`${name}.scm`, QUERY_DIR), "utf8");
+}
+
+/** The query files by name, in any order. */
+export type QueryFiles = () => { name: string; text: string }[];
+
+export function unsafeReadQueryFiles(): { name: string; text: string }[] {
+  return readdirSync(QUERY_DIR).map((name) => ({ name, text: readFileSync(new URL(name, QUERY_DIR), "utf8") }));
+}
+
 /** Digest of every query file. A base snapshot cached under another revision holds entities this one would not produce. */
-export const QUERY_REVISION: string = (() => {
-  const dir = new URL("../queries/", import.meta.url);
+export function queryRevision(readQueryFiles: QueryFiles = unsafeReadQueryFiles): string {
   const hash = createHash("sha256");
-  for (const name of readdirSync(dir).sort()) hash.update(name).update("\0").update(readFileSync(new URL(name, dir)));
+  const texts = new Map(readQueryFiles().map((file) => [file.name, file.text]));
+  for (const name of [...texts.keys()].sort()) hash.update(name).update("\0").update(texts.get(name) ?? "");
   return hash.digest("hex").slice(0, 12);
-})();
+}
+
+export const QUERY_REVISION: string = queryRevision();
 
 export type LangSpec = {
   id: string;
