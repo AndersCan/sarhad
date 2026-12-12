@@ -234,7 +234,7 @@ async function start(input: string): Promise<number> {
     } catch {
       // Pruned or missing: HEAD cannot be compared, so refuse only while edits are pending; a clean tree hides none.
       if (base !== git(repo, ["rev-parse", "HEAD"])) {
-        console.error(`recorded base ${previousShort} cannot be read; commit or discard the changes, then delete ${baseFile} and run 'sarhad start ${repo}' again`);
+        console.error(`sarhad: recorded base ${previousShort} cannot be read; commit or discard the changes, then delete ${baseFile} and run 'sarhad start ${repo}' again`);
         return 2;
       }
       previousHead = "";
