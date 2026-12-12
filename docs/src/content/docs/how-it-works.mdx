@@ -100,7 +100,7 @@ On the two largest repositories the swarm fences, `start` and each `check` take 
 | justus c1c84faa | 1357 / 722 | 2.0 s (tsc 1818 ms) | 1.6 s (tsc 1429–1531 ms) | 1.6–2.5 s (tsc 1374–2318 ms) |
 | mantaq 8e78ad9 | 940 / 714 | 1.5 s (tsc 1426 ms) | 1.5 s (tsc 1338–1371 ms) | 1.5–1.7 s (tsc 1371–1569 ms) |
 
-10 CPUs, sarhad 0.5.1, 2026-12-11, dependencies installed (`pnpm install --frozen-lockfile`). Each `check` is one run; the ranges cover three runs. The edits were one appended comment line in `apps/backend/src/adapters/address-log.ts` (justus) and `apps/docs/playwright.config.ts` (mantaq), reverted after each run.
+10 CPUs, sarhad 0.5.1, 2026-12-11, dependencies installed (`pnpm install --frozen-lockfile`). A single value is one run. A range in parentheses covers three runs, from its lowest to its highest value. The edits were one appended comment line in `apps/backend/src/adapters/address-log.ts` (justus) and `apps/docs/playwright.config.ts` (mantaq), reverted after each run.
 
 justus c1c84faa still reports 3146 base errors with dependencies installed (mostly TS2835, relative imports without extensions under `node16` resolution). Its times above were measured on that base. mantaq 8e78ad9 reports 95.
 
@@ -110,7 +110,7 @@ No plugin is near 60 s. Each tsc call is stopped after 600 s by default; set SWA
 
 Install dependencies first. Without them, `tsc` reports thousands of extra base errors and the times mean nothing.
 
-To re-measure, run `sarhad start <repo>` on a clean tree, then `time sarhad check <repo> --json | jq .timings`. `check` exits 2 when no base is recorded. The text output prints the same milliseconds after each plugin line. Re-measure when a plugin changes.
+To re-measure, run `sarhad start <repo>` on a clean tree, then `time sarhad check <repo> --json | jq .timings`. `check` exits 2 when no base is recorded and prints nothing to stdout; the pipeline then reports `jq`'s exit status, so use `set -o pipefail` or run `check` alone to see the failure. The text output prints the same milliseconds after each plugin line. Re-measure when a plugin changes. A plugin over 60 s on either repo gets a sarhad issue that includes its timing.
 
 ## Limits
 
