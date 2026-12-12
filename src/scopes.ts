@@ -42,10 +42,10 @@ export function readScopeFiles(repo: string): Record<string, string> {
 
 export type ParsedScopes = { ok: true; scopes: Scope[] } | { ok: false; message: string };
 
-/** True when the YAML holds no value at all: blank, only comments, or only a `---` marker. A tag (`!!null`) is content. */
+/** True when the YAML holds no value at all: blank, only comments, or only a `---` marker. A tag (`!!null`) or anchor (`&a`) is content. */
 function isEmptyDocument(text: string): boolean {
   const contents = parseDocument(text).contents;
-  return contents === null || (isScalar(contents) && contents.source === "" && contents.tag === undefined);
+  return contents === null || (isScalar(contents) && contents.source === "" && contents.tag === undefined && contents.anchor === undefined);
 }
 
 export function parseScopes(files: Record<string, string>): ParsedScopes {
