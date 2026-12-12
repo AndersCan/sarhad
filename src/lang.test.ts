@@ -1,5 +1,6 @@
 import { grammar, queryRevision } from "./lang.ts";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 const QUERIES = [{ name: "typescript.scm", text: "(function_declaration) @definition\n" }, { name: "python.scm", text: "(function_definition) @definition\n" }];
@@ -10,6 +11,8 @@ function resolveFromRepo(specifier: string): string {
 
 test("queryRevision changes when a query file changes, not when the files are listed in another order", () => {
   const revision = queryRevision(() => QUERIES);
+  const byName = createHash("sha256").update("python.scm\0").update(QUERIES[1].text).update("typescript.scm\0").update(QUERIES[0].text);
+  assert.equal(revision, byName.digest("hex").slice(0, 12));
   assert.equal(queryRevision(() => QUERIES.toReversed()), revision);
   const edited = QUERIES.map((file) => (file.name === "typescript.scm" ? { ...file, text: `${file.text}\n; one more line\n` } : file));
   assert.notEqual(queryRevision(() => edited), revision);

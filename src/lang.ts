@@ -47,8 +47,8 @@ export function unsafeReadQueryFiles(): { name: string; text: string }[] {
 /** Digest of every query file. A base snapshot cached under another revision holds entities this one would not produce. */
 export function queryRevision(readQueryFiles: QueryFiles = unsafeReadQueryFiles): string {
   const hash = createHash("sha256");
-  const files = readQueryFiles().toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  for (const file of files) hash.update(file.name).update("\0").update(file.text);
+  const texts = new Map(readQueryFiles().map((file) => [file.name, file.text]));
+  for (const name of [...texts.keys()].sort()) hash.update(name).update("\0").update(texts.get(name) ?? "");
   return hash.digest("hex").slice(0, 12);
 }
 
