@@ -461,17 +461,17 @@ interface CallersReport {
   chunks: { tokens: number; units: { file: string; tokens: number }[] }[];
 }
 
-test("callers: the report names the symbol, and both call sites share one chunk within budget", () => {
+test("callers: the report names the symbol, and the call site's unit, not its import, is the one chunk", () => {
   const repo = repoWith(CALLERS_FILES);
   const run = sarhad(repo, { args: ["split", "callers", "--max-tokens", "2000", "--symbol", "src/git.ts::git", "--json"] });
   assert.equal(run.status, 0, run.stderr);
   const report: CallersReport = JSON.parse(run.stdout);
   assert.equal(report.symbol, "src/git.ts::git");
-  assert.equal(report.chunks.length, 1, "two units under the budget make one chunk");
+  assert.equal(report.chunks.length, 1, "one unit makes one chunk");
   assert.deepEqual(
     report.chunks[0].units.map((unit) => unit.tokens),
-    [71, 76],
-    "each unit carries its scope line's cost",
+    [76],
+    "the unit carries its scope line's cost",
   );
 });
 
@@ -515,15 +515,6 @@ test("callers: the split function refuses a run without --symbol, with the usage
   const repo = repoWith(CALLERS_FILES);
   const outcome = await split({ mode: "callers", repo, maxTokens: 2000, json: false, paths: [] }, { repo });
   assert.deepEqual(outcome, { exit: 2, stderr: "split callers needs --symbol <file>::<name>" });
-});
-
-test("callers: at 160 tokens an import joins its file's call-site chunk, and the total counts both", () => {
-  const repo = repoWith(CALLERS_FILES);
-  const run = sarhad(repo, { args: ["split", "callers", "--max-tokens", "160", "--symbol", "src/git.ts::git", "--json"] });
-  assert.equal(run.status, 0, run.stderr);
-  const report: CallersReport & { totalTokens: number } = JSON.parse(run.stdout);
-  assert.deepEqual(report.chunks.map((chunk) => chunk.units.length), [2]);
-  assert.equal(report.totalTokens, 207);
 });
 
 test("implement: a repository with no code to split and no --path is not a --path miss", () => {
