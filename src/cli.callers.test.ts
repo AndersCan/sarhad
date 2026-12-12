@@ -1,14 +1,14 @@
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { parseArgs, USAGE } from "../args.ts";
+import { parseArgs, USAGE } from "./args.ts";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { split } from "../split/command.ts";
+import { split } from "./split/command.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 
-const CLI = fileURLToPath(new URL("../cli.ts", import.meta.url));
+const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 
 interface RunOptions {
   cwd: string;
@@ -117,7 +117,7 @@ test("parseArgs: split callers refuses a missing or malformed --symbol, and othe
   ]);
 });
 
-test("split callers: each caller's top-level code, in file and line order, with a scope of exactly those entities", () => {
+test("split callers: each caller's top-level code, in file and line order, with a scope of exactly those entities, imports left out", () => {
   const repo = repoWith(FILES);
   const parsed = report(sarhad(["split", "callers", ".", "--symbol", "src/git.ts::git", "--max-tokens", "4000", "--json"], { cwd: repo }));
   assert.deepEqual(shape(parsed), {
@@ -127,7 +127,6 @@ test("split callers: each caller's top-level code, in file and line order, with 
       id: 1,
       scope: { "src/app.ts": { edit: ["status", "Repo"] }, "src/git.ts": { edit: ["head"] } },
       units: [
-        ["src/app.ts", [1, 1], ["<top-level>"]],
         ["src/app.ts", [5, 7], ["status"]],
         ["src/app.ts", [9, 13], ["Repo"]],
         ["src/git.ts", [7, 10], ["head"]],
@@ -136,7 +135,7 @@ test("split callers: each caller's top-level code, in file and line order, with 
   });
 });
 
-test("split callers --out: marks the lines that name the symbol, and the scopes pass sarhad scopes", () => {
+test("split callers --out: marks the lines that use the symbol, not its import, and the scopes pass sarhad scopes", () => {
   const repo = repoWith(FILES);
   const out = mkdtempSync(join(tmpdir(), "sarhad-callers-out-"));
   const run = sarhad(["split", "callers", ".", "--symbol", "src/git.ts::git", "--max-tokens", "260", "--out", out], { cwd: repo });
@@ -146,7 +145,7 @@ test("split callers --out: marks the lines that name the symbol, and the scopes 
   const texts = chunkFiles.map((name) => readFileSync(join(out, name), "utf8"));
   const markdown = texts.join("\n");
   const marked = markdown.split("\n").filter((line) => line.startsWith("> "));
-  assert.deepEqual(marked, ['> import { git } from "./git.ts";', '>   return git(["status"]);', '>     return git(["log"]);', '>   return git(["rev-parse", "HEAD"]);']);
+  assert.deepEqual(marked, ['>   return git(["status"]);', '>     return git(["log"]);', '>   return git(["rev-parse", "HEAD"]);']);
   assert.match(markdown, /^ {4}\/\/ git is called here$/m);
   assert.match(markdown, /^Symbol: src\/git\.ts::git$/m);
   const yamls = written.filter((name) => name.endsWith(".yaml"));

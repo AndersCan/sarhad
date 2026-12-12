@@ -135,28 +135,25 @@ A file spread over chunks is scoped by entity. Each entity is `edit` in the chun
 
 `callers` finds the call sites of one top-level entity, so each caller can be changed in parallel. Name it with `--symbol <file>::<name>`, `<file>` relative to the repository root.
 
-A call site is a line that names the symbol as a whole identifier, outside comments and strings, and in regex literals. The match is by name, not by binding. Each unit is the top-level entity holding such a line, or a `<top-level>` run of imports. The symbol's own definition is not a caller.
-A unit whose marked lines are only `import` or re-export lines is packed last: it joins the chunk holding another unit of its file, else the first chunk it fits in, else the lightest chunk, and forms a chunk of its own only when there are no other units.
+Callers are found by binding, with TypeScript's language server (`tsc --lsp --stdio` from the installed TypeScript 7). It is asked for the symbol's references and incoming calls, so a caller through an alias, a namespace import or a re-export counts, and so does a line that passes the symbol as a value. A function of the same name in another file does not. Every TypeScript file the repository lists is opened, including files outside the `tsconfig.json` `include`. Each unit is the top-level entity holding such a line. The symbol's own definition, comments, `import` lines and re-exports (`export { f }`, `export default f;`) are not callers.
 
-Units are never cut. An entity over the budget is a chunk of its own, with a `WARN`. Files whose path holds `*` or `?` are not searched.
+The symbol's file must be TypeScript (`.ts`, `.mts`, `.cts` or `.tsx`). When the server does not start, does not answer within a minute, or does not resolve the symbol, `callers` exits 2 with one line saying it could not resolve callers. It never reports "nothing to split" for a symbol it could not resolve.
+
+Units are never cut. An entity over the budget is a chunk of its own, with a `WARN`. Files whose path holds `*` or `?` are not opened.
 
 ```
 $ sarhad split callers . --symbol src/a.ts::f --max-tokens 300 --out /tmp/callers
-chunk 1 ~210 tokens
+chunk 1 ~218 tokens
   src/a.ts:5-7  g  ~68
-  src/b.ts:1  <top-level>  ~69
-chunk 2 ~215 tokens
-  src/b.ts:3-5  h  ~73
-  src/c.ts:1  <top-level>  ~69
-chunk 3 ~158 tokens
+  src/b.ts:3-5  h  ~68
+chunk 2 ~158 tokens
   src/c.ts:3-5  k  ~68
-result: 3 chunks, ~583 tokens in 5 units, at most 300 per chunk
+result: 2 chunks, ~376 tokens in 3 units, at most 300 per chunk
 wrote /tmp/callers/chunk-01.md
 wrote /tmp/callers/chunk-02.md
-wrote /tmp/callers/chunk-03.md
 ```
 
-In the chunk file, a line that names the symbol starts with `> `. Every other line starts with two spaces. Here is the `g` unit from `chunk-01.md`:
+In the chunk file, a line that uses the symbol starts with `> `. Every other line starts with two spaces. Here is the `g` unit from `chunk-01.md`:
 
 ````
 ## src/a.ts:5-7: g
@@ -172,7 +169,7 @@ Each `chunk-NN.yaml` lets its chunk `edit` exactly its own entities, and no `add
 
 ```yaml
 src/a.ts: { edit: [g] }
-src/b.ts: { edit: [] }
+src/b.ts: { edit: [h] }
 ```
 
 Top-level lines are open to every chunk scoped to that file. [`sarhad check`](/sarhad/report/) flags any edit outside the scope.

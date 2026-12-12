@@ -5,11 +5,14 @@ import { chunkFileName, INTRO, renderChunk, renderJson, renderText, scopeOf, sco
 import { conflictUnits, implementUnits, reviewUnits } from "./sources.ts";
 import { EMPTY_POLICY, parseTierPolicy, TIERS, type TierPolicy } from "./tiers.ts";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { callerUnits } from "../callers/units.ts";
+import { callerUnits } from "../callers/find.ts";
+import { config } from "../config.ts";
 import { estimateTokens } from "./tokens.ts";
 import { git } from "../git.ts";
 import { globRe } from "../scopes.ts";
 import { packCallers } from "../callers/chunks.ts";
+import type { Session } from "../lsp/session.ts";
+import { startServer } from "../lsp/server.ts";
 import type { SymbolRef } from "../callers/symbol.ts";
 
 export interface SplitCommand {
@@ -92,9 +95,14 @@ interface CallersFoundOptions {
   patterns: RegExp[];
 }
 
+/** The project's tsc as a language server in the repository's top. */
+function connectServer(top: string): Promise<Session | undefined> {
+  return startServer(top, { tscPath: config.tscPath });
+}
+
 async function callersFound(command: SplitCommand, options: CallersFoundOptions): Promise<Found> {
   if (command.symbol === undefined) return { ok: false, message: "split callers needs --symbol <file>::<name>" };
-  const found = await callerUnits(options.repo, { symbol: command.symbol, patterns: options.patterns });
+  const found = await callerUnits(options.repo, { symbol: command.symbol, patterns: options.patterns, connect: connectServer });
   return found.ok ? { ok: true, units: withScopeCost(found.units) } : found;
 }
 

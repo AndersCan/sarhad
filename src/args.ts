@@ -47,9 +47,10 @@ commands:
              conflict   each conflict block of the unmerged files
              implement  tracked and untracked files, by top-level
                         entity; each chunk gets a .scopes rule
-             callers    the top-level code that names --symbol, in
-                        file and line order; each chunk gets a .scopes
-                        rule that allows exactly that code
+             callers    the top-level code that calls or references
+                        --symbol, as TypeScript's language server
+                        resolves it, in file and line order; each chunk
+                        gets a .scopes rule that allows exactly that code
 
 options:
   --json       check, scopes and split: print the report as JSON on stdout

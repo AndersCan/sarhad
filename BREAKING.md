@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `split callers` finds callers by binding, with TypeScript's language server, not by
+  name: a function of the same name elsewhere is no longer a caller, and a call
+  through an alias, a namespace or a re-export now is. `import` lines and re-exports
+  are no longer units. The symbol's file must be `.ts`, `.mts`, `.cts` or `.tsx`; a
+  Python or Zig symbol is refused with exit 2. When the server does not start, answer
+  or resolve the symbol, the command exits 2 saying it could not resolve callers.
+
 - `check` and `rebase` run the tsc plugin in the folder `start` was given, recorded
   in the base cache as `project.json` (version 1). A check from another folder used
   to compare different projects, so its API changes could be phantom or missing.
