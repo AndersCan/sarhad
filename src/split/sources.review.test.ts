@@ -182,3 +182,38 @@ test("review: with --path, a changed file outside the pattern is left out", asyn
   const units = await reviewUnits(repo, { patterns: [/^a\.ts$/], policy: EMPTY_POLICY, base: "HEAD" });
   assert.deepEqual(units.map((unit) => unit.file), ["a.ts"]);
 });
+
+test("review: a binary file with no code entities is low with its note", async () => {
+  const repo = repoWith({ "bin.dat": "\u0000\u0001\u0002" });
+  write(repo, { "bin.dat": "\u0000\u0009\u0003" });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ tier: unit.tier, why: unit.why })), [{ tier: "low", why: "binary file changed" }]);
+});
+
+test("review: a file that turns binary is high when an exported entity was deleted from it", async () => {
+  const repo = repoWith({ "api.ts": "export function kept(): number {\n  return 1;\n}\n" });
+  write(repo, { "api.ts": "\u0000\u0001\u0002" });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ tier: unit.tier, why: unit.why })), [{ tier: "high", why: "kept: exported, deleted" }]);
+});
+
+test("review: a file that turns binary is high when an exported entity moved out of it", async () => {
+  const repo = repoWith({ "api.ts": "export function kept(): number {\n  return 1;\n}\n" });
+  write(repo, { "api.ts": "\u0000\u0001\u0002", "other.ts": "export function kept(): number {\n  return 1;\n}\n" });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.equal(units.find((unit) => unit.file === "api.ts")?.tier, "high");
+});
+
+test("review: a renamed file with an unchanged exported entity is low, the entity arriving does not tier it", async () => {
+  const repo = repoWith({ "old.ts": "export function kept(): number {\n  return 1;\n}\n" });
+  git({ cwd: repo, args: ["mv", "old.ts", "moved.ts"] });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.equal(units.find((unit) => unit.file === "moved.ts")?.tier, "low");
+});
+
+test("review: a binary file that becomes text with code is mid, the code it gained is not a binary note", async () => {
+  const repo = repoWith({ "a.ts": "\u0000\u0001\u0002" });
+  write(repo, { "a.ts": "export function added(): number {\n  return 1;\n}\n" });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ tier: unit.tier, why: unit.why })), [{ tier: "mid", why: "code changed" }]);
+});

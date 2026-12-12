@@ -127,6 +127,32 @@ test("split review: binary, empty, rename-only and mode-only files are low, with
   }
 });
 
+test("split review: a file that turns binary keeps the tier its exported deletion earns", () => {
+  const repo = repoWith({ "api.ts": "export function kept(): number {\n  return 1;\n}\n" });
+  write(repo, { "api.ts": "\u0000\u0001\u0002" });
+  const units = report(sarhad(["split", "review", "--max-tokens", "600", "--json"], repo)).chunks.flatMap((chunk) => chunk.units);
+  const unit = units.find((candidate) => candidate.file === "api.ts");
+  assert.equal(unit?.tier, "high", unit?.why);
+  assert.match(unit?.why ?? "", /exported, deleted/);
+});
+
+test("split review: a file that turns binary after an exported entity moved out of it is high", () => {
+  const repo = repoWith({ "api.ts": "export function kept(): number {\n  return 1;\n}\n" });
+  write(repo, { "api.ts": "\u0000\u0001\u0002", "other.ts": "export function kept(): number {\n  return 1;\n}\n" });
+  const units = report(sarhad(["split", "review", "--max-tokens", "600", "--json"], repo)).chunks.flatMap((chunk) => chunk.units);
+  const unit = units.find((candidate) => candidate.file === "api.ts");
+  assert.equal(unit?.tier, "high", unit?.why);
+});
+
+test("split review --tiers: a binary path the policy names gets the tier it names", () => {
+  const repo = repoWith({ "bin.dat": "\u0000\u0001\u0002" });
+  write(repo, { "bin.dat": "\u0000\u0009\u0003", "tiers.yaml": "mid:\n  paths: [\"*.dat\"]\n  note: Check the payload.\n" });
+  const units = report(sarhad(["split", "review", "--max-tokens", "600", "--tiers", "tiers.yaml", "--json"], repo)).chunks.flatMap((chunk) => chunk.units);
+  const unit = units.find((candidate) => candidate.file === "bin.dat");
+  assert.equal(unit?.tier, "mid", unit?.why);
+  assert.equal(unit?.why, "path matches *.dat");
+});
+
 test("split review --tiers: a path forces the tier, the note travels with the chunk, --out writes files within budget", () => {
   const repo = repoWith({ "src/a.ts": "export const a = 1;\n", "docs/guide.md": "# guide\n" });
   write(repo, { "src/a.ts": "export const a = 2;\n", "docs/guide.md": "# guide\n\nstep one\n", "tiers.yaml": "low:\n  paths: [\"docs/**\", tiers.yaml]\n  note: Skim for typos only.\nhigh:\n  note: Read every caller.\n" });

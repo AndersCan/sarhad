@@ -121,8 +121,9 @@ export async function reviewUnits(repo: string, options: ReviewOptions): Promise
     if (patch.binary || patch.hunks.length === 0) {
       const what = noHunkNote(patch);
       const rows = [{ text: what }];
-      // No code to read: low with its note, unless the policy names the path.
-      const tiered = policyTierOf(patch.file, options) ?? { tier: "low" as const, why: what };
+      /** No code to read: the policy names the path; else what left or changed here (an exported entity deleted or moved away by turning binary) decides; else low with its note. Entities moved in here remove nothing, so they do not count. */
+      const left = [...ofFile, ...movedAway].filter((change) => change.path !== "<file>" && change.type !== "cosmetic" && !(change.file === patch.file && change.type === "moved"));
+      const tiered = policyTierOf(patch.file, options) ?? (left.length > 0 ? tierOf({ file: patch.file, changes: left }, options) : { tier: "low" as const, why: what });
       units.push(unitOf({ file: patch.file, rows, entities: entityNames(ofFile), ...tiered }));
       continue;
     }
