@@ -90,18 +90,29 @@ export interface Tiered {
   why: string;
 }
 
+export interface PolicyOptions {
+  policy: TierPolicy;
+}
+
+/** The tier the policy names for a path (high, then low, then mid), or undefined when no glob names it. */
+export function policyTierOf(file: string, options: PolicyOptions): Tiered | undefined {
+  for (const tier of ["high", "low", "mid"] satisfies Tier[]) {
+    const rule = options.policy[tier];
+    if (rule.exclusions.some((pattern) => pattern.test(file))) continue;
+    const glob = rule.globs.find((_, index) => rule.patterns[index].test(file));
+    if (glob !== undefined) return { tier, why: `path matches ${glob}` };
+  }
+  return undefined;
+}
+
 /**
  * A path the policy names wins (high, then low, then mid): a plain glob of the tier matches it and no `!` glob does. Otherwise: high when an exported signature changed,
  * an exported entity went away or moved, or a suppression comment was added; low when only formatting or
  * comments changed; mid for the rest.
  */
 export function tierOf(input: { file: string; changes: Change[] }, options: { policy: TierPolicy }): Tiered {
-  for (const tier of ["high", "low", "mid"] satisfies Tier[]) {
-    const rule = options.policy[tier];
-    if (rule.exclusions.some((pattern) => pattern.test(input.file))) continue;
-    const glob = rule.globs.find((_, index) => rule.patterns[index].test(input.file));
-    if (glob !== undefined) return { tier, why: `path matches ${glob}` };
-  }
+  const named = policyTierOf(input.file, options);
+  if (named) return named;
   const structural = input.changes.filter((change) => change.type !== "cosmetic");
   const signature = structural.find((change) => change.exported && change.type !== "added" && (change.headerChanged || change.type !== "modified"));
   if (signature) return { tier: "high", why: `${signature.path}: exported, ${signature.type === "modified" ? "declaration changed" : signature.type}` };

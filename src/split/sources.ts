@@ -5,7 +5,7 @@ import { type Entity, extract, supported } from "../entities.ts";
 import { fileChanges, git, gitFields, ignored, workingPatch } from "../git.ts";
 import { lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { type Row, type Unit, unitOf } from "./pack.ts";
-import { type TierPolicy, tierOf } from "./tiers.ts";
+import { policyTierOf, tierOf, type TierPolicy } from "./tiers.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -121,7 +121,9 @@ export async function reviewUnits(repo: string, options: ReviewOptions): Promise
     if (patch.binary || patch.hunks.length === 0) {
       const what = noHunkNote(patch);
       const rows = [{ text: what }];
-      const tiered = tierOf({ file: patch.file, changes: ofFile }, options);
+      /** No code to read: the policy names the path; else what left or changed here (an exported entity deleted or moved away by turning binary) decides; else low with its note. Entities moved in here remove nothing, so they do not count. */
+      const left = [...ofFile, ...movedAway].filter((change) => change.path !== "<file>" && change.type !== "cosmetic" && !(change.file === patch.file && change.type === "moved"));
+      const tiered = policyTierOf(patch.file, options) ?? (left.length > 0 ? tierOf({ file: patch.file, changes: left }, options) : { tier: "low" as const, why: what });
       units.push(unitOf({ file: patch.file, rows, entities: entityNames(ofFile), ...tiered }));
       continue;
     }
