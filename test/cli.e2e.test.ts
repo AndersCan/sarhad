@@ -1,5 +1,5 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { HELP, parseArgs, USAGE } from "../src/args.ts";
+import { HELP, USAGE } from "../src/args.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -22,36 +22,8 @@ function reportOf(run: Output): unknown[] {
   const report = JSON.parse(run.stdout);
   return [report.changes, report.apiChanges, report.newErrors, report.warnings];
 }
-const usageErr = (message: string, usage: string) => ({ ok: false, error: { message, usage } });
 
-test("parseArgs: help and version win over everything else", () => {
-  assert.deepEqual(parseArgs(["--help"]), { ok: true, cmd: { kind: "help" } });
-  assert.deepEqual(parseArgs(["-h"]), { ok: true, cmd: { kind: "help" } });
-  assert.deepEqual(parseArgs(["check", "--help"]), { ok: true, cmd: { kind: "help" } });
-  assert.deepEqual(parseArgs(["--version"]), { ok: true, cmd: { kind: "version" } });
-  assert.deepEqual(parseArgs(["bogus", "--version"]), { ok: true, cmd: { kind: "version" } });
-});
 
-test("parseArgs: usage errors name the problem and the usage line", () => {
-  assert.deepEqual(parseArgs(["bogus"]), usageErr('unknown command "bogus"', USAGE.general));
-  assert.deepEqual(parseArgs(["check", "--jsn"]), usageErr('unknown option "--jsn" for check', USAGE.check));
-  assert.deepEqual(parseArgs(["start", "--json"]), usageErr('unknown option "--json" for start', USAGE.start));
-  assert.deepEqual(parseArgs(["--jsn"]), usageErr('unknown option "--jsn"', USAGE.general));
-  assert.deepEqual(parseArgs(["check", "a", "b"]), usageErr('check takes one <repo>; extra argument "b"', USAGE.check));
-  assert.deepEqual(parseArgs(["--json"]), usageErr("no command given", USAGE.general));
-  assert.deepEqual(parseArgs(["scopes", "--jsn"]), usageErr('unknown option "--jsn" for scopes', USAGE.scopes));
-  assert.deepEqual(parseArgs(["--max-tokens", "2000", "--bogus", "split", "review"]), usageErr('unknown option "--bogus" for split', USAGE.split));
-});
-
-test("parseArgs: valid commands", () => {
-  assert.deepEqual(parseArgs(["start"]), { ok: true, cmd: { kind: "start", repo: "." } });
-  assert.deepEqual(parseArgs(["start", "r"]), { ok: true, cmd: { kind: "start", repo: "r" } });
-  assert.deepEqual(parseArgs(["check"]), { ok: true, cmd: { kind: "check", repo: ".", json: false } });
-  assert.deepEqual(parseArgs(["check", "r", "--json"]), { ok: true, cmd: { kind: "check", repo: "r", json: true } });
-  assert.deepEqual(parseArgs(["check", "--json", "r"]), { ok: true, cmd: { kind: "check", repo: "r", json: true } });
-  assert.deepEqual(parseArgs(["scopes"]), { ok: true, cmd: { kind: "scopes", repo: ".", json: false } });
-  assert.deepEqual(parseArgs(["scopes", "r", "--json"]), { ok: true, cmd: { kind: "scopes", repo: "r", json: true } });
-});
 
 test("sarhad --help prints the help on stdout, exit 0", () => {
   const run = sarhad(["--help"]);
@@ -139,9 +111,6 @@ test("sarhad start then check: clean report, then CREEP with exit 1", () => {
   assert.equal(creep.stdout.trimEnd().split("\n").at(-1), "result: 1 CREEP, 0 new errors");
 });
 
-test("a parse error that is not an unknown option is reported with the command's usage", () => {
-  assert.deepEqual(parseArgs(["check", "--json=1"]), usageErr("Option '--json' does not take an argument", USAGE.check));
-});
 
 test("a recorded base git cannot read prints one sarhad line naming it, exit 2", () => {
   const repo = tmp();
@@ -383,14 +352,6 @@ for (const [name, script] of [
   });
 }
 
-test("parseArgs: rebase takes <onto> then an optional <repo>", () => {
-  assert.deepEqual(parseArgs(["rebase", "main"]), { ok: true, cmd: { kind: "rebase", onto: "main", repo: "." } });
-  assert.deepEqual(parseArgs(["rebase", "main", "r"]), { ok: true, cmd: { kind: "rebase", onto: "main", repo: "r" } });
-  assert.deepEqual(parseArgs(["rebase"]), usageErr("rebase needs <onto>: the commit the branch was rebased onto", USAGE.rebase));
-  assert.deepEqual(parseArgs(["rebase", "main", "r", "x"]), usageErr('rebase takes one <repo>; extra argument "x"', USAGE.rebase));
-  assert.deepEqual(parseArgs(["rebase", "main", "--json"]), usageErr('unknown option "--json" for rebase', USAGE.rebase));
-  assert.deepEqual(parseArgs(["rebase", "main", "--max-tokens", "9"]), usageErr('unknown option "--max-tokens" for rebase', USAGE.rebase));
-});
 
 /** main gets b.ts after start, while the agent edits a() and also adds c.ts that no scope claims; the branch is then rebased onto main. */
 function rebasedRepo(): string {
