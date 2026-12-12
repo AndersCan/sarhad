@@ -340,9 +340,9 @@ test("import change: the <top-level> entity is modified, in scope, not CREEP", (
   checked.exitIs(0);
 });
 
-test("npm test runs the acceptance script, then, with config folders isolated, the src, src/split, src/callers, src/lsp and test suites", () => {
+test("npm test runs the acceptance script, then, with config folders isolated, the src, src/split, src/callers, src/lsp, test and test/config suites", () => {
   const pkg: { scripts: { test: string } } = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
-  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --import ./test/config/isolate.setup.ts --test src/*.test.ts src/split/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts test/*.test.ts");
+  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --import ./test/config/isolate.setup.ts --test src/*.test.ts src/split/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts test/*.test.ts test/config/*.test.ts");
 });
 
 test("check before start exits 2 and says to run start", () => {
