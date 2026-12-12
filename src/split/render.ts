@@ -43,6 +43,8 @@ export function chunkScope(chunk: Chunk, options: { chunks: Chunk[] }): Record<s
   const index = scopeIndexOf(options.chunks);
   const scope: Record<string, ScopeRule> = {};
   for (const file of new Set(chunk.units.map((unit) => unit.file))) {
+    // A name holding * or ? would read back as a glob that claims other files, so it gets no key.
+    if (/[*?]/.test(file)) continue;
     const entry = index.get(file);
     const onlyThisChunk = entry !== undefined && entry.owners.size === 1 && entry.owners.has(chunk.id);
     if (!entry || onlyThisChunk) {
