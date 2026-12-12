@@ -67,6 +67,8 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
     }
     // A file that parses to a bare scalar would otherwise read as no rules: every edit is CREEP with no hint why (sarhad#192).
     if (doc === null || typeof doc !== "object") return { ok: false, message: `.scopes/${fileName}: "${String(doc)}" is not a mapping of globs` };
+    // A top-level list read its indices as globs: `- src/**: any` gave glob "0" with no rights, so every edit was CREEP with no hint why.
+    if (Array.isArray(doc)) return { ok: false, message: `.scopes/${fileName}: a list is not a mapping of globs` };
     for (const [glob, value] of Object.entries(doc)) {
       const options = (value && typeof value === "object" ? value : {}) as { edit?: string[] | string; add?: boolean };
       const compiled = globRe({ glob, fileName });
