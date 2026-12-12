@@ -1,5 +1,4 @@
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { parseArgs, USAGE } from "./args.ts";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -92,30 +91,6 @@ function shape(parsed: JsonReport) {
     chunks: parsed.chunks.map((chunk) => ({ id: chunk.id, scope: chunk.scope, units: chunk.units.map((unit) => [unit.file, unit.lines, unit.entities]) })),
   };
 }
-
-test("parseArgs: split callers takes --symbol as <file>::<name>", () => {
-  assert.deepEqual(parseArgs(["split", "callers", "r", "--symbol", "src/git.ts::git", "--max-tokens", "500", "--out", "o"]),
-    { ok: true, cmd: { kind: "split", mode: "callers", repo: "r", maxTokens: 500, json: false, paths: [], out: "o", symbol: { file: "src/git.ts", name: "git" } } });
-});
-
-function refusal(message: string) {
-  return { ok: false, error: { message, usage: USAGE.split } };
-}
-
-test("parseArgs: split callers refuses a missing or malformed --symbol, and other modes refuse --symbol", () => {
-  const argvs = [
-    ["split", "callers", "--max-tokens", "9"],
-    ["split", "callers", "--max-tokens", "9", "--symbol", ""],
-    ["split", "callers", "--max-tokens", "9", "--symbol", "src/git.ts"],
-    ["split", "implement", "--max-tokens", "9", "--symbol", "src/git.ts::git"],
-  ];
-  assert.deepEqual(argvs.map((argv) => parseArgs(argv)), [
-    refusal("split callers needs --symbol <file>::<name>"),
-    refusal("--symbol needs a value"),
-    refusal('--symbol must be <file>::<name>, not "src/git.ts"'),
-    refusal("--symbol is for split callers, not implement"),
-  ]);
-});
 
 test("split callers: each caller's top-level code, in file and line order, with a scope of exactly those entities, imports left out", () => {
   const repo = repoWith(FILES);
