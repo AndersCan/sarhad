@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { EMPTY_POLICY } from "./tiers.ts";
+import { EMPTY_POLICY, parseTierPolicy } from "./tiers.ts";
 import { join } from "node:path";
 import { reviewUnits } from "./sources.ts";
 import { spawnSync } from "node:child_process";
@@ -181,4 +181,34 @@ test("review: with --path, a changed file outside the pattern is left out", asyn
   write(repo, { "a.ts": "export const a = 2;\n", "b.ts": "export const b = 2;\n" });
   const units = await reviewUnits(repo, { patterns: [/^a\.ts$/], policy: EMPTY_POLICY, base: "HEAD" });
   assert.deepEqual(units.map((unit) => unit.file), ["a.ts"]);
+});
+
+test("review: a binary file with no hunks is low, named as binary", async () => {
+  const repo = repoWith({ "shot.png": "\u0000PNG\u0001old\n", "a.ts": "function a() {\n  return 1;\n}\n" });
+  write(repo, { "shot.png": "\u0000PNG\u0001new\n", "a.ts": "function a() {\n  return 2;\n}\n" });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ file: unit.file, tier: unit.tier, why: unit.why })), [
+    { file: "a.ts", tier: "mid", why: "code changed" },
+    { file: "shot.png", tier: "low", why: "binary file changed" },
+  ]);
+});
+
+test("review: a rename with unchanged content is low, named with its old path", async () => {
+  const repo = repoWith({ "a.ts": "export const a = 1;\n" });
+  git({ cwd: repo, args: ["mv", "a.ts", "b.ts"] });
+  const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ file: unit.file, tier: unit.tier, why: unit.why })), [
+    { file: "b.ts", tier: "low", why: "renamed from a.ts, content unchanged" },
+  ]);
+});
+
+test("review: a high glob names a binary file with no hunks, so it stays high", async () => {
+  const repo = repoWith({ "shot.png": "\u0000PNG\u0001old\n" });
+  write(repo, { "shot.png": "\u0000PNG\u0001new\n" });
+  const policy = parseTierPolicy("high:\n  paths: [\"**/*.png\"]\n", { fileName: "tiers.yml" });
+  assert.ok(policy.ok);
+  const units = await reviewUnits(repo, { patterns: [], policy: policy.policy, base: "HEAD" });
+  assert.deepEqual(units.map((unit) => ({ file: unit.file, tier: unit.tier, why: unit.why })), [
+    { file: "shot.png", tier: "high", why: "path matches **/*.png" },
+  ]);
 });

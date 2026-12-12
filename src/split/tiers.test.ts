@@ -165,6 +165,13 @@ test("tierOf: a path a tier's ! glob takes away goes to the next tier that names
   assert.deepEqual(tiered("src/a.contract.test.ts"), { tier: "mid", why: "path matches **/*.contract.test.ts" });
 });
 
+test("tierOf: a no-hunk note is low with that note, unless the policy names the path", () => {
+  const note = "binary file changed";
+  assert.deepEqual(tierOf({ file: "img/a.png", changes: [], note }, { policy: EMPTY_POLICY }), { tier: "low", why: note });
+  const policy = policyWith("high", ["**/*.png"]);
+  assert.deepEqual(tierOf({ file: "img/a.png", changes: [], note }, { policy }), { tier: "high", why: "path matches **/*.png" });
+});
+
 test("tierOf: an exported modified entity with a changed header is high", () => {
   const result = tierOf({ file: "src/a.ts", changes: [change({ type: "modified", exported: true, headerChanged: true })] }, { policy: EMPTY_POLICY });
   assert.equal(result.tier, "high");

@@ -90,18 +90,31 @@ export interface Tiered {
   why: string;
 }
 
+export interface TierInput {
+  file: string;
+  changes: Change[];
+  /** The why of a file with no hunks, given when it has none (binary, rename, mode or empty). */
+  note?: string;
+}
+
+export interface TierOptions {
+  policy: TierPolicy;
+}
+
 /**
- * A path the policy names wins (high, then low, then mid): a plain glob of the tier matches it and no `!` glob does. Otherwise: high when an exported signature changed,
+ * A path the policy names wins (high, then low, then mid): a plain glob of the tier matches it and no `!` glob does. Otherwise, when `note` is given
+ * (a file with no hunks: binary, rename, mode or empty), low with that note. Otherwise: high when an exported signature changed,
  * an exported entity went away or moved, or a suppression comment was added; low when only formatting or
  * comments changed; mid for the rest.
  */
-export function tierOf(input: { file: string; changes: Change[] }, options: { policy: TierPolicy }): Tiered {
+export function tierOf(input: TierInput, options: TierOptions): Tiered {
   for (const tier of ["high", "low", "mid"] satisfies Tier[]) {
     const rule = options.policy[tier];
     if (rule.exclusions.some((pattern) => pattern.test(input.file))) continue;
     const glob = rule.globs.find((_, index) => rule.patterns[index].test(input.file));
     if (glob !== undefined) return { tier, why: `path matches ${glob}` };
   }
+  if (input.note !== undefined) return { tier: "low", why: input.note };
   const structural = input.changes.filter((change) => change.type !== "cosmetic");
   const signature = structural.find((change) => change.exported && change.type !== "added" && (change.headerChanged || change.type !== "modified"));
   if (signature) return { tier: "high", why: `${signature.path}: exported, ${signature.type === "modified" ? "declaration changed" : signature.type}` };

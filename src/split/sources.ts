@@ -121,7 +121,7 @@ export async function reviewUnits(repo: string, options: ReviewOptions): Promise
     if (patch.binary || patch.hunks.length === 0) {
       const what = noHunkNote(patch);
       const rows = [{ text: what }];
-      const tiered = tierOf({ file: patch.file, changes: ofFile }, options);
+      const tiered = tierOf({ file: patch.file, changes: ofFile, note: what }, options);
       units.push(unitOf({ file: patch.file, rows, entities: entityNames(ofFile), ...tiered }));
       continue;
     }
