@@ -147,10 +147,14 @@ export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
   }
   // A part's fence is never wider than the whole unit's.
   const fixed = frameTokens(unit.file, { text: unit.rows.map((row) => row.text).join("\n") }) + sumNames(unit.entities.filter(always)) + extra;
+  // A row that opens a spanned entity: a cut there keeps every entity before it whole.
+  const rowNames = unit.rows.map((_, index) => named?.get(places[index] ?? 0) ?? []);
+  const opens = rowNames.map((names, index) => names.some((name) => !(rowNames[index - 1] ?? []).includes(name)));
   const parts: { start: number; end: number; shown: Set<string> }[] = [];
   let current = { start: 0, shown: new Set<string>() };
   let running = fixed;
-  for (const [index, row] of unit.rows.entries()) {
+  for (let index = 0; index < unit.rows.length; index++) {
+    const row = unit.rows[index];
     // Summing rows one by one never undercounts the joined text, so no part runs over.
     const cost = estimateTokens(`${row.text}\n`);
     const names = [...(named?.get(places[index] ?? 0) ?? []), ...(removedAt.get(index) ?? [])];
@@ -158,9 +162,20 @@ export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
     const full = running + cost + newNameTokens(names, { shown: current.shown }) > options.budget;
     const cut = index > current.start && !headerOnly && full;
     if (cut) {
-      parts.push({ ...current, end: index });
-      current = { start: index, shown: new Set<string>() };
+      // Back up to the last entity start in this part, so the entities it holds stay whole; with none, cut inside the entity.
+      let entity = index;
+      while (entity > current.start + 1 && !opens[entity]) entity--;
+      const boundary = opens[entity] && !(entity - current.start === 1 && isHunkHeader(unit.rows[current.start])) ? entity : index;
+      // The names the part keeps are those of its rows before the boundary, not of the rows it hands on.
+      const shown = new Set<string>();
+      for (let kept = current.start; kept < boundary; kept++) {
+        for (const name of [...(named?.get(places[kept] ?? 0) ?? []), ...(removedAt.get(kept) ?? [])]) shown.add(name);
+      }
+      parts.push({ start: current.start, end: boundary, shown });
+      current = { start: boundary, shown: new Set<string>() };
       running = fixed;
+      index = boundary - 1;
+      continue;
     }
     running += cost + newNameTokens(names, { shown: current.shown });
     for (const name of names) current.shown.add(name);
