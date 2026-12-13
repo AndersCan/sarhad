@@ -60,6 +60,8 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
     let doc: Record<string, unknown>;
     try {
       // Only a document with no content reads as no rules; `null` or `~` is a bare scalar like any other.
+      // A !!null tag on a mapping or sequence body parses as that body, so the tag must be checked on the document itself.
+      if (parseDocument(text).contents?.tag === "tag:yaml.org,2002:null") return { ok: false, message: `.scopes/${fileName}: "null" is not a mapping of globs` };
       doc = (parse(text) ?? (isEmptyDocument(text) ? {} : null)) as Record<string, unknown>;
     } catch (error: unknown) {
       const reason = error instanceof Error ? error.message : String(error);
