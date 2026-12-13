@@ -12,6 +12,11 @@ function uri(path: string): string {
   return pathToFileURL(path).href;
 }
 
+/** The warning a listed TypeScript file gets when its name holds * or ?, so the call names it. */
+function skipped(file: string): string {
+  return `${file}: skipped, a file name with * or ? is not supported`;
+}
+
 interface SiteOptions {
   line: number;
   character: number;
@@ -471,8 +476,30 @@ test("shows the server no listed name with * or ? in it", async () => {
   });
   assert.deepEqual(
     { result: outcome.result, shown: shown(outcome.calls) },
-    { result: { ok: true, units: [] }, shown: [uri("/repo/src/math.ts"), uri("/repo/src/plain.ts")] },
+    {
+      result: { ok: true, units: [], warnings: [skipped("src/glob*.ts"), skipped("src/what?.ts")] },
+      shown: [uri("/repo/src/math.ts"), uri("/repo/src/plain.ts")],
+    },
   );
+});
+
+test("warns about each listed TypeScript file whose name holds * or ?, and no other", async () => {
+  const outcome = await run({
+    listed: ["src/math.ts", "src/glob*.ts", "src/what?.ts", "src/notes?.md", "src/plain.ts"],
+    files: {
+      "/repo/src/math.ts": MATH,
+      "/repo/src/glob*.ts": "export const e = 5;\n",
+      "/repo/src/what?.ts": "export const f = 6;\n",
+      "/repo/src/notes?.md": "# notes\n",
+      "/repo/src/plain.ts": "export const g = 7;\n",
+    },
+    answer: answerWith([declaration]),
+  });
+  assert.deepEqual(outcome.result, {
+    ok: true,
+    units: [],
+    warnings: [skipped("src/glob*.ts"), skipped("src/what?.ts")],
+  });
 });
 
 test("shows the server no file under .scopes/, which git ignores", async () => {
