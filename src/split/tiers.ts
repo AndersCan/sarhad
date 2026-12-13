@@ -105,7 +105,7 @@ export function policyTierOf(file: string, options: PolicyOptions): Tiered | und
   return undefined;
 }
 
-const EXPORT_STATEMENT = /\bexport\s*(\{[^}]*\}|\*(?:\s+as\s+\w+)?)(?:\s*from\s*(['"])([^'"]+)\2)?/g;
+const EXPORT_STATEMENT = /\bexport\s*(?:type\s+)?(\{[^}]*\}|\*(?:\s+as\s+\w+)?)(?:\s*from\s*(['"])([^'"]+)\2)?/g;
 
 function signatureHow(type: Change["type"]): string {
   switch (type) {
@@ -130,16 +130,19 @@ function exportKeys(text: string | undefined): Set<string> {
   return keys;
 }
 
-/** True when a top-level change exports a name its before text did not. */
-function addsReExport(change: Change): boolean {
-  if (change.path !== "<top-level>") return false;
+/** How a top-level change alters its export statements: a name exported only after is added, one exported only before is removed. */
+function reExportChangeOf(change: Change): "added" | "removed" | undefined {
+  if (change.path !== "<top-level>") return undefined;
   const before = exportKeys(change.before?.text);
-  return [...exportKeys(change.after?.text)].some((key) => !before.has(key));
+  const after = exportKeys(change.after?.text);
+  if ([...after].some((key) => !before.has(key))) return "added";
+  if ([...before].some((key) => !after.has(key))) return "removed";
+  return undefined;
 }
 
 /**
  * A path the policy names wins (high, then low, then mid): a plain glob of the tier matches it and no `!` glob does. Otherwise: high when an exported signature changed,
- * an exported entity went away, moved or appeared, a re-export names a new export, or a suppression comment was added; low when only formatting or
+ * an exported entity went away, moved or appeared, an export statement gained or lost a name, or a suppression comment was added; low when only formatting or
  * comments changed; mid for the rest.
  */
 export function tierOf(input: { file: string; changes: Change[] }, options: { policy: TierPolicy }): Tiered {
@@ -148,8 +151,10 @@ export function tierOf(input: { file: string; changes: Change[] }, options: { po
   const structural = input.changes.filter((change) => change.type !== "cosmetic");
   const signature = structural.find((change) => change.exported && (change.headerChanged || change.type !== "modified"));
   if (signature) return { tier: "high", why: `${signature.path}: exported, ${signatureHow(signature.type)}` };
-  const reExport = structural.find(addsReExport);
-  if (reExport) return { tier: "high", why: `${reExport.file}: re-exports added` };
+  for (const change of structural) {
+    const how = reExportChangeOf(change);
+    if (how) return { tier: "high", why: `${change.file}: re-exports ${how}` };
+  }
   const suppressed = structural.find((change) => change.newSuppressions.length > 0);
   if (suppressed) return { tier: "high", why: `${suppressed.path}: new suppression` };
   if (structural.length === 0) return { tier: "low", why: input.changes.length > 0 ? "formatting or comments only" : "outside every entity" };

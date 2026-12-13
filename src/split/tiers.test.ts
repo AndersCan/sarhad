@@ -218,8 +218,19 @@ test("tierOf: a new export * from line is high", () => {
   assert.equal(result.tier, "high");
 });
 
-test("tierOf: a re-export that only drops a name is not high", () => {
+test("tierOf: a re-export that drops a name is high", () => {
   const result = tierOf({ file: "src/index.ts", changes: [reExportChange("export { a, b } from './lib'\n", { after: "export { a } from './lib'\n" })] }, { policy: EMPTY_POLICY });
+  assert.equal(result.tier, "high");
+  assert.equal(result.why, "src/index.ts: re-exports removed");
+});
+
+test("tierOf: a new type-only re-export is high", () => {
+  const result = tierOf({ file: "src/index.ts", changes: [reExportChange("export { a } from './lib'\n", { after: "export { a } from './lib'\nexport type { B } from './lib'\n" })] }, { policy: EMPTY_POLICY });
+  assert.equal(result.tier, "high");
+});
+
+test("tierOf: a reordered re-export is mid", () => {
+  const result = tierOf({ file: "src/index.ts", changes: [reExportChange("export { a, b } from './lib'\n", { after: "export { b, a } from './lib'\n" })] }, { policy: EMPTY_POLICY });
   assert.equal(result.tier, "mid");
 });
 
