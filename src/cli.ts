@@ -369,7 +369,7 @@ async function rebase(cmd: Rebase): Promise<number> {
   const root = git(repo, ["rev-parse", "--show-toplevel"]);
   const project = parseProject(unsafeReadProject(baseCacheDir(state, base)));
   if (!project.ok) {
-    console.error(`sarhad: base ${baseShort} ${project.reason}; run 'sarhad start ${root}' again`);
+    console.error(`sarhad: base ${baseShort} ${project.reason}; commit or discard any uncommitted edits, then run 'sarhad start ${root}' again`);
     return 2;
   }
   // The folder the base's plugins ran in; a base from before project.json ran them in the folder given.
@@ -549,7 +549,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const root = git(repo, ["rev-parse", "--show-toplevel"]);
   const project = parseProject(unsafeReadProject(cacheDir));
   if (!project.ok) {
-    console.error(`sarhad: base ${shortBase} ${project.reason}; run 'sarhad start ${root}' again`);
+    console.error(`sarhad: base ${shortBase} ${project.reason}; commit or discard any uncommitted edits, then run 'sarhad start ${root}' again`);
     return 2;
   }
   // The folder start ran the plugins in: check runs them there too, so its API and paths match the base's.
