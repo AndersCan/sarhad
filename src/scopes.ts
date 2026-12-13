@@ -1,7 +1,7 @@
 // .scopes/<agent>.yaml:  <glob>: any | append | { edit: [names], add: bool }
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { isScalar, parse, parseDocument } from "yaml";
+import { isMap, isScalar, parse, parseDocument } from "yaml";
 import type { Change } from "./diff.ts";
 
 type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean };
@@ -42,6 +42,12 @@ export function readScopeFiles(repo: string): Record<string, string> {
 
 export type ParsedScopes = { ok: true; scopes: Scope[] } | { ok: false; message: string };
 
+const NULL_TAG = "tag:yaml.org,2002:null";
+
+function hasNullTag(node: unknown): boolean {
+  return typeof node === "object" && node !== null && "tag" in node && node.tag === NULL_TAG;
+}
+
 /** True when the YAML holds no value at all: blank, only comments, or only a `---` marker. A tag (`!!null`) or anchor (`&a`) is content. */
 function isEmptyDocument(text: string): boolean {
   const contents = parseDocument(text).contents;
@@ -61,7 +67,12 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
     try {
       // Only a document with no content reads as no rules; `null` or `~` is a bare scalar like any other.
       // A !!null tag on a mapping or sequence body parses as that body, so the tag must be checked on the document itself.
-      if (parseDocument(text).contents?.tag === "tag:yaml.org,2002:null") return { ok: false, message: `.scopes/${fileName}: "null" is not a mapping of globs` };
+      const contents = parseDocument(text).contents;
+      if (contents?.tag === NULL_TAG) return { ok: false, message: `.scopes/${fileName}: "null" is not a mapping of globs` };
+      // A !!null tag on a glob or on its rule reads as the rule itself, so it is refused like the document-level tag.
+      if (isMap(contents) && contents.items.some((pair) => hasNullTag(pair.key) || hasNullTag(pair.value))) {
+        return { ok: false, message: `.scopes/${fileName}: "null" is not a glob or a rule` };
+      }
       doc = (parse(text) ?? (isEmptyDocument(text) ? {} : null)) as Record<string, unknown>;
     } catch (error: unknown) {
       const reason = error instanceof Error ? error.message : String(error);
