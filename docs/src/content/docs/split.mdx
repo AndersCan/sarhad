@@ -85,7 +85,7 @@ Read every caller of a changed signature.
 
 ### review
 
-`review` splits the diff from the merge base (the commit where `--base` and HEAD diverged) to the working tree. With no `--base`, it uses HEAD. It makes one unit per hunk, named by the entities (top-level declarations) whose lines the hunk adds or removes. Context lines do not count. An entity moved to another file names the hunks in both files. A binary file, or one with no hunks such as a pure rename or a mode change, gets one unit that names the file instead. That unit is tiered `low` with a note saying what changed (binary file changed, renamed from `a.ts`, content unchanged, or mode changed), unless a `--tiers` glob names the path or an exported entity the file loses decides the tier.
+`review` splits the diff from the merge base (the commit where `--base` and HEAD diverged) to the working tree. With no `--base`, it uses HEAD. It makes one unit per hunk, named by the entities (top-level declarations) whose lines the hunk adds or removes. Context lines do not count. An entity moved to another file names the hunks in both files. A binary file, or one with no hunks such as a pure rename or a mode change, gets one unit that names the file instead. That unit is tiered `low` with a note saying what changed (binary file changed, new empty file, empty file deleted, renamed from `a.ts`, content unchanged, or mode changed), unless a `--tiers` glob names the path or an exported entity the file loses decides the tier.
 
 Each unit gets a tier:
 
