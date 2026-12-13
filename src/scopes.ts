@@ -50,7 +50,7 @@ function isEmptyDocument(text: string): boolean {
 
 export function parseScopes(files: Record<string, string>): ParsedScopes {
   const scopes: Scope[] = [];
-  // alpha.yaml beside alpha.yml would give one agent two scope files: which one wins would depend on the name (sarhad#94).
+  // alpha.yaml beside alpha.yml would give one agent two scope files: which one wins would depend on the name
   const fileOf = new Map<string, string>();
   for (const [fileName, text] of Object.entries(files)) {
     const agent = fileName.replace(/\.ya?ml$/, "");
@@ -65,16 +65,18 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       const reason = error instanceof Error ? error.message : String(error);
       return { ok: false, message: `.scopes/${fileName}: ${reason}` };
     }
-    // A file that parses to a bare scalar would otherwise read as no rules: every edit is CREEP with no hint why (sarhad#192).
-    // A !!timestamp parses to a Date, an object with no own keys: it too is a scalar and must be refused (sarhad#232).
-    // A !!binary parses to a Uint8Array whose indices would read as globs; it is a scalar too (sarhad#233).
+    /**
+     * A file that parses to a bare scalar would otherwise read as no rules: every edit is CREEP with no hint why.
+     * A !!timestamp parses to a Date, an object with no own keys: it too is a scalar and must be refused.
+     * A !!binary parses to a Uint8Array whose indices would read as globs; it is a scalar too.
+     */
     const isScalarDoc = doc === null || typeof doc !== "object" || doc instanceof Date || doc instanceof Uint8Array;
     if (isScalarDoc) {
       const shown = doc instanceof Date ? doc.toISOString().slice(0, 10) : doc instanceof Uint8Array ? Buffer.from(doc).toString("utf8") : String(doc);
       return { ok: false, message: `.scopes/${fileName}: "${shown}" is not a mapping of globs` };
     }
     // A top-level list read its indices as globs: `- src/**: any` gave glob "0" with no rights, so every edit was CREEP with no hint why.
-    /** A !!omap parses to a Map, not an array: refuse it as a list too (sarhad#242). */
+    /** A !!omap parses to a Map, not an array: refuse it as a list too */
     if (Array.isArray(doc) || doc instanceof Map) return { ok: false, message: `.scopes/${fileName}: a list is not a mapping of globs` };
     for (const [glob, value] of Object.entries(doc)) {
       const options = (value && typeof value === "object" ? value : {}) as { edit?: string[] | string; add?: boolean };
@@ -86,18 +88,18 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
         return { ok: false, message: `scope "${glob}" in .scopes/${fileName}: "${value}" is not any, append or a mapping` };
       }
       // A list such as [a] has no edit or add keys, so it read as no rights and every edit under it was CREEP with no hint why.
-      // A !!omap value parses to a Map with no edit or add keys: refuse it like a list (sarhad#242).
+      // A !!omap value parses to a Map with no edit or add keys: refuse it like a list
       if (Array.isArray(value) || value instanceof Map) {
         return { ok: false, message: `scope "${glob}" in .scopes/${fileName}: a list is not any, append or a mapping with edit and add` };
       }
-      // An edit that is neither a name nor a list of names read as no rights, so every edit under it was CREEP with no hint why (sarhad#226).
+      // An edit that is neither a name nor a list of names read as no rights, so every edit under it was CREEP with no hint why
       const rawEdit: unknown = options.edit;
       const isNameList = Array.isArray(rawEdit) && rawEdit.every((name) => typeof name === "string");
       const isEditValue = rawEdit == null || typeof rawEdit === "string" || isNameList;
       if (!isEditValue) {
         return { ok: false, message: `scope "${glob}" in .scopes/${fileName}: edit must be a name or a list of names` };
       }
-      // A scalar edit is one name; as a string, includes() would match by substring (sarhad#151).
+      // A scalar edit is one name; as a string, includes() would match by substring
       const edit = typeof options.edit === "string" ? [options.edit] : options.edit ?? [];
       scopes.push({ agent, glob, re: compiled.re,
         rule: { edit, add: !!options.add, any: value === "any", append: value === "append" } });
@@ -139,7 +141,7 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
   const created = (r: Rule) => c.fileCreated && r.add;
 
   if (c.type === "moved") {
-    // A move inside one agent's scope is that agent's own rename (sarhad#110): the scope must allow the old and the new name.
+    // A move inside one agent's scope is that agent's own rename: the scope must allow the old and the new name.
     const oldFile = c.oldFile ?? c.file;
     const oldTop = (c.oldPath ?? c.path).split("::")[0];
     for (const scope of scopes) {
