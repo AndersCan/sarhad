@@ -71,7 +71,7 @@ options:
   --version    print the version and exit
 
 <repo> is a path inside a git repository with at least one commit.
-Default: the current directory. Scopes are read from <repo>/.scopes/*.yaml.
+Default: the current directory. Scopes are read from the root .scopes/*.yaml.
 
 exit status:
   0  done, or check found no CREEP and no new compiler errors, or scopes
