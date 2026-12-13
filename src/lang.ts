@@ -40,8 +40,9 @@ function queryText(name: string): string {
 /** The query files by name, in any order. */
 export type QueryFiles = () => { name: string; text: string }[];
 
-export function unsafeReadQueryFiles(): { name: string; text: string }[] {
-  return readdirSync(QUERY_DIR).map((name) => ({ name, text: readFileSync(new URL(name, QUERY_DIR), "utf8") }));
+/** Each file's bytes as latin1 text, so invalid UTF-8 keeps its distinct bytes for the digest. */
+export function unsafeReadQueryFiles(dir: URL = QUERY_DIR): { name: string; text: string }[] {
+  return readdirSync(dir).map((name) => ({ name, text: readFileSync(new URL(name, dir)).toString("latin1") }));
 }
 
 /** Digest of every query file. A base snapshot cached under another revision holds entities this one would not produce. */
