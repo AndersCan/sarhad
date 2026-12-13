@@ -33,7 +33,7 @@ function findFile(dir: string, options: FindFileOptions): string | undefined {
   return undefined;
 }
 
-test("sarhad#220: check with a truncated plugin cache exits 2 with the unreadable message and the start-again hint", () => {
+test("check with a truncated plugin cache exits 2 with the unreadable message and the start-again hint", () => {
   const dir = mkdtempSync(join(tmpdir(), "sarhad-truncated-cache-"));
   dirs.push(dir);
   mkdirSync(join(dir, "src"));

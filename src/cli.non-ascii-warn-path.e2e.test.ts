@@ -24,7 +24,7 @@ function sarhad(options: SarhadOptions) {
 }
 
 test("the signature WARN names a non-ASCII mention file by its plain path", () => {
-  const root = mkdtempSync(join(tmpdir(), "sarhad-issue235-"));
+  const root = mkdtempSync(join(tmpdir(), "sarhad-non-ascii-warn-"));
   dirs.push(root);
   git(root, { args: ["init", "-q", "-b", "main"] });
   mkdirSync(join(root, "src"));

@@ -24,7 +24,7 @@ function sarhad(options: SarhadOptions) {
 }
 
 test("the unreadable project.json hint names commit or discard before start", () => {
-  const root = mkdtempSync(join(tmpdir(), "sarhad-issue240-"));
+  const root = mkdtempSync(join(tmpdir(), "sarhad-uncommitted-start-"));
   dirs.push(root);
   git(root, { args: ["init", "-q", "-b", "main"] });
   mkdirSync(join(root, "src"));

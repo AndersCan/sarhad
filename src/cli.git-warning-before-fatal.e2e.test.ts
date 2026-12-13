@@ -12,7 +12,7 @@ const dirs: string[] = [];
 after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
 
 test("a warning before git's fatal line is not what check reports", () => {
-  const root = mkdtempSync(join(tmpdir(), "sarhad-issue222-"));
+  const root = mkdtempSync(join(tmpdir(), "sarhad-git-warning-"));
   dirs.push(root);
   const bin = join(root, "bin");
   mkdirSync(bin);

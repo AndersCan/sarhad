@@ -22,7 +22,7 @@ function sarhad(options: SarhadOptions) {
 }
 
 test("start refuses an unreadable recorded base with one sarhad line, exit 2", () => {
-  const repo = mkdtempSync(join(tmpdir(), "sarhad-issue221-"));
+  const repo = mkdtempSync(join(tmpdir(), "sarhad-unreadable-base-"));
   dirs.push(repo);
   run("git", { args: ["init", "-q"], cwd: repo });
   writeFileSync(join(repo, "a.ts"), "export const a = 1\n");
