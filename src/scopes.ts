@@ -66,7 +66,12 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       return { ok: false, message: `.scopes/${fileName}: ${reason}` };
     }
     // A file that parses to a bare scalar would otherwise read as no rules: every edit is CREEP with no hint why (sarhad#192).
-    if (doc === null || typeof doc !== "object") return { ok: false, message: `.scopes/${fileName}: "${String(doc)}" is not a mapping of globs` };
+    // A !!timestamp parses to a Date, an object with no own keys: it too is a scalar and must be refused (sarhad#232).
+    const isScalarDoc = doc === null || typeof doc !== "object" || doc instanceof Date;
+    if (isScalarDoc) {
+      const shown = doc instanceof Date ? doc.toISOString().slice(0, 10) : String(doc);
+      return { ok: false, message: `.scopes/${fileName}: "${shown}" is not a mapping of globs` };
+    }
     // A top-level list read its indices as globs: `- src/**: any` gave glob "0" with no rights, so every edit was CREEP with no hint why.
     if (Array.isArray(doc)) return { ok: false, message: `.scopes/${fileName}: a list is not a mapping of globs` };
     for (const [glob, value] of Object.entries(doc)) {
