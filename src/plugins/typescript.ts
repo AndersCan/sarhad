@@ -42,14 +42,18 @@ export async function dtsApi(options: DtsFile): Promise<{ path: string; decl: st
   return api;
 }
 
+function isEmptyList(field: unknown): boolean {
+  return Array.isArray(field) && field.length === 0;
+}
+
 /** tsconfig.json text without comments or trailing commas; string contents are left alone. */
 function stripJsonc(text: string): string {
   return text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\/|,(?=\s*[}\]])/g, (token) => (token.startsWith('"') ? token : ""));
 }
 
 /**
- * The reference paths of a solution-style tsconfig: a non-empty `references` with no source of its own (`files: []`, or
- * neither `files` nor `include`). Undefined for any other tsconfig, or one that does not parse.
+ * The reference paths of a solution-style tsconfig: a non-empty `references` with no source of its own (`files: []` and
+ * no `include`, or an empty one). Undefined for any other tsconfig, or one that does not parse.
  */
 export function solutionReferences(text: string): string[] | undefined {
   let parsed: { files?: unknown; include?: unknown; references?: unknown };
@@ -60,7 +64,8 @@ export function solutionReferences(text: string): string[] | undefined {
   }
   const references = Array.isArray(parsed.references) ? parsed.references : [];
   const paths = references.flatMap((reference) => (typeof reference?.path === "string" ? [reference.path] : []));
-  const ownsNoFiles = (Array.isArray(parsed.files) && parsed.files.length === 0) || (parsed.files === undefined && parsed.include === undefined);
+  // With neither field tsc includes every source under the folder, so only an explicit empty list owns no files.
+  const ownsNoFiles = isEmptyList(parsed.files) && (parsed.include === undefined || isEmptyList(parsed.include));
   return paths.length > 0 && ownsNoFiles ? paths : undefined;
 }
 

@@ -29,6 +29,10 @@ test("a root tsconfig with its own sources or no references gets no WARN line", 
   const withSources = `{ "files": ["a.ts"], "references": [{ "path": "packages/core" }] }`;
   const noReferences = `{ "files": [] }`;
   const unparseable = `{ "files": [`;
+  const emptyFilesWithInclude = `{ "files": [], "include": ["src"], "references": [{ "path": "packages/core" }] }`;
+  const defaultInclude = `{ "references": [{ "path": "packages/core" }] }`;
+  assert.equal(solutionWarning({ dir, read: () => emptyFilesWithInclude }), undefined);
+  assert.equal(solutionWarning({ dir, read: () => defaultInclude }), undefined);
   assert.equal(solutionWarning({ dir, read: () => withSources }), undefined);
   assert.equal(solutionWarning({ dir, read: () => noReferences }), undefined);
   assert.equal(solutionWarning({ dir, read: () => unparseable }), undefined);
