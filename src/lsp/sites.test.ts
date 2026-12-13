@@ -75,6 +75,17 @@ function inDeclFile(options: DeclFileOptions) {
   return callerLines({ references, calls: [] }, { top: TOP, realPath: identity, texts, symbolFile: "src/decl.ts", spans: [{ start: 1, end: 1 }], positions: [options.position] });
 }
 
+test("callerLines: a call in a sibling declarator of the definition's statement is kept", async () => {
+  const text = "export const f = (n: number): number => n,\n  g = (): number => f(2);\n";
+  const texts = new Map([["src/decl.ts", text]]);
+  const uri = uriOf("src/decl.ts");
+  const declared = { uri, line: 0, character: text.indexOf("f =") };
+  const call = { uri, line: 1, character: "  g = (): number => ".length };
+  const sites = { references: [declared, call], calls: [] };
+  const options = { top: TOP, realPath: identity, texts, symbolFile: "src/decl.ts", spans: [{ start: 1, end: 1 }], positions: [{ line: 0, character: declared.character }] };
+  assert.deepEqual(await callerLines(sites, options), { ok: true, files: [{ file: "src/decl.ts", lines: [2] }] });
+});
+
 test("callerLines: a site right at the end of the definition's statement is kept", async () => {
   assert.deepEqual(await inDeclFile({ text: "function f() {}f();\n", characters: [15], position: { line: 0, character: 9 } }), {
     ok: true,
