@@ -70,7 +70,7 @@ function withScopeCost(units: Unit[]): Unit[] {
 }
 
 /** A mode's units, or why it cannot find them (callers: a `--symbol` that names nothing). */
-type Found = { ok: true; units: Unit[] } | { ok: false; message: string };
+type Found = { ok: true; units: Unit[]; warnings?: string[] } | { ok: false; message: string };
 
 interface UnitsForOptions {
   repo: string;
@@ -103,7 +103,7 @@ function connectServer(top: string): Promise<Session | undefined> {
 async function callersFound(command: SplitCommand, options: CallersFoundOptions): Promise<Found> {
   if (command.symbol === undefined) return { ok: false, message: "split callers needs --symbol <file>::<name>" };
   const found = await callerUnits(options.repo, { symbol: command.symbol, patterns: options.patterns, connect: connectServer });
-  return found.ok ? { ok: true, units: withScopeCost(found.units) } : found;
+  return found.ok ? { ok: true, units: withScopeCost(found.units), ...(found.warnings ? { warnings: found.warnings } : {}) } : found;
 }
 
 function isNever(value: never): never {
@@ -208,11 +208,11 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const kept = notChunkFileOf(repo, { out: command.out, tracked });
   async function found(patterns: RegExp[]): Promise<Found> {
     const all = await unitsFor(command, { repo, patterns, policy, base });
-    return all.ok ? { ok: true, units: all.units.filter((unit) => kept(unit.file)) } : all;
+    return all.ok ? { ok: true, units: all.units.filter((unit) => kept(unit.file)), warnings: all.warnings } : all;
   }
   const selected = await found(paths.patterns);
   if (!selected.ok) return { exit: 2, stderr: selected.message };
-  const { units } = selected;
+  const { units, warnings: foundWarnings = [] } = selected;
   async function foundWithoutPaths(): Promise<boolean> {
     const all = await found([]);
     return all.ok && all.units.length > 0;
@@ -225,7 +225,7 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   if (command.symbol) draft.symbol = symbolText(command.symbol);
   if (pathMatchedNone) draft.pathMatchedNone = pathMatchedNone;
   const measured = chunks.map((chunk) => measure(chunk, { result: draft }));
-  const result: SplitResult = { ...draft, chunks: measured, warnings: warningsOf(measured, { maxTokens: command.maxTokens }) };
+  const result: SplitResult = { ...draft, chunks: measured, warnings: [...foundWarnings, ...warningsOf(measured, { maxTokens: command.maxTokens })] };
   if (command.out !== undefined) {
     const clash = trackedWriteOf(result, { tracked: outTracked, out: command.out });
     if (clash) return { exit: 2, stderr: `--out ${command.out}: ${clash} is tracked by git; choose a folder without tracked chunk files` };

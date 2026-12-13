@@ -24,7 +24,9 @@ export interface CallerUnitsOptions {
   realPath?: (path: string) => string;
 }
 
-export type CallerUnits = { ok: true; units: Awaited<ReturnType<typeof fileCallerUnits>> } | { ok: false; message: string };
+export type CallerUnits =
+  | { ok: true; units: Awaited<ReturnType<typeof fileCallerUnits>>; warnings?: string[] }
+  | { ok: false; message: string };
 
 const TYPESCRIPT_FILE = /\.(?:ts|mts|cts|tsx)$/;
 const GLOB_CHARACTERS = /[*?]/;
@@ -60,8 +62,14 @@ export async function callerUnits(repo: string, options: CallerUnitsOptions): Pr
     positions.push(position);
   }
   const sources = new Map<string, string>([[symbol.file, text]]);
+  const warnings: string[] = [];
   for (const file of listed) {
-    if (file === symbol.file || !isSourceName(file)) continue;
+    if (file === symbol.file) continue;
+    if (isGlobSourceName(file)) {
+      warnings.push(`${file}: skipped, a file name with * or ? is not supported`);
+      continue;
+    }
+    if (!isSourceName(file)) continue;
     const path = join(top, file);
     if (!isFile(path)) continue;
     const sourceText = readText(path);
@@ -86,7 +94,7 @@ export async function callerUnits(repo: string, options: CallerUnitsOptions): Pr
     const perFile = await Promise.all(
       kept.map((entry) => fileCallerUnits(entry.file, { text: sources.get(entry.file) ?? "", lines: entry.lines })),
     );
-    return { ok: true, units: perFile.flat() };
+    return { ok: true, units: perFile.flat(), ...(warnings.length > 0 ? { warnings } : {}) };
   } finally {
     await session.close();
   }
@@ -104,6 +112,11 @@ function listedNames(output: string): string[] {
   const names = new Set(output.split("\u0000"));
   names.delete("");
   return [...names].sort();
+}
+
+/** A TypeScript file whose name holds * or ?: scope globs cannot name it, so it is skipped with a warning. */
+function isGlobSourceName(file: string): boolean {
+  return TYPESCRIPT_FILE.test(file) && GLOB_CHARACTERS.test(file) && !ignored(file);
 }
 
 function isSourceName(file: string): boolean {
