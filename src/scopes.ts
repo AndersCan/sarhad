@@ -1,7 +1,7 @@
 // .scopes/<agent>.yaml:  <glob>: any | append | { edit: [names], add: bool }
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { isMap, isScalar, parse, parseDocument } from "yaml";
+import { isAlias, isMap, isScalar, parse, parseDocument } from "yaml";
 import type { Change } from "./diff.ts";
 
 type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean };
@@ -67,10 +67,15 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
     try {
       // Only a document with no content reads as no rules; `null` or `~` is a bare scalar like any other.
       // A !!null tag on a mapping or sequence body parses as that body, so the tag must be checked on the document itself.
-      const contents = parseDocument(text).contents;
+      const document = parseDocument(text);
+      const contents = document.contents;
       if (contents?.tag === NULL_TAG) return { ok: false, message: `.scopes/${fileName}: "null" is not a mapping of globs` };
       // A !!null tag on a glob or on its rule reads as the rule itself, so it is refused like the document-level tag.
-      if (isMap(contents) && contents.items.some((pair) => hasNullTag(pair.key) || hasNullTag(pair.value))) {
+      // An alias (*n) to such a node carries no tag of its own, so it is resolved to its target first.
+      function targetOf(node: unknown): unknown {
+        return isAlias(node) ? node.resolve(document) : node;
+      }
+      if (isMap(contents) && contents.items.some((pair) => hasNullTag(targetOf(pair.key)) || hasNullTag(targetOf(pair.value)))) {
         return { ok: false, message: `.scopes/${fileName}: "null" is not a glob or a rule` };
       }
       doc = (parse(text) ?? (isEmptyDocument(text) ? {} : null)) as Record<string, unknown>;
