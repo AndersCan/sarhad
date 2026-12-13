@@ -42,6 +42,51 @@ export async function dtsApi(options: DtsFile): Promise<{ path: string; decl: st
   return api;
 }
 
+function isEmptyList(field: unknown): boolean {
+  return Array.isArray(field) && field.length === 0;
+}
+
+/** tsconfig.json text without comments or trailing commas; string contents are left alone. */
+function stripJsonc(text: string): string {
+  return text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\/|,(?=\s*[}\]])/g, (token) => (token.startsWith('"') ? token : ""));
+}
+
+/**
+ * The reference paths of a solution-style tsconfig: a non-empty `references` with no source of its own (`files: []` and
+ * no `include`, or an empty one). Undefined for any other tsconfig, or one that does not parse.
+ */
+export function solutionReferences(text: string): string[] | undefined {
+  let parsed: { files?: unknown; include?: unknown; references?: unknown };
+  try {
+    parsed = JSON.parse(stripJsonc(text));
+  } catch {
+    return undefined;
+  }
+  const references = Array.isArray(parsed.references) ? parsed.references : [];
+  const paths = references.flatMap((reference) => (typeof reference?.path === "string" ? [reference.path] : []));
+  // With neither field tsc includes every source under the folder, so only an explicit empty list owns no files.
+  const ownsNoFiles = isEmptyList(parsed.files) && (parsed.include === undefined || isEmptyList(parsed.include));
+  return paths.length > 0 && ownsNoFiles ? paths : undefined;
+}
+
+function unsafeReadText(file: string): string {
+  return readFileSync(file, "utf8");
+}
+
+interface SolutionWarningOptions {
+  dir: string;
+  read?: (file: string) => string;
+}
+
+/** The WARN line for a root tsconfig.json that is solution-style, or undefined. */
+export function solutionWarning(options: SolutionWarningOptions): string | undefined {
+  const { dir, read = unsafeReadText } = options;
+  const references = solutionReferences(read(join(dir, "tsconfig.json")));
+  if (!references) return undefined;
+  const listed = references.join(", ");
+  return `WARN tsconfig.json is solution-style; the referenced projects were not type-checked: ${listed}`;
+}
+
 interface ParseDiagsOptions {
   dir: string;
   stdout: string;
@@ -119,6 +164,8 @@ export const typescript: Plugin = {
   applies: (dir) => existsSync(join(dir, "tsconfig.json")),
   async snapshot(dir, work) {
     const t0 = Date.now();
+    const warning = solutionWarning({ dir });
+    if (warning) console.error(warning);
     const out = join(work, "dts");
     rmSync(out, { recursive: true, force: true });
     let run = tsc({ dir, out, extra: [] });
