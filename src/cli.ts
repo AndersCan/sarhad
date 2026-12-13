@@ -105,9 +105,9 @@ function preflight(input: string): string {
   const inside = spawnSync("git", ["-C", abs, "rev-parse", "--is-inside-work-tree"], { encoding: "utf8" });
   if (inside.error) throw new Error(`git: ${inside.error.message}`);
   if (inside.status !== 0) {
-    // Only git's "not a repository" message names the folder, on whichever line it comes; any other git failure shows git's own first line.
+    // Only git's "not a repository" message names the folder, on whichever line it comes; any other git failure shows git's own fatal line, past any warning before it.
     if (/^fatal: not a git repository \(or any /m.test(inside.stderr)) throw new Error(`${abs} is not inside a git repository`);
-    const firstLine = inside.stderr.split("\n")[0];
+    const firstLine = inside.stderr.split("\n").find((line) => line.startsWith("fatal: ")) ?? inside.stderr.split("\n")[0];
     const detail = firstLine || (inside.signal ? `killed by ${inside.signal}` : `exit ${inside.status}`);
     throw new Error(`git: ${detail}`);
   }
