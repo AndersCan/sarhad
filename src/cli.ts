@@ -11,7 +11,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fileChanges, git, SNAPSHOT_MESSAGE, snapshotCommit, stateDir } from "./git.ts";
+import { fileChanges, git, gitFields, SNAPSHOT_MESSAGE, snapshotCommit, stateDir } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
 import { sameApi } from "./api-order.ts";
@@ -105,9 +105,9 @@ function preflight(input: string): string {
   const inside = spawnSync("git", ["-C", abs, "rev-parse", "--is-inside-work-tree"], { encoding: "utf8" });
   if (inside.error) throw new Error(`git: ${inside.error.message}`);
   if (inside.status !== 0) {
-    // Only git's "not a repository" message names the folder, on whichever line it comes; any other git failure shows git's own first line.
+    // Only git's "not a repository" message names the folder, on whichever line it comes; any other git failure shows git's own fatal line, past any warning before it.
     if (/^fatal: not a git repository \(or any /m.test(inside.stderr)) throw new Error(`${abs} is not inside a git repository`);
-    const firstLine = inside.stderr.split("\n")[0];
+    const firstLine = inside.stderr.split("\n").find((line) => line.startsWith("fatal: ")) ?? inside.stderr.split("\n")[0];
     const detail = firstLine || (inside.signal ? `killed by ${inside.signal}` : `exit ${inside.status}`);
     throw new Error(`git: ${detail}`);
   }
@@ -234,7 +234,7 @@ async function start(input: string): Promise<number> {
     } catch {
       // Pruned or missing: HEAD cannot be compared, so refuse only while edits are pending; a clean tree hides none.
       if (base !== git(repo, ["rev-parse", "HEAD"])) {
-        console.error(`recorded base ${previousShort} cannot be read; commit or discard the changes, then delete ${baseFile} and run 'sarhad start ${repo}' again`);
+        console.error(`sarhad: recorded base ${previousShort} cannot be read; commit or discard the changes, then delete ${baseFile} and run 'sarhad start ${repo}' again`);
         return 2;
       }
       previousHead = "";
@@ -369,7 +369,7 @@ async function rebase(cmd: Rebase): Promise<number> {
   const root = git(repo, ["rev-parse", "--show-toplevel"]);
   const project = parseProject(unsafeReadProject(baseCacheDir(state, base)));
   if (!project.ok) {
-    console.error(`sarhad: base ${baseShort} ${project.reason}; run 'sarhad start ${root}' again`);
+    console.error(`sarhad: base ${baseShort} ${project.reason}; commit or discard any uncommitted edits, then run 'sarhad start ${root}' again`);
     return 2;
   }
   // The folder the base's plugins ran in; a base from before project.json ran them in the folder given.
@@ -485,7 +485,7 @@ async function signatureHints(options: SignatureHintsOptions): Promise<string[]>
   const candidates = changedSignatures.map((row): HintCandidate => {
     let hits: string[] = [];
     // Run from the root, so every file is searched and every path is root-relative, whatever folder sarhad was given.
-    try { hits = git(top, ["grep", "-l", "-w", "--untracked", "-F", row.top]).split("\n").filter(Boolean); } catch { /* none */ }
+    try { hits = gitFields(top, { args: ["grep", "-z", "-l", "-w", "--untracked", "-F", row.top], input: "" }).filter(Boolean); } catch { /* none */ }
     const outside = hits.filter((hit) => hit !== row.file && !hit.startsWith(".scopes/") && !inAnyScope(hit, scopes));
     const narrowable = options.narrow && row.type !== "deleted" ? outside.filter((hit) => SCRIPT.test(hit)) : [];
     return { row, outside, narrowable };
@@ -549,7 +549,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const root = git(repo, ["rev-parse", "--show-toplevel"]);
   const project = parseProject(unsafeReadProject(cacheDir));
   if (!project.ok) {
-    console.error(`sarhad: base ${shortBase} ${project.reason}; run 'sarhad start ${root}' again`);
+    console.error(`sarhad: base ${shortBase} ${project.reason}; commit or discard any uncommitted edits, then run 'sarhad start ${root}' again`);
     return 2;
   }
   // The folder start ran the plugins in: check runs them there too, so its API and paths match the base's.
@@ -575,7 +575,17 @@ async function check(input: string, asJson: boolean): Promise<number> {
   // Plugins: base from the cache written at start; a worktree only if it is missing.
   const folder = join(root, prefix);
   const plugins = PLUGINS.filter((p) => p.applies(folder));
-  const cached = plugins.map((p) => existsSync(cacheFile(cacheDir, p)) ? JSON.parse(readFileSync(cacheFile(cacheDir, p), "utf8")) as Snapshot : null);
+  let cached: (Snapshot | undefined)[];
+  try {
+    cached = plugins.map((p) => {
+      if (!existsSync(cacheFile(cacheDir, p))) return undefined;
+      const snap: Snapshot = JSON.parse(readFileSync(cacheFile(cacheDir, p), "utf8"));
+      return snap;
+    });
+  } catch {
+    console.error(`sarhad: base ${shortBase} has an unreadable plugin cache; run 'sarhad start ${root}' again`);
+    return 2;
+  }
   const missing = plugins.filter((_, i) => !cached[i]);
   const baseSnaps: Snapshot[] = [];
   // The cache is already repo-root relative.
