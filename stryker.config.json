@@ -1,0 +1,4 @@
+{
+  "incrementalFile": "reports/stryker-incremental.json",
+  "htmlReporter": { "fileName": "reports/mutation/mutation.html" }
+}
