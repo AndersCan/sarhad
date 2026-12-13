@@ -16,8 +16,8 @@
   names another version is refused with exit 2: run `sarhad start` again.
 - A scope file that parses to a bare scalar, such as `42`, is refused with
   `"42" is not a mapping of globs`. It used to read as a file with no rules.
-  A file holding only `null` or `~` is refused the same way; only a blank or
-  comment-only file still reads as no rules.
+  A file holding only `null`, `~` or a tagged `!!null` is refused the same way;
+  only a blank or comment-only file still reads as no rules.
 - `start` exits 2 and records nothing while the `.scopes` files do not read
   (YAML that does not parse, a glob it refuses, two files for one agent, an
   unreadable entry). It used to print `WARN scopes not checked`, record the
