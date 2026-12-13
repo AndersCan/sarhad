@@ -100,7 +100,7 @@ On the two largest repositories the swarm fences, `start` and each `check` take 
 | justus c1c84faa | 1357 / 722 | 2.0 s (tsc 1818 ms) | 1.6 s (tsc 1429–1531 ms) | 1.6–2.5 s (tsc 1374–2318 ms) |
 | mantaq 8e78ad9 | 940 / 714 | 1.5 s (tsc 1426 ms) | 1.5 s (tsc 1338–1371 ms) | 1.5–1.7 s (tsc 1371–1569 ms) |
 
-10 CPUs, sarhad 0.5.1, 2026-12-11, dependencies installed (`pnpm install --frozen-lockfile`). A single value is one run. A range in parentheses covers three runs, from its lowest to its highest value. The edits were one appended comment line in `apps/backend/src/adapters/address-log.ts` (justus) and `apps/docs/playwright.config.ts` (mantaq), reverted after each run.
+10 CPUs, sarhad 0.5.1, 2026-12-11, dependencies installed (`pnpm install --frozen-lockfile`). A single value is one run. A range, in the table or in the text and with or without parentheses, covers three runs, from its lowest to its highest value. The edits were one appended comment line in `apps/backend/src/adapters/address-log.ts` (justus) and `apps/docs/playwright.config.ts` (mantaq), reverted after each run.
 
 justus c1c84faa still reports 3146 base errors with dependencies installed (mostly TS2835, relative imports without extensions under `node16` resolution). Its times above were measured on that base. mantaq 8e78ad9 reports 95.
 
