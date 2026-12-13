@@ -3,4 +3,4 @@ dist/
 grammars/
 .stryker/
 .stryker-tmp/
-reports/
+/reports/
