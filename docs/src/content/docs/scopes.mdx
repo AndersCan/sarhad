@@ -27,7 +27,7 @@ Each agent gets one file, `.scopes/<agent>.yaml`. Every path the file does not n
 
 ### The four forms
 
-Each entry is a glob and one of four forms. `edit` lists the top-level entities the agent may change, members included. `add: true` lets it add new ones. `append` allows additions only. `any` allows everything under the glob.
+Each entry is a glob and one of four forms. `edit` lists the top-level entities the agent may change, members included. `add: true` lets it add new ones. `append` allows additions only. `any` allows everything under the glob. A glob with no value grants nothing.
 
 Files an agent creates under an `add` or `any` scope belong to that agent.
 
