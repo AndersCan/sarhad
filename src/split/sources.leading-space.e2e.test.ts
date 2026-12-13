@@ -21,7 +21,7 @@ function git(options: GitOptions): void {
 }
 
 test("split implement keeps a tracked file whose name starts with a space", () => {
-  const dir = mkdtempSync(join(tmpdir(), "split-impl-225-"));
+  const dir = mkdtempSync(join(tmpdir(), "split-impl-leading-space-"));
   try {
     git({ cwd: dir, args: ["init", "-q", "-b", "main"] });
     writeFileSync(join(dir, " a.ts"), "export const a = 1;\n");
