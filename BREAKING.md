@@ -65,10 +65,13 @@
   `releases publish from main only`. A manual run from a branch used to publish
   a release. Dispatch it from `main`, after the change merges.
 - Two scope files naming one agent, such as `.scopes/alpha.yaml` beside
-  `.scopes/alpha.yml`, are refused: `scopes` and `check` exit 2 with
-  `both name agent alpha; keep one file per agent`. They used to be read as
-  one agent's scopes with the duplicate silent. Delete one of the two files,
-  commit, and run `sarhad start` again.
+  `.scopes/alpha.yml`, are refused with
+  `both name agent alpha; keep one file per agent`. `scopes` exits 2 for it.
+  `check` exits 2 too when the duplicate exists at `start`, because `start`
+  records the scopes. A duplicate added after `start` is not in that record, so
+  `check` reports `result: clean` and exits 0; only `scopes` reports it. They
+  used to be read as one agent's scopes with the duplicate silent. Delete one of
+  the two files, commit, and run `sarhad start` again.
 
 ## 0.4.0
 
