@@ -43,17 +43,17 @@ export function chunkScope(chunk: Chunk, options: { chunks: Chunk[] }): Record<s
   const index = scopeIndexOf(options.chunks);
   const scope: Record<string, ScopeRule> = {};
   for (const file of new Set(chunk.units.map((unit) => unit.file))) {
-    // A name holding * or ? would read back as a glob that claims other files, so it gets no key.
-    if (/[*?]/.test(file)) continue;
+    // A name holding * or ? would read back as a glob that claims other files, so it may not hold a whole-file `any`.
+    const starred = /[*?]/.test(file);
     const entry = index.get(file);
     const onlyThisChunk = entry !== undefined && entry.owners.size === 1 && entry.owners.has(chunk.id);
     if (!entry || onlyThisChunk) {
-      scope[file] = "any";
+      if (!starred) scope[file] = "any";
       continue;
     }
     const first = entry.first === chunk.id;
     if (!entry.named) {
-      if (first) scope[file] = "any";
+      if (first && !starred) scope[file] = "any";
       continue;
     }
     const edit = [...(entry.edits.get(chunk.id) ?? [])];
