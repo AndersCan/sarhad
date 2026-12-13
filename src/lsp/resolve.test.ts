@@ -206,3 +206,11 @@ test("namesOtherSymbol: a file already opened on the session is not opened again
   const opens = fake.calls.filter((call) => call.method === "textDocument/didOpen");
   assert.equal(opens.length, 1);
 });
+
+test("namesOtherSymbol: a string-key use is kept when the same file's identifier resolves outside", async () => {
+  const text = "import * as a from \"./a.ts\";\nimport { parse } from \"./other.ts\";\nexport const total = parse(\"y\") + a[\"parse\"](\"x\");\n";
+  const outside = { uri: pathToFileURL("/repo/src/other.ts").href, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } } };
+  const fake = fakeSession({ answers: [outside, outside] });
+  const result = await namesOtherSymbol({ session: fake.session, file: OTHER_FILE, text, name: "parse", declaration, realPath: samePath, opened: new Set<string>() });
+  assert.equal(result, false);
+});

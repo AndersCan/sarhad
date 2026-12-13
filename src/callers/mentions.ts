@@ -42,6 +42,15 @@ interface MentionedOutsideCommentsOptions {
  * false when it occurs only in comments; undefined when no grammar covers `file`.
  */
 export async function mentionedOutsideComments(file: string, options: MentionedOutsideCommentsOptions): Promise<boolean | undefined> {
+  const count = await mentionCountOutsideComments(file, options);
+  return count === undefined ? undefined : count > 0;
+}
+
+/**
+ * How many whole-word occurrences of `name` remain in `text` once every comment is removed: identifier leaves plus
+ * any occurrence inside a string or other non-identifier leaf; undefined when no grammar covers `file`.
+ */
+export async function mentionCountOutsideComments(file: string, options: MentionedOutsideCommentsOptions): Promise<number | undefined> {
   const tree = await syntaxTree(file, { text: options.text });
   if (!tree) return undefined;
   const comments: Node[] = [];
@@ -53,7 +62,7 @@ export async function mentionedOutsideComments(file: string, options: MentionedO
     next = comment.endIndex;
   }
   code += options.text.slice(next);
-  return wholeWordIndexes(code, { name: options.name }).length > 0;
+  return wholeWordIndexes(code, { name: options.name }).length;
 }
 
 interface CollectCommentsOptions {
