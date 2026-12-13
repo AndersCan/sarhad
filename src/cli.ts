@@ -11,7 +11,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fileChanges, git, SNAPSHOT_MESSAGE, snapshotCommit, stateDir } from "./git.ts";
+import { fileChanges, git, gitFields, SNAPSHOT_MESSAGE, snapshotCommit, stateDir } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
 import { sameApi } from "./api-order.ts";
@@ -485,7 +485,7 @@ async function signatureHints(options: SignatureHintsOptions): Promise<string[]>
   const candidates = changedSignatures.map((row): HintCandidate => {
     let hits: string[] = [];
     // Run from the root, so every file is searched and every path is root-relative, whatever folder sarhad was given.
-    try { hits = git(top, ["grep", "-l", "-w", "--untracked", "-F", row.top]).split("\n").filter(Boolean); } catch { /* none */ }
+    try { hits = gitFields(top, { args: ["grep", "-z", "-l", "-w", "--untracked", "-F", row.top], input: "" }).filter(Boolean); } catch { /* none */ }
     const outside = hits.filter((hit) => hit !== row.file && !hit.startsWith(".scopes/") && !inAnyScope(hit, scopes));
     const narrowable = options.narrow && row.type !== "deleted" ? outside.filter((hit) => SCRIPT.test(hit)) : [];
     return { row, outside, narrowable };
