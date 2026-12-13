@@ -83,7 +83,9 @@ const TS_SUPPRESSION = /@ts-ignore\b|@ts-expect-error\b|@ts-nocheck\b|\beslint-d
  */
 function tsExported(outer: Node, options: ExportedOptions): boolean {
   const { name, parent } = options;
-  if (parent !== undefined) return parent;
+  // A `#private` member or one with the `private` modifier is invisible outside its class.
+  const hidden = name.startsWith("#") || outer.children.some((child) => child.type === "accessibility_modifier" && child.text === "private");
+  if (parent !== undefined) return parent && !hidden;
   if (outer.type === "export_statement") return true;
   if (outer.type === "variable_declarator") {
     // `export declare const a, b` wraps the declarators in ambient_declaration, one level deeper.
