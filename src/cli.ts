@@ -74,6 +74,25 @@ function parseProject(text: string | undefined): RecordedProject {
   return { ok: true, prefix: recordedPrefix };
 }
 
+interface PluginPrefixOptions {
+  prefix: string; // the folder given, as `git rev-parse --show-prefix` prints it
+}
+
+/**
+ * The folder the plugins run in: the folder given, or else the nearest folder above it, up to the root, that a plugin
+ * applies to. A folder with no project config of its own (docs/) is still type-checked by the project around it.
+ */
+function pluginPrefix(root: string, options: PluginPrefixOptions): string {
+  let prefix = options.prefix;
+  for (;;) {
+    const folder = join(root, prefix);
+    if (PLUGINS.some((plugin) => plugin.applies(folder))) return prefix;
+    if (prefix === "") return options.prefix;
+    const parent = posix.dirname(prefix);
+    prefix = parent === "." ? "" : `${parent}/`;
+  }
+}
+
 /** A snapshot with its paths made repo-root relative: plugins report them relative to the folder they ran in. */
 interface RootRelativeOptions {
   prefix: string; // the folder the plugin ran in, as `git rev-parse --show-prefix` prints it
@@ -280,10 +299,13 @@ async function start(input: string): Promise<number> {
   const cacheDir = baseCacheDir(state, base);
   mkdirSync(cacheDir, { recursive: true });
   // The working tree is the base right now, so check it in place: no worktree, warm caches.
-  const plugins = PLUGINS.filter((p) => p.applies(repo));
-  const prefix = git(repo, ["rev-parse", "--show-prefix"]);
+  const root = git(repo, ["rev-parse", "--show-toplevel"]);
+  // A folder with no project config of its own is checked in the project around it; check and rebase read this prefix.
+  const prefix = pluginPrefix(root, { prefix: git(repo, ["rev-parse", "--show-prefix"]) });
+  const folder = join(root, prefix);
+  const plugins = PLUGINS.filter((p) => p.applies(folder));
   // One snapshot per plugin, in the order the plugins were given.
-  const snapshots = await snapshotAll(repo, plugins);
+  const snapshots = await snapshotAll(folder, plugins);
   for (const [index, plugin] of plugins.entries()) {
     const snapshot = snapshots[index];
     writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(rootRelative(snapshot, { prefix })));
@@ -373,7 +395,7 @@ async function rebase(cmd: Rebase): Promise<number> {
     return 2;
   }
   // The folder the base's plugins ran in; a base from before project.json ran them in the folder given.
-  const prefix = project.prefix ?? git(repo, ["rev-parse", "--show-prefix"]);
+  const prefix = pluginPrefix(root, { prefix: project.prefix ?? git(repo, ["rev-parse", "--show-prefix"]) });
   const recordedScopes = join(baseCacheDir(state, base), "scopes.json");
   if (!existsSync(recordedScopes)) {
     console.error(`sarhad: no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again`);
@@ -552,8 +574,11 @@ async function check(input: string, asJson: boolean): Promise<number> {
     console.error(`sarhad: base ${shortBase} ${project.reason}; commit or discard any uncommitted edits, then run 'sarhad start ${root}' again`);
     return 2;
   }
-  // The folder start ran the plugins in: check runs them there too, so its API and paths match the base's.
-  const prefix = project.prefix ?? git(repo, ["rev-parse", "--show-prefix"]);
+  /**
+   * The folder start ran the plugins in: check runs them there too, so its API and paths match the base's. A base
+   * recorded in a folder with no project config of its own runs them in the project around it, rebuilt from git.
+   */
+  const prefix = pluginPrefix(root, { prefix: project.prefix ?? git(repo, ["rev-parse", "--show-prefix"]) });
 
   const changes = await diffChanges(fileChanges(repo, base));
   const scopesFile = join(cacheDir, "scopes.json");
