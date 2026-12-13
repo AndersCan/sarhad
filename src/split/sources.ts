@@ -357,8 +357,8 @@ function noteUnit(file: string, note: string): Unit {
  */
 export async function implementUnits(repo: string, options: Selection): Promise<Unit[]> {
   const top = topOf(repo);
-  const listed = git(repo, ["ls-files", "-z", "--full-name", "--cached", "--others", "--exclude-standard", "--", ":/"]);
-  const tracked = uniqueNames(listed.split("\0").filter(Boolean)).sort();
+  const listed = gitFields(repo, { args: ["ls-files", "-z", "--full-name", "--cached", "--others", "--exclude-standard", "--", ":/"], input: "" });
+  const tracked = uniqueNames(listed.filter(Boolean)).sort();
   const files = tracked.filter((file) => !ignored(file) && (options.patterns.length > 0 ? selected(file, options) : supported.some((extension) => file.endsWith(extension))));
   const renamedFrom = new Map(fileChanges(repo, "HEAD").flatMap((change) => (change.oldFile ? [[change.file, change.oldFile] as const] : [])));
   const units: Unit[] = [];
