@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Change, ChangeType } from "../diff.ts";
+import type { Entity } from "../entities.ts";
 import { EMPTY_POLICY, parseTierPolicy, tierOf, type TierPolicy } from "./tiers.ts";
 
 function change(overrides: Partial<Change> & { type: ChangeType }): Change {
@@ -173,10 +174,57 @@ test("tierOf: an exported modified entity with a changed header is high", () => 
 test("tierOf: an exported deleted entity is high", () => {
   const result = tierOf({ file: "src/a.ts", changes: [change({ type: "deleted", exported: true })] }, { policy: EMPTY_POLICY });
   assert.equal(result.tier, "high");
+  assert.equal(result.why, "f: exported, deleted");
 });
 
-test("tierOf: an exported added entity is mid", () => {
-  const result = tierOf({ file: "src/a.ts", changes: [change({ type: "added", exported: true })] }, { policy: EMPTY_POLICY });
+test("tierOf: an exported added entity is high", () => {
+  const result = tierOf({ file: "src/a.ts", changes: [change({ type: "added", exported: true, path: "internalHelper", name: "internalHelper" })] }, { policy: EMPTY_POLICY });
+  assert.equal(result.tier, "high");
+  assert.equal(result.why, "internalHelper: exported, new");
+});
+
+test("tierOf: an exported modified entity names the declaration change in its reason", () => {
+  const result = tierOf({ file: "src/a.ts", changes: [change({ type: "modified", exported: true, headerChanged: true, path: "f" })] }, { policy: EMPTY_POLICY });
+  assert.equal(result.why, "f: exported, declaration changed");
+});
+
+test("tierOf: an unexported added entity is mid", () => {
+  const result = tierOf({ file: "src/a.ts", changes: [change({ type: "added", exported: false })] }, { policy: EMPTY_POLICY });
+  assert.equal(result.tier, "mid");
+});
+
+function topLevel(text: string): Entity {
+  return { path: "<top-level>", name: "<top-level>", kind: "module", parent: null, exported: false, text, startLine: 1, endLine: 1,
+    tokens: text, shape: text, header: "", suppressions: [] };
+}
+
+interface ReExportChangeOptions {
+  after: string;
+}
+
+function reExportChange(before: string | undefined, options: ReExportChangeOptions): Change {
+  return change({ file: "src/index.ts", path: "<top-level>", name: "<top-level>", top: "<top-level>", kind: "module", type: "modified",
+    before: before === undefined ? undefined : topLevel(before), after: topLevel(options.after) });
+}
+
+test("tierOf: a re-export that adds a name is high", () => {
+  const result = tierOf({ file: "src/index.ts", changes: [reExportChange("export { a } from './lib'\n", { after: "export { a, internalHelper } from './lib'\n" })] }, { policy: EMPTY_POLICY });
+  assert.equal(result.tier, "high");
+  assert.equal(result.why, "src/index.ts: re-exports added");
+});
+
+test("tierOf: a new export * from line is high", () => {
+  const result = tierOf({ file: "src/index.ts", changes: [reExportChange("export { a } from './lib'\n", { after: "export { a } from './lib'\nexport * from './extra'\n" })] }, { policy: EMPTY_POLICY });
+  assert.equal(result.tier, "high");
+});
+
+test("tierOf: a re-export that only drops a name is not high", () => {
+  const result = tierOf({ file: "src/index.ts", changes: [reExportChange("export { a, b } from './lib'\n", { after: "export { a } from './lib'\n" })] }, { policy: EMPTY_POLICY });
+  assert.equal(result.tier, "mid");
+});
+
+test("tierOf: an unchanged re-export in a changed top-level block is mid", () => {
+  const result = tierOf({ file: "src/index.ts", changes: [reExportChange("import x from 'y'\nexport { a } from './lib'\n", { after: "import z from 'y'\nexport { a } from './lib'\n" })] }, { policy: EMPTY_POLICY });
   assert.equal(result.tier, "mid");
 });
 

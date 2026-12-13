@@ -213,7 +213,7 @@ test("review: a renamed file with an unchanged exported entity is low, the entit
 
 test("review: a binary file that becomes text with code is mid, the code it gained is not a binary note", async () => {
   const repo = repoWith({ "a.ts": "\u0000\u0001\u0002" });
-  write(repo, { "a.ts": "export function added(): number {\n  return 1;\n}\n" });
+  write(repo, { "a.ts": "function added(): number {\n  return 1;\n}\n" });
   const units = await reviewUnits(repo, { patterns: [], policy: EMPTY_POLICY, base: "HEAD" });
   assert.deepEqual(units.map((unit) => ({ tier: unit.tier, why: unit.why })), [{ tier: "mid", why: "code changed" }]);
 });
