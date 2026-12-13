@@ -74,7 +74,8 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       return { ok: false, message: `.scopes/${fileName}: "${shown}" is not a mapping of globs` };
     }
     // A top-level list read its indices as globs: `- src/**: any` gave glob "0" with no rights, so every edit was CREEP with no hint why.
-    if (Array.isArray(doc)) return { ok: false, message: `.scopes/${fileName}: a list is not a mapping of globs` };
+    /** A !!omap parses to a Map, not an array: refuse it as a list too (sarhad#242). */
+    if (Array.isArray(doc) || doc instanceof Map) return { ok: false, message: `.scopes/${fileName}: a list is not a mapping of globs` };
     for (const [glob, value] of Object.entries(doc)) {
       const options = (value && typeof value === "object" ? value : {}) as { edit?: string[] | string; add?: boolean };
       const compiled = globRe({ glob, fileName });
@@ -85,7 +86,8 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
         return { ok: false, message: `scope "${glob}" in .scopes/${fileName}: "${value}" is not any, append or a mapping` };
       }
       // A list such as [a] has no edit or add keys, so it read as no rights and every edit under it was CREEP with no hint why.
-      if (Array.isArray(value)) {
+      // A !!omap value parses to a Map with no edit or add keys: refuse it like a list (sarhad#242).
+      if (Array.isArray(value) || value instanceof Map) {
         return { ok: false, message: `scope "${glob}" in .scopes/${fileName}: a list is not any, append or a mapping with edit and add` };
       }
       // An edit that is neither a name nor a list of names read as no rights, so every edit under it was CREEP with no hint why (sarhad#226).
