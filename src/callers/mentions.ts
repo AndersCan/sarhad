@@ -58,7 +58,8 @@ export async function mentionCountOutsideComments(file: string, options: Mention
   let code = "";
   let next = 0;
   for (const comment of comments) {
-    code += options.text.slice(next, comment.startIndex);
+    const before = options.text.slice(next, comment.startIndex);
+    code += `${before} `;
     next = comment.endIndex;
   }
   code += options.text.slice(next);
