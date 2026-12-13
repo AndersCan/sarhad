@@ -134,8 +134,8 @@ interface DefinitionRangesOptions {
 }
 
 /**
- * The character ranges of the top-level statements that hold a definition's name, narrowed to the variable declarator
- * that holds it when there is one, so a sibling declarator in the same statement stays a caller.
+ * The character ranges of the top-level statements that hold a definition's name. A statement that declares several
+ * variables keeps its sibling declarators out of the definition, so a call inside one of them stays a caller.
  */
 function definitionRanges(root: SyntaxNode, options: DefinitionRangesOptions): { start: number; end: number }[] {
   const ranges: { start: number; end: number }[] = [];
@@ -144,21 +144,38 @@ function definitionRanges(root: SyntaxNode, options: DefinitionRangesOptions): {
     if (offset === undefined) continue;
     for (const child of root.children) {
       const holds = child !== null && child.startIndex <= offset && offset < child.endIndex;
-      if (holds) ranges.push(declaratorOrSelf(child, { offset }));
+      if (holds) ranges.push(...definitionSpans(child, { offset }));
     }
   }
   return ranges;
 }
 
-/** The nearest variable declarator within `statement` that holds `offset`, or `statement` when there is none. */
-function declaratorOrSelf(statement: SyntaxNode, options: OffsetOptions): { start: number; end: number } {
-  const whole = { start: statement.startIndex, end: statement.endIndex };
-  let node = statement.descendantForIndex(options.offset);
-  while (node !== null && node.id !== statement.id) {
-    if (node.type === "variable_declarator") return { start: node.startIndex, end: node.endIndex };
-    node = node.parent;
+/**
+ * The ranges of `statement` that belong to the definition at `offset`: the whole statement, minus the other
+ * declarators of the declaration that holds the name.
+ */
+function definitionSpans(statement: SyntaxNode, options: OffsetOptions): { start: number; end: number }[] {
+  const whole = [{ start: statement.startIndex, end: statement.endIndex }];
+  const holder = declaratorAt(statement, options);
+  if (holder === undefined || holder.parent === null) return whole;
+  const siblings = holder.parent.children.filter((child) => child?.type === "variable_declarator" && child.id !== holder.id);
+  if (siblings.length === 0) return whole;
+  const spans: { start: number; end: number }[] = [];
+  let cursor = statement.startIndex;
+  for (const sibling of siblings) {
+    spans.push({ start: cursor, end: sibling.startIndex });
+    cursor = sibling.endIndex;
   }
-  return whole;
+  spans.push({ start: cursor, end: statement.endIndex });
+  return spans;
+}
+
+/** The variable declarator within `statement` that holds `offset`, if any. */
+function declaratorAt(statement: SyntaxNode, options: OffsetOptions): SyntaxNode | undefined {
+  for (let node = statement.descendantForIndex(options.offset); node !== null && node.id !== statement.id; node = node.parent) {
+    if (node.type === "variable_declarator") return node;
+  }
+  return undefined;
 }
 
 function sarhadLine(text: string, position: Position): number | undefined {
