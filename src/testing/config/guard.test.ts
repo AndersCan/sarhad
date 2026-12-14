@@ -1,6 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GUARDED, type GuardModules, guardUnitTestIO, isUnitTestFile } from "./guard.ts";
+import nodeChildProcess from "node:child_process";
+import nodeFs from "node:fs";
+import nodeFsPromises from "node:fs/promises";
+import {
+  GUARDED,
+  type GuardModules,
+  guardUnitTestIO,
+  isUnitTestFile,
+  unsafeModules,
+} from "./guard.ts";
 
 const UNIT = "src/widgets/parse.test.ts";
 const E2E = "src/widgets/parse.e2e.test.ts";
@@ -15,9 +24,9 @@ function fakeModules(): GuardModules {
 }
 
 // Calls a value pulled from a module object; fails the test if it is not a function.
-function invoke(fn: unknown): void {
-  if (typeof fn !== "function") assert.fail("expected a function");
-  fn();
+function invoke(target: unknown): void {
+  if (typeof target !== "function") assert.fail("expected a function");
+  target();
 }
 
 function countingSync(): { sync: () => void; calls: () => number } {
@@ -79,12 +88,21 @@ test("guardUnitTestIO does nothing for undefined or non-test paths", () => {
 });
 
 test("GUARDED lists the write and spawn functions the guard must cover", () => {
-  const fs: readonly string[] = GUARDED.fs;
-  const fsPromises: readonly string[] = GUARDED.fsPromises;
-  const childProcess: readonly string[] = GUARDED.childProcess;
-  for (const name of ["mkdtempSync", "writeFileSync", "mkdirSync", "rmSync"]) assert.ok(fs.includes(name), name);
-  for (const name of ["mkdtemp", "writeFile"]) assert.ok(fsPromises.includes(name), name);
-  for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
-    assert.ok(childProcess.includes(name), name);
+  const fsNames: readonly string[] = GUARDED.fs;
+  const fsPromiseNames: readonly string[] = GUARDED.fsPromises;
+  const childNames: readonly string[] = GUARDED.childProcess;
+  for (const name of ["mkdtempSync", "writeFileSync", "mkdirSync", "rmSync", "createWriteStream", "truncateSync", "linkSync"]) {
+    assert.ok(fsNames.includes(name), name);
   }
+  for (const name of ["mkdtemp", "writeFile", "truncate", "link"]) assert.ok(fsPromiseNames.includes(name), name);
+  for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
+    assert.ok(childNames.includes(name), name);
+  }
+});
+
+test("unsafeModules returns the real default module objects without guarding them", () => {
+  const real = unsafeModules();
+  assert.strictEqual(real.fs, nodeFs);
+  assert.strictEqual(real.fsPromises, nodeFsPromises);
+  assert.strictEqual(real.childProcess, nodeChildProcess);
 });
