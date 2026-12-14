@@ -60,7 +60,7 @@ function guardTarget(file: string, target: GuardTarget): void {
   }
 }
 
-// Guards the unit test file's modules and syncs the ESM named exports, so a fake is never the real module.
+// Guards a unit test file's write and spawn functions, then syncs the ESM named exports so imports see the stubs.
 export function guardUnitTestIO(file: string | undefined, options: GuardOptions = {}): boolean {
   if (!isUnitTestFile(file)) return false;
   const modules = options.modules ?? unsafeModules();
