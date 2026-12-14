@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 
 const MARKER = "SARHAD_TEST_CONFIG_ROOT";
+// Captured at load time: isolate.ts must load before the guard preload (guard.setup.ts), which later replaces fs.rmSync; the exit cleanup must still remove the folder.
+const removeTree = rmSync;
 
 export interface IsolateOptions {
   makeRoot?: (prefix: string) => string;
@@ -28,7 +30,7 @@ export function unsafeMakeDir(path: string): void {
 
 // Real disk default: force removal keeps the exit handler quiet if a test already deleted files.
 export function unsafeRemoveRoot(path: string): void {
-  rmSync(path, { recursive: true, force: true });
+  removeTree(path, { recursive: true, force: true });
 }
 
 // Real process default: the folder must go away even when the run ends without a normal return.
