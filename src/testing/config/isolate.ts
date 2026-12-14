@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 
 const MARKER = "SARHAD_TEST_CONFIG_ROOT";
-// Captured at load time: the unit-test guard later replaces fs.rmSync, and the exit cleanup must still remove the folder.
+// Captured at load time: isolate.ts must load before the guard preload (guard.setup.ts), which later replaces fs.rmSync; the exit cleanup must still remove the folder.
 const removeTree = rmSync;
 
 export interface IsolateOptions {

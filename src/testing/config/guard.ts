@@ -3,6 +3,7 @@
  * of node:fs, node:fs/promises and node:child_process with stubs that throw, so a unit test that tries
  * fails loudly. End-to-end tests (*.e2e.test.ts) are left alone.
  */
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import childProcess from "node:child_process";
@@ -25,20 +26,23 @@ interface GuardTarget {
   exports: Record<string, unknown>;
 }
 
+// The write and spawn functions of the three modules that a unit test may not call.
 export const GUARDED = {
   fs: [
     "mkdtempSync", "mkdtemp", "writeFileSync", "writeFile", "appendFileSync", "appendFile",
     "mkdirSync", "mkdir", "rmSync", "rm", "unlinkSync", "unlink", "renameSync", "rename",
     "copyFileSync", "copyFile", "cpSync", "cp", "symlinkSync", "symlink",
+    "createWriteStream", "truncateSync", "truncate", "linkSync", "link",
   ],
   fsPromises: [
     "mkdtemp", "writeFile", "appendFile", "mkdir", "rm", "unlink", "rename", "copyFile", "cp", "symlink",
+    "truncate", "link",
   ],
   childProcess: ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"],
 } as const;
 
 // Only the unit test files named *.test.ts are guarded; e2e files and anything else are left alone.
-export function isUnitTestFile(path: string | undefined): boolean {
+export function isUnitTestFile(path: string | undefined): path is string {
   if (path === undefined) return false;
   return path.endsWith(".test.ts") && !path.endsWith(".e2e.test.ts");
 }
@@ -49,7 +53,7 @@ function guardTarget(file: string, target: GuardTarget): void {
     if (!(name in target.exports)) continue;
     const label = `${target.key}.${name}`;
     target.exports[name] = () => {
-      throw new Error(
+      assert.fail(
         `${label} called in unit test ${file}: unit tests write no files and spawn no processes; pass a fake, or rename the file *.e2e.test.ts`,
       );
     };
@@ -66,18 +70,14 @@ export function guardUnitTestIO(file: string | undefined, options: GuardOptions 
     { key: "fsPromises", names: GUARDED.fsPromises, exports: modules.fsPromises },
     { key: "childProcess", names: GUARDED.childProcess, exports: modules.childProcess },
   ];
-  for (const target of targets) guardTarget(String(file), target);
+  for (const target of targets) guardTarget(file, target);
   sync();
   return true;
 }
 
 // The real default (CommonJS) objects; replacing their functions is what named ESM imports see after a sync.
 export function unsafeModules(): GuardModules {
-  return {
-    fs: fs,
-    fsPromises: fsPromises,
-    childProcess: childProcess,
-  };
+  return { fs, fsPromises, childProcess };
 }
 
 // Copies the replaced CommonJS functions onto the ESM named exports of the builtins.
