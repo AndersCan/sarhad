@@ -1,0 +1,11 @@
+{
+  "scopes": {
+    "checkout": "src/checkout.ts:\n  edit: [checkout]",
+    "pricing": "src/price.ts:\n  edit: [total]\n  add: true",
+    "search": "src/search.ts:\n  edit: [search]"
+  },
+  "scopesOut": "result: clean",
+  "startOut": "tsc: base has 0 errors, 5 public declarations (120 ms)\nbase 42fbe4df2bc8 recorded for ~/shop; run 'sarhad check ~/shop' after the agents' edits",
+  "report": "src/app.ts\n  ~ main               body +1/-1         CREEP (no scope claims it)\nsrc/checkout.ts\n  ~ checkout           body +1/-1         \nsrc/price.ts\n  ~ total              body +2/-1         \n  + applyDiscount      new                \nsrc/search.ts\n  ~ search             body +2/-1         \ntsc: +0 errors  (120 ms)\nresult: 1 CREEP, 0 new errors",
+  "exit": 1
+}
