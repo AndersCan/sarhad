@@ -243,8 +243,7 @@ function addScopeLayers(options: LayerRecordOptions): LayerStep {
   } catch {
     // Unreadable scope files count as removed, so every recorded agent is refused.
   }
-  const tracked = git(repo, ["ls-files", "--full-name", "-z", "--", ":/"]).split("\0").filter(Boolean);
-  const outcome = addLayer(recorded, { current, changed, tracked });
+  const outcome = addLayer(recorded, { current, changed });
   const shortBase = base.slice(0, 12);
   if (!outcome.ok) {
     console.error(refusalLine(outcome.refused, { base: shortBase, repo }));

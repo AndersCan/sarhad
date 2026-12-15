@@ -158,7 +158,7 @@ scopes added to base 1a2b3c4d5e6f: a.b
 
 For example, start on a base whose `a.yaml` is `src/**: any`. Then an orchestrator adds `a.b.yaml` with `src/a.ts: any`, and `sarhad start <repo>` prints the line above and exits 0. The new agent widens nothing, since `src/**` already grants `src/a.ts`.
 
-If a layer would widen the record, `start` exits 2 and records nothing, naming each refused agent and the reason. Each reason is one of `removed since recorded`, `changed since recorded`, `matches changed file <file>`, `leaves <file> unclaimed`, `overlaps <agent> on <file or glob>`, `parent <agent> has no scope file`, `parent <agent> refused`, `reaches outside <parent>: <glob>`, `has an empty name part`, `nests deeper than 10 levels`, or `scopes do not read`.
+If a layer would widen the record, `start` exits 2 and records nothing, naming each refused agent and the reason. Each reason is one of `removed since recorded`, `changed since recorded`, `matches changed file <file>`, `leaves <file> unclaimed`, `overlaps <agent> on <glob>`, `parent <agent> has no scope file`, `parent <agent> refused`, `reaches outside <parent>: <glob>`, `has an empty name part`, `nests deeper than 10 levels`, or `scopes do not read`.
 
 ### Overlap after the fact
 

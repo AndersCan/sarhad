@@ -1,11 +1,8 @@
 // A scope layer joins a recorded base only when it widens nothing the base already grants.
 import { outsideGlobs } from "../grant/grant.ts";
-import { agentsOf, containersOf, isAncestorAgent, parentOf } from "../nest/names.ts";
-import { scopeFindings } from "../overlap.ts";
-import type { Finding } from "../overlap.ts";
+import { agentsOf, containersOf, isAncestorAgent, MAX_LEVELS, parentOf } from "../nest/names.ts";
 import { parseScopes, type Scope } from "../scopes.ts";
 
-const MAX_LEVELS = 10;
 
 export type Refusal = { agent: string; why: string };
 export type LayerOutcome = { ok: true; files: Record<string, string>; added: string[] } | { ok: false; refused: Refusal[] };
@@ -13,7 +10,6 @@ export type LayerOutcome = { ok: true; files: Record<string, string>; added: str
 interface LayerOptions {
   current: Record<string, string>;
   changed: string[];
-  tracked: string[];
 }
 
 interface RefusalLineOptions {
@@ -36,7 +32,6 @@ interface LayerContext {
   recordedAgents: Set<string>;
   recordedScopes: Scope[];
   changed: string[];
-  tracked: string[];
   orphans: Orphan[];
   refused: Set<string>;
 }
@@ -57,18 +52,9 @@ interface ByDepthThenNameOptions {
   right: string;
 }
 
-interface OverlapReasonOptions {
-  finding: Finding;
-  context: LayerContext;
-}
-
 interface ChildRefusalOptions {
   parent: string;
   context: LayerContext;
-}
-
-function agentOf(fileName: string): string {
-  return fileName.replace(/\.ya?ml$/, "");
 }
 
 function compareText(left: string, options: CompareTextOptions): number {
@@ -83,11 +69,6 @@ function byDepthThenName(left: string, options: ByDepthThenNameOptions): number 
   return compareText(left, { right: options.right });
 }
 
-function sameFiles(recorded: Record<string, string>, current: Record<string, string>): boolean {
-  const names = Object.keys(recorded);
-  return names.length === Object.keys(current).length && names.every((name) => recorded[name] === current[name]);
-}
-
 interface IsUnrelatedOptions {
   other: string;
 }
@@ -96,15 +77,6 @@ interface IsUnrelatedOptions {
 function isUnrelated(agent: string, options: IsUnrelatedOptions): boolean {
   const { other } = options;
   return !isAncestorAgent(other, { of: agent }) && !isAncestorAgent(agent, { of: other });
-}
-
-function overlapReason(agent: string, options: OverlapReasonOptions): string | undefined {
-  const { finding, context } = options;
-  const other = finding.agents.find((name) => name !== agent && context.recordedAgents.has(name) && isUnrelated(agent, { other: name }));
-  const involvesAgent = finding.agents.includes(agent);
-  const relevant = finding.file !== undefined && other !== undefined && involvesAgent;
-  if (!relevant) return undefined;
-  return `overlaps ${other} on ${finding.file}`;
 }
 
 /** The path segments before the first segment holding * or ?; a glob with none is literal, so all its segments. */
@@ -127,23 +99,17 @@ interface GlobsOverlapOptions {
   other: Scope;
 }
 
-/** Fails closed: two globs overlap unless neither literal prefix reaches the other and neither glob, as a path, matches the other. */
+/** Fails closed: two globs overlap unless their literal prefixes differ in some segment, where no path can match both. */
 function globsOverlap(own: Scope, options: GlobsOverlapOptions): boolean {
   const { other } = options;
   const ownPrefix = literalPrefix(own.glob);
   const otherPrefix = literalPrefix(other.glob);
-  if (isSegmentPrefix(ownPrefix, { of: otherPrefix }) || isSegmentPrefix(otherPrefix, { of: ownPrefix })) return true;
-  return own.re.test(other.glob) || other.re.test(own.glob);
+  return isSegmentPrefix(ownPrefix, { of: otherPrefix }) || isSegmentPrefix(otherPrefix, { of: ownPrefix });
 }
 
 function overlapWith(agent: string, context: LayerContext): string | undefined {
   const ownScopes = context.currentScopes.filter((scope) => scope.agent === agent);
-  const scopes = [...context.recordedScopes, ...ownScopes];
-  for (const finding of scopeFindings({ scopes, files: context.tracked })) {
-    const reason = overlapReason(agent, { finding, context });
-    if (reason !== undefined) return reason;
-  }
-  // Tracked files cannot show a future file under a glob no file matches yet, so the globs themselves are compared too.
+  // Globs are compared, not tracked files, so a file not created yet still counts.
   for (const own of ownScopes) {
     const recorded = context.recordedScopes.find((scope) => isUnrelated(own.agent, { other: scope.agent }) && globsOverlap(own, { other: scope }));
     if (recorded !== undefined) return `overlaps ${recorded.agent} on ${own.glob}`;
@@ -154,7 +120,7 @@ function overlapWith(agent: string, context: LayerContext): string | undefined {
 function topLevelRefusal(agent: string, context: LayerContext): string | undefined {
   // Every glob of the agent counts, granting or not: a glob with no value still claims its file's <top-level> changes.
   const own = context.currentScopes.filter((scope) => scope.agent === agent);
-  const sortedChanged = [...context.changed].sort((left, right) => compareText(left, { right }));
+  const sortedChanged = [...context.changed].sort();
   const file = sortedChanged.find((candidate) => own.some((scope) => scope.re.test(candidate)));
   if (file !== undefined) return `matches changed file ${file}`;
   return undefined;
@@ -174,7 +140,7 @@ function orphansOf(options: OrphansOfOptions): Orphan[] {
   const before = leafScopes(options.recordedScopes, { agents: options.recordedAgents });
   const after = leafScopes(options.currentScopes, { agents: options.currentAgents });
   const orphans: Orphan[] = [];
-  const sortedChanged = [...new Set(options.changed)].sort((left, right) => compareText(left, { right }));
+  const sortedChanged = [...new Set(options.changed)].sort();
   for (const file of sortedChanged) {
     const claimers: string[] = [];
     for (const scope of before) {
@@ -214,11 +180,10 @@ function refusalFor(agent: string, context: LayerContext): string | undefined {
 
 /** Decides whether the current scope files may be added as a layer to the recorded base. */
 export function addLayer(recorded: Record<string, string>, options: LayerOptions): LayerOutcome {
-  const { current, changed, tracked } = options;
-  if (sameFiles(recorded, current)) return { ok: true, files: recorded, added: [] };
+  const { current, changed } = options;
   const refused: Refusal[] = [];
   for (const fileName of Object.keys(recorded)) {
-    const agent = agentOf(fileName);
+    const agent = fileName.replace(/\.ya?ml$/, "");
     const text = current[fileName];
     if (text === undefined) refused.push({ agent, why: "removed since recorded" });
     else if (text !== recorded[fileName]) refused.push({ agent, why: "changed since recorded" });
@@ -239,7 +204,6 @@ export function addLayer(recorded: Record<string, string>, options: LayerOptions
       recordedAgents,
       recordedScopes: parsedRecorded.scopes,
       changed,
-      tracked,
       orphans: orphansOf({
         recordedAgents: [...recordedAgents],
         recordedScopes: parsedRecorded.scopes,
@@ -260,7 +224,7 @@ export function addLayer(recorded: Record<string, string>, options: LayerOptions
     const sortedRefused = refused.sort((left, right) => compareText(left.agent, { right: right.agent }));
     return { ok: false, refused: sortedRefused };
   }
-  const sortedAdded = [...newAgents].sort((left, right) => compareText(left, { right }));
+  const sortedAdded = [...newAgents].sort();
   return { ok: true, files: current, added: sortedAdded };
 }
 

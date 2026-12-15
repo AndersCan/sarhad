@@ -1,7 +1,7 @@
 // Agent names nest by dots: `a.b` is inside `a`. The name carries the tree; no file has to say so.
 import type { Finding } from "../overlap.ts";
 
-const MAX_LEVELS = 10;
+export const MAX_LEVELS = 10;
 
 /** One agent per scope file: the file name without its .yaml or .yml extension. */
 export function agentsOf(files: Record<string, string>): string[] {
