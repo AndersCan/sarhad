@@ -1,11 +1,15 @@
 {
   "name": "sarhad",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Post-swarm change report: entity-level diff of what parallel coding agents changed, checked against each agent's scope",
   "private": true,
   "type": "module",
-  "bin": { "sarhad": "dist/cli.js" },
-  "engines": { "node": ">=22.18" },
+  "bin": {
+    "sarhad": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "test": "test/acceptance.sh && node --import ./src/testing/config/isolate.setup.ts --import ./src/testing/config/guard.setup.ts --test src/*.test.ts src/split/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts src/testing/config/*.test.ts test/*.test.ts",
     "typecheck": "tsc -p .",
@@ -23,5 +27,9 @@
     "tree-sitter-typescript": "0.23.2",
     "@types/node": "24.19.4"
   },
-  "files": ["dist", "grammars", "queries"]
+  "files": [
+    "dist",
+    "grammars",
+    "queries"
+  ]
 }
