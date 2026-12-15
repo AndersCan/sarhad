@@ -16,6 +16,7 @@ export interface IsolateOptions {
   makeDir?: (path: string) => void;
   removeRoot?: (path: string) => void;
   onExit?: (cleanup: () => void) => void;
+  onSignal?: (signal: NodeJS.Signals, options: UnsafeOnSignalOptions) => void;
 }
 
 // Real disk default: a fresh temp folder, so each run gets its own config tree that is never the user's.
@@ -38,12 +39,28 @@ export function unsafeOnExit(cleanup: () => void): void {
   process.on("exit", cleanup);
 }
 
+export interface UnsafeOnSignalOptions {
+  cleanup: () => void;
+}
+
+// Real process default: a terminating signal runs the cleanup, then re-raises the signal so the exit status stays the conventional one.
+export function unsafeOnSignal(signal: NodeJS.Signals, options: UnsafeOnSignalOptions): void {
+  process.once(signal, () => endBySignal(signal, options));
+}
+
+// process.once has already removed the listener, so re-raising the signal takes the default action.
+function endBySignal(signal: NodeJS.Signals, options: UnsafeOnSignalOptions): void {
+  options.cleanup();
+  process.kill(process.pid, signal);
+}
+
 // Points config, cache and Claude config at a temp folder unless the marker is already set.
 export function isolateConfigDirs(env: NodeJS.ProcessEnv, options: IsolateOptions = {}): void {
   const makeRoot = options.makeRoot ?? unsafeMakeRoot;
   const makeDir = options.makeDir ?? unsafeMakeDir;
   const removeRoot = options.removeRoot ?? unsafeRemoveRoot;
   const onExit = options.onExit ?? unsafeOnExit;
+  const onSignal = options.onSignal ?? unsafeOnSignal;
 
   if (env[MARKER] !== undefined) return;
   const root = makeRoot("sarhad-test-config-");
@@ -54,4 +71,5 @@ export function isolateConfigDirs(env: NodeJS.ProcessEnv, options: IsolateOption
   env.CLAUDE_CONFIG_DIR = join(root, "claude");
   delete env.ZAMBIL_REPO;
   onExit(() => removeRoot(root));
+  for (const signal of ["SIGTERM", "SIGINT"] as const) onSignal(signal, { cleanup: () => removeRoot(root) });
 }
