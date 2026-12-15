@@ -65,7 +65,7 @@ export function nestFindings(options: GrantOptions): Finding[] {
   const findings = nameFindings(options.agents);
   for (const child of options.agents) {
     const parent = parentOf(child);
-    if (parent === undefined || !options.agents.includes(parent)) continue;
+    if (parent === undefined) continue;
     for (const glob of outsideGlobs(child, options)) {
       findings.push({ level: "ERROR", agents: [child, parent], message: `${child} reaches outside ${parent}: ${glob}` });
     }
