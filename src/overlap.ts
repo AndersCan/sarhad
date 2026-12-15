@@ -1,5 +1,6 @@
 // Static scope check, before any agent runs: two agents who may change the same thing is a planning bug.
 import type { Scope } from "./scopes.ts";
+import { isAncestorAgent } from "./nest/names.ts";
 
 export type Finding = { level: "ERROR" | "WARN"; file?: string; glob?: string; agents: string[]; message: string };
 
@@ -78,6 +79,8 @@ function pairFindings(file: string, options: PairFindingsOptions): Finding[] {
   const findings: Finding[] = [];
   for (const [index, first] of allowed.entries()) {
     for (const second of allowed.slice(index + 1)) {
+      const nested = isAncestorAgent(first.agent, { of: second.agent }) || isAncestorAgent(second.agent, { of: first.agent });
+      if (nested) continue;
       const finding = pairFinding(file, { first, second });
       if (finding) findings.push(finding);
     }

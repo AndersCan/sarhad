@@ -63,6 +63,10 @@
   work tree, as from the root. An edit outside that folder used to be left out
   of the base by `start` and missed by `check`; now it is reported, and outside
   every scope it is CREEP, so `check` exits 1.
+- `start` on a base already recorded, with changed or removed scope files, now exits 2
+  and names each refused agent, as `sarhad: scopes would widen base <sha>: <agent> (<reason>); ...`.
+  It used to print the `WARN`, keep the first record and exit 0. Restore each recorded
+  scope file as it was recorded, then run `sarhad start` again.
 
 ## 0.5.0
 

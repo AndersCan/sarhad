@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { addedLine, addLayer, refusalLine } from "./layer.ts";
+import { claims, parseScopes } from "../scopes.ts";
+import type { Change } from "../diff.ts";
+
+const base = "1a2b3c4d5e6f";
+
+test("identical current files are ok with nothing added", () => {
+  const files = { "a.yaml": "src/**: any\n" };
+  assert.deepEqual(addLayer(files, { current: { ...files }, changed: [], tracked: [] }), { ok: true, files, added: [] });
+});
+
+test("a child inside a granted parent is added as a layer", () => {
+  const outcome = addLayer(
+    { "a.yaml": "src/**: any\n" },
+    { current: { "a.yaml": "src/**: any\n", "a.b.yaml": "src/x/**: any\n" }, changed: ["src/x/y.ts"], tracked: ["src/x/y.ts"] },
+  );
+  assert.deepEqual(outcome, {
+    ok: true,
+    files: { "a.b.yaml": "src/x/**: any\n", "a.yaml": "src/**: any\n" },
+    added: ["a.b"],
+  });
+});
+
+test("a changed recorded file is refused, a removed one too", () => {
+  const outcome = addLayer(
+    { "a.yaml": "src/a.ts: any\n", "b.yaml": "docs/**: any\n" },
+    { current: { "a.yaml": "src/a.ts: any\nsrc/b.ts: any\n" }, changed: [], tracked: [] },
+  );
+  assert.deepEqual(outcome, {
+    ok: false,
+    refused: [
+      { agent: "a", why: "changed since recorded" },
+      { agent: "b", why: "removed since recorded" },
+    ],
+  });
+});
+
+test("a renamed recorded file counts as removed", () => {
+  const outcome = addLayer({ "a.yaml": "src/a.ts: any\n" }, { current: { "a.yml": "src/a.ts: any\n" }, changed: [], tracked: [] });
+  assert.deepEqual(outcome, { ok: false, refused: [{ agent: "a", why: "removed since recorded" }] });
+});
+
+test("a new top-level agent whose granting glob matches a changed file is refused", () => {
+  const outcome = addLayer(
+    { "a.yaml": "src/a.ts: any\n" },
+    {
+      current: { "a.yaml": "src/a.ts: any\n", "b.yaml": "src/b.ts: any\n", "c.d.yaml": "src/c.ts: any\n" },
+      changed: ["src/b.ts"],
+      tracked: ["src/a.ts", "src/b.ts", "src/c.ts"],
+    },
+  );
+  assert.deepEqual(outcome, {
+    ok: false,
+    refused: [
+      { agent: "b", why: "matches changed file src/b.ts" },
+      { agent: "c.d", why: "parent c has no scope file" },
+    ],
+  });
+});
+
+test("a new top-level agent overlapping a recorded agent on a tracked file is refused", () => {
+  const outcome = addLayer(
+    { "a.yaml": "src/**: any\n" },
+    { current: { "a.yaml": "src/**: any\n", "b.yaml": "src/new.ts:\n  add: true\n" }, changed: [], tracked: ["src/a.ts"] },
+  );
+  assert.deepEqual(outcome, { ok: false, refused: [{ agent: "b", why: "overlaps a on src/new.ts" }] });
+});
+
+test("a child that reaches outside its new parent is refused, and its child is refused as parent refused", () => {
+  const recorded = { "a.yaml": "src/a.ts:\n  edit: [x]\n" };
+  const outcome = addLayer(recorded, {
+    current: {
+      "a.yaml": "src/a.ts:\n  edit: [x]\n",
+      "a.b.yaml": "src/a.ts:\n  edit: [x, y]\n",
+      "a.b.c.yaml": "src/a.ts:\n  edit: [x]\n",
+    },
+    changed: [],
+    tracked: ["src/a.ts"],
+  });
+  assert.deepEqual(outcome, {
+    ok: false,
+    refused: [
+      { agent: "a.b", why: "reaches outside a: src/a.ts" },
+      { agent: "a.b.c", why: "parent a.b refused" },
+    ],
+  });
+});
+
+test("a child of a new top-level agent is accepted when inside it", () => {
+  const recorded = { "a.yaml": "src/**: any\n" };
+  const outcome = addLayer(recorded, {
+    current: { "a.yaml": "src/**: any\n", "d.yaml": "docs/**: any\n" },
+    changed: ["src/a.ts"],
+    tracked: ["src/a.ts", "docs/x.md"],
+  });
+  assert.deepEqual(outcome, {
+    ok: true,
+    files: { "a.yaml": "src/**: any\n", "d.yaml": "docs/**: any\n" },
+    added: ["d"],
+  });
+});
+
+test("a child glob outside an empty parent file is refused", () => {
+  const outcome = addLayer({ "a.yaml": "" }, { current: { "a.yaml": "", "a.b.yaml": "src/**: any\n" }, changed: [], tracked: ["src/a.ts"] });
+  assert.deepEqual(outcome, { ok: false, refused: [{ agent: "a.b", why: "reaches outside a: src/**" }] });
+});
+
+test("an agent name with an empty part is refused", () => {
+  const outcome = addLayer({}, { current: { "a..b.yaml": "src/a.ts: any\n" }, changed: [], tracked: [] });
+  assert.deepEqual(outcome, { ok: false, refused: [{ agent: "a..b", why: "has an empty name part" }] });
+});
+
+test("an agent nested deeper than 10 levels is refused", () => {
+  const name = Array.from({ length: 11 }, (_, index) => `n${index}`).join(".");
+  const outcome = addLayer({}, { current: { [`${name}.yaml`]: "src/a.ts: any\n" }, changed: [], tracked: [] });
+  assert.deepEqual(outcome, { ok: false, refused: [{ agent: name, why: "nests deeper than 10 levels" }] });
+});
+
+test("recorded files that do not parse refuse new agents with scopes do not read", () => {
+  const outcome = addLayer(
+    { "a.yaml": "src/a.ts: [\n" },
+    { current: { "a.yaml": "src/a.ts: [\n", "b.yaml": "src/b.ts: any\n" }, changed: [], tracked: [] },
+  );
+  assert.deepEqual(outcome, { ok: false, refused: [{ agent: "b", why: "scopes do not read" }] });
+});
+
+test("added agents are sorted by name, parents before children", () => {
+  const outcome = addLayer(
+    { "a.yaml": "src/**: any\n" },
+    {
+      current: { "a.yaml": "src/**: any\n", "z.yaml": "zz/**: any\n", "a.c.yaml": "src/c/**: any\n", "a.b.yaml": "src/b/**: any\n" },
+      changed: [],
+      tracked: ["src/a.ts"],
+    },
+  );
+  assert.deepEqual(outcome, { ok: true, files: { "a.yaml": "src/**: any\n", "z.yaml": "zz/**: any\n", "a.c.yaml": "src/c/**: any\n", "a.b.yaml": "src/b/**: any\n" }, added: ["a.b", "a.c", "z"] });
+});
+
+test("refusalLine names each refused agent and the base", () => {
+  assert.equal(
+    refusalLine(
+      [
+        { agent: "a", why: "changed since recorded" },
+        { agent: "b", why: "matches changed file src/b.ts" },
+      ],
+      { base, repo: "/home/you/shop" },
+    ),
+    "sarhad: scopes would widen base 1a2b3c4d5e6f: a (changed since recorded); b (matches changed file src/b.ts); undo or narrow those scope files, then run 'sarhad start /home/you/shop' again",
+  );
+  assert.equal(
+    refusalLine([{ agent: "c.d", why: "parent c has no scope file" }], { base, repo: "/r" }),
+    "sarhad: scopes would widen base 1a2b3c4d5e6f: c.d (parent c has no scope file); undo or narrow those scope files, then run 'sarhad start /r' again",
+  );
+});
+
+test("addedLine lists added agents", () => {
+  assert.equal(addedLine(["a.b", "a.c"], { base }), "scopes added to base 1a2b3c4d5e6f: a.b, a.c");
+  assert.equal(addedLine(["d"], { base }), "scopes added to base 1a2b3c4d5e6f: d");
+});
+
+/**
+ * A glob with no value grants no edit, but claims() still gives it the file's <top-level> changes (imports, statements).
+ * A new top-level agent with such a glob on a changed file takes over a pending CREEP: the layer must refuse it.
+ */
+test("a new top-level agent whose rule-less glob matches a changed file is refused", () => {
+  const recorded = { "a.yaml": "src/a.ts: any\n" };
+  const current = { ...recorded, "z.yaml": "src/b.ts:\n" };
+  const outcome = addLayer(recorded, { current, changed: ["src/b.ts"], tracked: ["src/a.ts", "src/b.ts"] });
+  if (outcome.ok) {
+    const parsed = parseScopes(outcome.files);
+    assert.ok(parsed.ok);
+    const topLevel: Change = {
+      file: "src/b.ts", path: "<top-level>", name: "<top-level>", top: "<top-level>", kind: "file", type: "added",
+      exported: false, headerChanged: false, line: 0, fileCreated: false, newSuppressions: [], linesAdded: 0, linesRemoved: 0,
+    };
+    assert.deepEqual(claims(topLevel, parsed.scopes).agents, [], "the pending top-level edit to src/b.ts is now claimed by z");
+  }
+  assert.equal(outcome.ok, false);
+});
+
+/**
+ * a may already change every file under src/, including ones not yet created. b's src/gen/** overlaps it on every
+ * future file there; with no tracked file under src/gen the pair check sees nothing and the layer takes b.
+ */
+test("a new top-level agent whose glob lies inside a recorded agent's glob is refused", () => {
+  const recorded = { "a.yaml": "src/**: any\n" };
+  const current = { ...recorded, "b.yaml": "src/gen/**: any\n" };
+  const outcome = addLayer(recorded, { current, changed: [], tracked: ["src/a.ts"] });
+  assert.equal(outcome.ok, false);
+});

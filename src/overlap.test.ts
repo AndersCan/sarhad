@@ -57,3 +57,19 @@ test("two scopes editing one tracked exact path: exactly one ERROR", () => {
   );
   assert.deepEqual(got, [{ level: "ERROR", file: "src/a.ts", agents: ["alpha", "beta"], message: "alpha and beta both edit run" }]);
 });
+
+test("an agent and its nested agent never overlap, even both any", () => {
+  const got = findings(
+    { "a.yaml": "src/**: any\n", "a.b.yaml": "src/a.ts: any\n" },
+    { tracked: ["src/a.ts"] },
+  );
+  assert.deepEqual(got, []);
+});
+
+test("an any scope of a and a sibling ab on one file is an ERROR", () => {
+  const got = findings(
+    { "a.yaml": "src/**: any\n", "ab.yaml": "src/a.ts: any\n" },
+    { tracked: ["src/a.ts"] },
+  );
+  assert.deepEqual(got, [{ level: "ERROR", file: "src/a.ts", agents: ["a", "ab"], message: "a's any scope overlaps ab's" }]);
+});
