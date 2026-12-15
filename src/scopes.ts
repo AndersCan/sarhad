@@ -75,7 +75,12 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       function targetOf(node: unknown): unknown {
         return isAlias(node) ? node.resolve(document) : node;
       }
-      if (isMap(contents) && contents.items.some((pair) => hasNullTag(targetOf(pair.key)) || hasNullTag(targetOf(pair.value)))) {
+      // The fields of a rule (edit, add, ...) get the same check, including values reached through an alias.
+      function hasNullField(node: unknown): boolean {
+        const rule = targetOf(node);
+        return isMap(rule) && rule.items.some((field) => hasNullTag(targetOf(field.key)) || hasNullTag(targetOf(field.value)));
+      }
+      if (isMap(contents) && contents.items.some((pair) => hasNullTag(targetOf(pair.key)) || hasNullTag(targetOf(pair.value)) || hasNullField(pair.value))) {
         return { ok: false, message: `.scopes/${fileName}: "null" is not a glob or a rule` };
       }
       doc = (parse(text) ?? (isEmptyDocument(text) ? {} : null)) as Record<string, unknown>;
