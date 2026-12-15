@@ -101,3 +101,22 @@ test("a child layered on a working leaf is refused, since its pending edit outsi
   assert.equal(restarted.status, 2, `start exit ${restarted.status}; stderr: ${restarted.stderr}`);
   assert.ok(restarted.stderr.includes("a.b (leaves src/b.ts unclaimed)"), restarted.stderr);
 });
+
+test("children splitting the two ends of a pending move are refused, since no one agent holds both ends", () => {
+  const dir = started({ ".scopes/a.yaml": "src/**: any\n", "src/a.ts": "export const a = 1;\nexport function f(): number { return 1; }\n" });
+  writeFileSync(join(dir, "src/a.ts"), "export const a = 1;\n");
+  writeFileSync(join(dir, "src/b.ts"), "export const b = 1;\nexport function f(): number { return 1; }\n");
+  write(dir, { ".scopes/a.b.yaml": "src/a.ts: any\n", ".scopes/a.c.yaml": "src/b.ts: any\n" });
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2, `start exit ${restarted.status}; stderr: ${restarted.stderr}`);
+  assert.match(restarted.stderr, /unclaimed/);
+});
+
+test("a child whose edit list covers the pending edit is added, and check still claims it", () => {
+  const dir = started({ ".scopes/a.yaml": "src/**: any\n" });
+  edit(dir, { file: "src/b.ts", before: "= 1", replacement: "= 2" });
+  write(dir, { ".scopes/a.b.yaml": "src/b.ts:\n  edit: [b]\n" });
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 0, restarted.stderr);
+  assert.deepEqual(agentsOf(check(dir).report, { file: "src/b.ts" }), ["a.b"]);
+});

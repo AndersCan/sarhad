@@ -1,7 +1,8 @@
 // A scope layer joins a recorded base only when it widens nothing the base already grants.
-import { outsideGlobs, ruleGranted } from "../grant/grant.ts";
+import type { Change } from "../diff.ts";
+import { outsideGlobs } from "../grant/grant.ts";
 import { agentsOf, containersOf, isAncestorAgent, MAX_LEVELS, parentOf } from "../nest/names.ts";
-import { parseScopes, type Scope } from "../scopes.ts";
+import { claims, parseScopes, type Scope } from "../scopes.ts";
 
 
 export type Refusal = { agent: string; why: string };
@@ -10,6 +11,8 @@ export type LayerOutcome = { ok: true; files: Record<string, string>; added: str
 interface LayerOptions {
   current: Record<string, string>;
   changed: string[];
+  /** The structural changes since the base, as check sees them. */
+  pending: Change[];
 }
 
 interface RefusalLineOptions {
@@ -41,7 +44,7 @@ interface OrphansOfOptions {
   recordedScopes: Scope[];
   currentAgents: string[];
   currentScopes: Scope[];
-  changed: string[];
+  pending: Change[];
 }
 
 interface CompareTextOptions {
@@ -135,23 +138,17 @@ function childRefusal(agent: string, options: ChildRefusalOptions): string | und
   return undefined;
 }
 
-/** Changed files whose recorded leaf rule no leaf rule after the layer grants in full, sorted by file. */
+/** Pending changes check gives a recorded leaf before the layer and no leaf after it, sorted by file. */
 function orphansOf(options: OrphansOfOptions): Orphan[] {
   const before = leafScopes(options.recordedScopes, { agents: options.recordedAgents });
   const after = leafScopes(options.currentScopes, { agents: options.currentAgents });
   const orphans: Orphan[] = [];
-  const sortedChanged = [...new Set(options.changed)].sort();
-  for (const file of sortedChanged) {
-    const covering = after.filter((scope) => scope.re.test(file));
-    const claimers: string[] = [];
-    for (const scope of before) {
-      if (!scope.re.test(file)) continue;
-      // The file stays claimed only if one leaf after the layer grants it all this scope granted; a narrower rule makes the pending edit CREEP.
-      if (!covering.some((leaf) => ruleGranted(scope.rule, { parent: leaf.rule }))) claimers.push(scope.agent);
-    }
-    if (claimers.length > 0) orphans.push({ file, claimers: [...new Set(claimers)] });
+  for (const change of options.pending) {
+    const claimers = claims(change, before).agents;
+    if (claimers.length === 0 || claims(change, after).agents.length > 0) continue;
+    orphans.push({ file: change.file, claimers });
   }
-  return orphans;
+  return orphans.sort((left, right) => compareText(left.file, { right: right.file }));
 }
 
 interface LeafScopesOptions {
@@ -182,7 +179,7 @@ function refusalFor(agent: string, context: LayerContext): string | undefined {
 
 /** Decides whether the current scope files may be added as a layer to the recorded base. */
 export function addLayer(recorded: Record<string, string>, options: LayerOptions): LayerOutcome {
-  const { current, changed } = options;
+  const { current, changed, pending } = options;
   const refused: Refusal[] = [];
   for (const fileName of Object.keys(recorded)) {
     const agent = fileName.replace(/\.ya?ml$/, "");
@@ -211,7 +208,7 @@ export function addLayer(recorded: Record<string, string>, options: LayerOptions
         recordedScopes: parsedRecorded.scopes,
         currentAgents,
         currentScopes: parsedCurrent.scopes,
-        changed,
+        pending,
       }),
       refused: new Set<string>(),
     };

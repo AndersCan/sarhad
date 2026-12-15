@@ -204,6 +204,8 @@ interface LayerRecordOptions {
   base: string;
   scopesFile: string;
   changed: string[];
+  /** The structural changes since the base, so a layer cannot leave one unclaimed. */
+  pending: Change[];
 }
 
 /** The decided layer step: "added" carries the write that records it, so a caller can defer the write past later steps. */
@@ -234,7 +236,7 @@ function writeRecord(scopesFile: string, files: Record<string, string>): void {
  * "unchanged" means nothing was added, so the caller decides what follows.
  */
 function addScopeLayers(options: LayerRecordOptions): LayerStep {
-  const { repo, base, scopesFile, changed } = options;
+  const { repo, base, scopesFile, changed, pending } = options;
   const recorded = readRecord(scopesFile);
   if (Object.keys(recorded).length === 0) return { step: "unchanged" };
   let current: Record<string, string> = {};
@@ -243,7 +245,7 @@ function addScopeLayers(options: LayerRecordOptions): LayerStep {
   } catch {
     // Unreadable scope files count as removed, so every recorded agent is refused.
   }
-  const outcome = addLayer(recorded, { current, changed });
+  const outcome = addLayer(recorded, { current, changed, pending });
   const shortBase = base.slice(0, 12);
   if (!outcome.ok) {
     console.error(refusalLine(outcome.refused, { base: shortBase, repo }));
@@ -325,7 +327,8 @@ async function start(input: string): Promise<number> {
       const changes = fileChanges(repo, previous);
       const changedFiles = [...new Set(changes.flatMap((change) => change.oldFile === undefined ? [change.file] : [change.file, change.oldFile]))].sort();
       // Edits pending on the recorded base may add scope layers to its record; they never need a clean tree.
-      const layered = addScopeLayers({ repo, base: previous, scopesFile: join(baseCacheDir(state, previous), "scopes.json"), changed: changedFiles });
+      const pending = (await diffChanges(changes)).filter((change) => change.type !== "cosmetic");
+      const layered = addScopeLayers({ repo, base: previous, scopesFile: join(baseCacheDir(state, previous), "scopes.json"), changed: changedFiles, pending });
       switch (layered.step) {
         case "refused": return 2;
         case "added":
@@ -368,7 +371,7 @@ async function start(input: string): Promise<number> {
   }
   // A base already recorded (same sha, or an earlier start of it) takes new scope files as layers; a refusal writes nothing.
   /** The layers are written only once the snapshots exist, so a failed start keeps the record it had. */
-  const layers = addScopeLayers({ repo, base, scopesFile: join(baseCacheDir(state, base), "scopes.json"), changed: [] });
+  const layers = addScopeLayers({ repo, base, scopesFile: join(baseCacheDir(state, base), "scopes.json"), changed: [], pending: [] });
   switch (layers.step) {
     case "refused": return 2;
     case "added":

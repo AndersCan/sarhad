@@ -7,7 +7,7 @@ test("a new agent whose glob could share a file with a recorded agent is refused
     { "a.yaml": "src/shared.ts: any\n" },
     {
       current: { "a.yaml": "src/shared.ts: any\n", "b.yaml": "src/**: any\n" },
-      changed: [],
+      changed: [], pending: [],
     },
   );
   assert.deepEqual(outcome, {
@@ -21,7 +21,7 @@ test("current scope files that do not parse refuse the new agents alone", () => 
     { "a.yaml": "src/a.ts: any\n" },
     {
       current: { "a.yaml": "src/a.ts: any\n", "b.yaml": "src/b.ts: any\n", "b.yml": "src/b.ts: any\n" },
-      changed: [],
+      changed: [], pending: [],
     },
   );
   assert.deepEqual(outcome, {
@@ -35,7 +35,7 @@ test("recorded scope files that do not parse refuse the new agents alone", () =>
     { "a.yaml": "src/a.ts: any\n", "a.yml": "src/a.ts: any\n" },
     {
       current: { "a.yaml": "src/a.ts: any\n", "b.yaml": "src/b.ts: any\n" },
-      changed: [],
+      changed: [], pending: [],
     },
   );
   assert.deepEqual(outcome, {
