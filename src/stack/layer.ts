@@ -1,6 +1,6 @@
 // A scope layer joins a recorded base only when it widens nothing the base already grants.
 import { outsideGlobs } from "../grant/grant.ts";
-import { agentsOf, parentOf } from "../nest/names.ts";
+import { agentsOf, containersOf, isAncestorAgent, parentOf } from "../nest/names.ts";
 import { scopeFindings } from "../overlap.ts";
 import type { Finding } from "../overlap.ts";
 import { parseScopes, type Scope } from "../scopes.ts";
@@ -25,6 +25,11 @@ interface AddedLineOptions {
   base: string;
 }
 
+interface Orphan {
+  file: string;
+  claimers: string[];
+}
+
 interface LayerContext {
   currentAgents: string[];
   currentScopes: Scope[];
@@ -32,7 +37,16 @@ interface LayerContext {
   recordedScopes: Scope[];
   changed: string[];
   tracked: string[];
+  orphans: Orphan[];
   refused: Set<string>;
+}
+
+interface OrphansOfOptions {
+  recordedAgents: string[];
+  recordedScopes: Scope[];
+  currentAgents: string[];
+  currentScopes: Scope[];
+  changed: string[];
 }
 
 interface CompareTextOptions {
@@ -74,9 +88,19 @@ function sameFiles(recorded: Record<string, string>, current: Record<string, str
   return names.length === Object.keys(current).length && names.every((name) => recorded[name] === current[name]);
 }
 
+interface IsUnrelatedOptions {
+  other: string;
+}
+
+/** Two agents are unrelated when neither is a dotted ancestor of the other: a parent and its child may overlap by design. */
+function isUnrelated(agent: string, options: IsUnrelatedOptions): boolean {
+  const { other } = options;
+  return !isAncestorAgent(other, { of: agent }) && !isAncestorAgent(agent, { of: other });
+}
+
 function overlapReason(agent: string, options: OverlapReasonOptions): string | undefined {
   const { finding, context } = options;
-  const other = finding.agents.find((name) => name !== agent && context.recordedAgents.has(name));
+  const other = finding.agents.find((name) => name !== agent && context.recordedAgents.has(name) && isUnrelated(agent, { other: name }));
   const involvesAgent = finding.agents.includes(agent);
   const relevant = finding.file !== undefined && other !== undefined && involvesAgent;
   if (!relevant) return undefined;
@@ -121,7 +145,7 @@ function overlapWith(agent: string, context: LayerContext): string | undefined {
   }
   // Tracked files cannot show a future file under a glob no file matches yet, so the globs themselves are compared too.
   for (const own of ownScopes) {
-    const recorded = context.recordedScopes.find((scope) => globsOverlap(own, { other: scope }));
+    const recorded = context.recordedScopes.find((scope) => isUnrelated(own.agent, { other: scope.agent }) && globsOverlap(own, { other: scope }));
     if (recorded !== undefined) return `overlaps ${recorded.agent} on ${own.glob}`;
   }
   return undefined;
@@ -133,7 +157,7 @@ function topLevelRefusal(agent: string, context: LayerContext): string | undefin
   const sortedChanged = [...context.changed].sort((left, right) => compareText(left, { right }));
   const file = sortedChanged.find((candidate) => own.some((scope) => scope.re.test(candidate)));
   if (file !== undefined) return `matches changed file ${file}`;
-  return overlapWith(agent, context);
+  return undefined;
 }
 
 function childRefusal(agent: string, options: ChildRefusalOptions): string | undefined {
@@ -145,13 +169,47 @@ function childRefusal(agent: string, options: ChildRefusalOptions): string | und
   return undefined;
 }
 
+/** Changed files a recorded leaf claimed that no leaf after the layer claims, sorted by file. */
+function orphansOf(options: OrphansOfOptions): Orphan[] {
+  const before = leafScopes(options.recordedScopes, { agents: options.recordedAgents });
+  const after = leafScopes(options.currentScopes, { agents: options.currentAgents });
+  const orphans: Orphan[] = [];
+  const sortedChanged = [...new Set(options.changed)].sort((left, right) => compareText(left, { right }));
+  for (const file of sortedChanged) {
+    const claimers: string[] = [];
+    for (const scope of before) {
+      if (scope.re.test(file)) claimers.push(scope.agent);
+    }
+    if (claimers.length === 0 || after.some((scope) => scope.re.test(file))) continue;
+    orphans.push({ file, claimers: [...new Set(claimers)] });
+  }
+  return orphans;
+}
+
+interface LeafScopesOptions {
+  agents: string[];
+}
+
+/** The scopes of agents that hold no other agent; a container claims nothing in check. */
+function leafScopes(scopes: Scope[], options: LeafScopesOptions): Scope[] {
+  const containers = containersOf(options.agents);
+  return scopes.filter((scope) => !containers.has(scope.agent));
+}
+
+/** A new agent that turned a recorded leaf into a container (it is the leaf's descendant) refuses to orphan that leaf's files. */
+function leafRefusal(agent: string, context: LayerContext): string | undefined {
+  const orphan = context.orphans.find((candidate) => candidate.claimers.some((claimer) => isAncestorAgent(claimer, { of: agent })));
+  if (orphan === undefined) return undefined;
+  return `leaves ${orphan.file} unclaimed`;
+}
+
 function refusalFor(agent: string, context: LayerContext): string | undefined {
   const parts = agent.split(".");
   if (parts.includes("")) return "has an empty name part";
   if (parts.length > MAX_LEVELS) return `nests deeper than ${MAX_LEVELS} levels`;
   const parent = parentOf(agent);
-  if (parent === undefined) return topLevelRefusal(agent, context);
-  return childRefusal(agent, { parent, context });
+  const own = parent === undefined ? topLevelRefusal(agent, context) : childRefusal(agent, { parent, context });
+  return own ?? overlapWith(agent, context) ?? leafRefusal(agent, context);
 }
 
 /** Decides whether the current scope files may be added as a layer to the recorded base. */
@@ -182,6 +240,13 @@ export function addLayer(recorded: Record<string, string>, options: LayerOptions
       recordedScopes: parsedRecorded.scopes,
       changed,
       tracked,
+      orphans: orphansOf({
+        recordedAgents: [...recordedAgents],
+        recordedScopes: parsedRecorded.scopes,
+        currentAgents,
+        currentScopes: parsedCurrent.scopes,
+        changed,
+      }),
       refused: new Set<string>(),
     };
     for (const agent of newAgents) {

@@ -190,3 +190,15 @@ test("a new top-level agent whose glob lies inside a recorded agent's glob is re
   const outcome = addLayer(recorded, { current, changed: [], tracked: ["src/a.ts"] });
   assert.equal(outcome.ok, false);
 });
+
+test("a new child overlapping a recorded agent that is neither its ancestor nor its descendant is refused", () => {
+  const recorded = { "a.yaml": "src/**: any\n", "a.c.yaml": "src/a.ts: any\n" };
+  const outcome = addLayer(recorded, { current: { ...recorded, "a.b.yaml": "src/**: any\n" }, changed: [], tracked: ["src/a.ts"] });
+  assert.deepEqual(outcome, { ok: false, refused: [{ agent: "a.b", why: "overlaps a.c on src/a.ts" }] });
+});
+
+test("a new child whose arrival leaves a recorded leaf's changed file unclaimed is refused", () => {
+  const recorded = { "a.yaml": "src/**: any\n" };
+  const outcome = addLayer(recorded, { current: { ...recorded, "a.b.yaml": "src/a.ts: any\n" }, changed: ["src/b.ts"], tracked: ["src/a.ts", "src/b.ts"] });
+  assert.deepEqual(outcome, { ok: false, refused: [{ agent: "a.b", why: "leaves src/b.ts unclaimed" }] });
+});

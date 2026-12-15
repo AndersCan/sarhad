@@ -105,7 +105,7 @@ A dot in a scope file name nests the agent: `a.b.yaml` is a child of `a.yaml`, a
 
 - A child's parent must have a scope file. `a.b.yaml` with no `a.yaml` is an ERROR.
 - At most 10 levels. An agent nested deeper is an ERROR.
-- A child's globs must lie inside what its parent grants. A child `any` needs the parent to grant `any` somewhere, a child `add` needs the parent's `add`, and a child `append` needs the parent's `edit` and `add` together. A child glob outside its parent is an ERROR. A child with no granting value is not checked against its parent.
+- A child's globs must lie inside what its parent grants. Each child rule is granted by one parent glob alone, never a union across parent globs: a child `any` needs a covering parent glob that grants `any`, a child `add` needs that glob's `add`, and a child `append` needs that glob's `append` or `add`. A child glob with no rights still must lie inside a parent glob, since a matching glob claims a file's imports and top-level statements. A child glob outside its parent is an ERROR.
 - A container, an agent that has children, claims nothing in `check`. Each edit is claimed by its leaf agents alone, so an edit outside every leaf is `CREEP` with no suspect, even when the container's glob covers it.
 - An agent and its ancestor never overlap, even when both hold `any` on the same file. A sibling, `ab` beside `a`, is not an ancestor, and an overlap with it is still an ERROR.
 
@@ -141,8 +141,10 @@ The nesting errors are these ERROR lines, and `scopes` exits 1 on each:
 `start` records the scope files once per base. A later `start` on the same base may add scope files as layers, but only when they widen nothing already recorded. Widen nothing means:
 
 - No recorded scope file has changed or been removed. Either one is refused.
-- A new top-level agent's granting globs match no changed file, and it overlaps no recorded agent on a tracked file.
+- No changed file matches any glob of a new top-level agent, granting or not. A new child may match one its parent already claims.
+- A new agent's globs could share no file with a recorded agent that is not its ancestor or descendant. Globs are compared with each other, so files not created yet count.
 - A new child's parent has a scope file that is not refused, and the child stays inside it.
+- No changed file is left unclaimed. An agent that claimed a changed file becomes a container when a new child is added under it, so the layer is refused.
 
 Edits pending are allowed here: a tree with uncommitted edits still adds its layers. An accepted start prints the added agents, sorted, parents before children:
 
@@ -156,7 +158,7 @@ scopes added to base 1a2b3c4d5e6f: a.b
 
 For example, start on a base whose `a.yaml` is `src/**: any`. Then an orchestrator adds `a.b.yaml` with `src/a.ts: any`, and `sarhad start <repo>` prints the line above and exits 0. The new agent widens nothing, since `src/**` already grants `src/a.ts`.
 
-If a layer would widen the record, `start` exits 2 and records nothing, naming each refused agent and the reason. Each reason is one of `removed since recorded`, `changed since recorded`, `matches changed file <file>`, `overlaps <agent> on <file>`, `parent <agent> has no scope file`, `parent <agent> refused`, `reaches outside <parent>: <glob>`, `has an empty name part`, `nests deeper than 10 levels`, or `scopes do not read`.
+If a layer would widen the record, `start` exits 2 and records nothing, naming each refused agent and the reason. Each reason is one of `removed since recorded`, `changed since recorded`, `matches changed file <file>`, `leaves <file> unclaimed`, `overlaps <agent> on <file or glob>`, `parent <agent> has no scope file`, `parent <agent> refused`, `reaches outside <parent>: <glob>`, `has an empty name part`, `nests deeper than 10 levels`, or `scopes do not read`.
 
 ### Overlap after the fact
 
