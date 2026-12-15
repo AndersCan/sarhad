@@ -110,6 +110,12 @@ code=0
 raw=$(sarhad check .) || code=$?
 # Timings and the temp folder vary run to run; fixed ones keep the committed file stable.
 tidy() { sed -E -e 's/\(([0-9]+) ms\)/(120 ms)/' -e "s#$R#~/shop#g" <<<"$1"; }
+# The page tells the story of exactly one CREEP, main in src/app.ts; a crash or a changed verdict must not be recorded.
+creeps=$(grep -c "CREEP (" <<<"$raw" || true)
+if [ "$code" != 1 ] || [ "$creeps" != 1 ] || ! grep -qE '^  ~ main .*CREEP \(' <<<"$raw"; then
+  printf 'landing-demo: expected exit 1 and one CREEP on main, got exit %s and %s CREEP lines:\n%s\n' "$code" "$creeps" "$raw" >&2
+  exit 1
+fi
 report=$(tidy "$raw")
 start_out=$(tidy "$start_out")
 mkdir -p "$(dirname "$OUT")"

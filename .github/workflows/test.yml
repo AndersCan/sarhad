@@ -18,3 +18,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # The docs landing page shows a recorded run: a change to the report must rerecord it.
+      - name: landing page demo matches the CLI (rerun docs/scripts/landing-demo.sh if not)
+        run: docs/scripts/landing-demo.sh > /dev/null && git diff --exit-code docs/src/landing/demo.json
