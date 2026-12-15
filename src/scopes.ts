@@ -187,3 +187,8 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
 }
 
 export const inAnyScope = (file: string, scopes: Scope[]) => scopes.some((s) => s.re.test(file));
+
+/** Whether a scope grants any right; a glob with no value, `{}` or `{edit: []}` matches files but grants nothing. */
+export function grantsSomething(scope: Scope) {
+  return scope.rule.any || scope.rule.append || scope.rule.add || scope.rule.edit.length > 0;
+}
