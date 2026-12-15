@@ -24,6 +24,8 @@ import { type Declaration, namesOtherSymbol } from "./lsp/resolve.ts";
 import { openSession, type Session } from "./lsp/session.ts";
 import { QUERY_REVISION } from "./lang.ts";
 import { split } from "./split/command.ts";
+import { styleText } from "node:util";
+import { colourLine } from "./colour/colour.ts";
 
 const PLUGINS: Plugin[] = [typescript];
 
@@ -151,10 +153,15 @@ function findingsOf(repo: string): FindingsOutcome {
   return { ok: true, findings: scopeFindings({ scopes: parsed.scopes, files }) };
 }
 
+/** Prints one report line, coloured when stdout is a terminal; a pipe, NO_COLOR or an agent's shell gets plain text. */
+function say(line: string): void {
+  console.log(colourLine(line, { paint: styleText }));
+}
+
 function printFindings(findings: Finding[]): void {
   for (const finding of findings) {
     const where = finding.file ?? finding.glob;
-    console.log(`${finding.level} ${where}: ${finding.message}`);
+    say(`${finding.level} ${where}: ${finding.message}`);
   }
 }
 
@@ -174,7 +181,7 @@ function scopesCommand(cmd: Extract<Command, { kind: "scopes" }>): number {
   }
   printFindings(findings);
   const warnings = findings.length - errors;
-  console.log(findings.length ? `result: ${errors} ERROR, ${warnings} WARN` : "result: clean");
+  say(findings.length ? `result: ${errors} ERROR, ${warnings} WARN` : "result: clean");
   return exit;
 }
 
@@ -708,7 +715,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
     return `${cut(a) || "∅"} → ${cut(b) || "∅"}`;
   }
   for (const [file, fileRows] of Map.groupBy(reported, (r) => r.file)) {
-    console.log(file);
+    say(styleText("bold", file));
     for (const r of fileRows) {
       const mark = { added: "+", deleted: "-", renamed: ">", moved: ">", modified: r.sig ? "!" : "~", cosmetic: "" }[r.type];
       const what = r.type === "added" ? `new${r.exported ? "" : ", unexported"}`
@@ -720,17 +727,20 @@ async function check(input: string, asJson: boolean): Promise<number> {
       const flag = r.creep ? `CREEP (${r.why})${suspect}` : r.why === "see container" ? "(container CREEP)" : r.overlap ? `OVERLAP (${overlapping})` : "";
       const name = r.path.padEnd(18);
       const detail = size.padEnd(18);
-      console.log(`  ${mark} ${name} ${detail} ${flag}`);
-      if (r.api && r.type !== "added") console.log(`      api: ${delta(r.api.before, r.api.after)}`);
+      say(`  ${mark} ${name} ${detail} ${flag}`);
+      if (r.api && r.type !== "added") say(`      api: ${delta(r.api.before, r.api.after)}`);
     }
   }
   for (const a of orphanApi) console.log(`API changed with no edit to it: ${a.file} ${a.path}: ${delta(a.before, a.after)}`);
   if (cosmetic.length) console.log(`cosmetic only, ignored: ${cosmetic.join(", ")}`);
   for (const s of nowSnaps) {
     const es = errors.filter((e) => e.plugin === s.plugin);
-    console.log(`${s.plugin}: +${es.length} errors${es.length ? "  " + es.map((e) => `${e.file}:${e.line} ${e.code}`).join(", ") : ""}  (${s.ms} ms)`);
+    const where = es.map((e) => `${e.file}:${e.line} ${e.code}`);
+    const joined = where.join(", ");
+    const listed = es.length ? `  ${joined}` : "";
+    say(`${s.plugin}: +${es.length} errors${listed}  (${s.ms} ms)`);
   }
-  for (const warning of warnings) console.log(`WARN ${warning}`);
+  for (const warning of warnings) say(`WARN ${warning}`);
   printFindings(planned);
   const short = base.slice(0, 12);
   const errorWord = errors.length === 1 ? "error" : "errors";
@@ -739,7 +749,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const verdict = exit
     ? `result: ${creep} CREEP, ${errors.length} new ${errorWord}${scopeNote}`
     : rows.length ? `result: clean; ${rows.length} ${changeWord} since base ${short}` : `result: clean; no changes since base ${short}`;
-  console.log(verdict);
+  say(verdict);
   return exit;
 }
 
