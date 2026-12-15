@@ -144,7 +144,7 @@ The nesting errors are these ERROR lines, and `scopes` exits 1 on each:
 - No changed file matches any glob of a new top-level agent, granting or not. A new child may match one its parent already claims.
 - A new agent's globs could share no file with a recorded agent that is not its ancestor or descendant. Globs are compared with each other, so files not created yet count.
 - A new child's parent has a scope file that is not refused, and the child stays inside it.
-- No changed file is left unclaimed. An agent that claimed a changed file becomes a container when a new child is added under it, so the layer is refused.
+- No changed file is left unclaimed. A new child makes its parent a container, so each changed file its parent claimed needs a leaf that grants all the parent's rule granted on it. A narrower rule, such as `append` in place of `any`, refuses the layer.
 
 Edits pending are allowed here: a tree with uncommitted edits still adds its layers. An accepted start prints the added agents, sorted, parents before children:
 

@@ -198,3 +198,21 @@ test("a new child whose arrival leaves a recorded leaf's changed file unclaimed 
   const outcome = addLayer(recorded, { current: { ...recorded, "a.b.yaml": "src/a.ts: any\n" }, changed: ["src/b.ts"] });
   assert.deepEqual(outcome, { ok: false, refused: [{ agent: "a.b", why: "leaves src/b.ts unclaimed" }] });
 });
+
+test("a new child granting a recorded leaf's changed file less than the leaf did is refused", () => {
+  const recorded = { "a.yaml": "src/**: any\n" };
+  const outcome = addLayer(recorded, { current: { ...recorded, "a.b.yaml": "src/b.ts:\n  append: true\n" }, changed: ["src/b.ts"] });
+  assert.deepEqual(outcome, { ok: false, refused: [{ agent: "a.b", why: "leaves src/b.ts unclaimed" }] });
+});
+
+test("a changed file left to a recorded leaf with a narrower rule refuses the child that made its claimer a container", () => {
+  const recorded = { "a.yaml": "src/**: any\n", "b.yaml": "src/b.ts: {}\n" };
+  const outcome = addLayer(recorded, { current: { ...recorded, "a.c.yaml": "src/a.ts: any\n" }, changed: ["src/b.ts"] });
+  assert.deepEqual(outcome, { ok: false, refused: [{ agent: "a.c", why: "leaves src/b.ts unclaimed" }] });
+});
+
+test("a new child granting a recorded leaf's changed file in full is added", () => {
+  const recorded = { "a.yaml": "src/**: any\n" };
+  const current = { ...recorded, "a.b.yaml": "src/b.ts: any\n" };
+  assert.deepEqual(addLayer(recorded, { current, changed: ["src/b.ts"] }), { ok: true, files: current, added: ["a.b"] });
+});

@@ -1,5 +1,5 @@
 // A scope layer joins a recorded base only when it widens nothing the base already grants.
-import { outsideGlobs } from "../grant/grant.ts";
+import { outsideGlobs, ruleGranted } from "../grant/grant.ts";
 import { agentsOf, containersOf, isAncestorAgent, MAX_LEVELS, parentOf } from "../nest/names.ts";
 import { parseScopes, type Scope } from "../scopes.ts";
 
@@ -135,19 +135,21 @@ function childRefusal(agent: string, options: ChildRefusalOptions): string | und
   return undefined;
 }
 
-/** Changed files a recorded leaf claimed that no leaf after the layer claims, sorted by file. */
+/** Changed files whose recorded leaf rule no leaf rule after the layer grants in full, sorted by file. */
 function orphansOf(options: OrphansOfOptions): Orphan[] {
   const before = leafScopes(options.recordedScopes, { agents: options.recordedAgents });
   const after = leafScopes(options.currentScopes, { agents: options.currentAgents });
   const orphans: Orphan[] = [];
   const sortedChanged = [...new Set(options.changed)].sort();
   for (const file of sortedChanged) {
+    const covering = after.filter((scope) => scope.re.test(file));
     const claimers: string[] = [];
     for (const scope of before) {
-      if (scope.re.test(file)) claimers.push(scope.agent);
+      if (!scope.re.test(file)) continue;
+      // The file stays claimed only if one leaf after the layer grants it all this scope granted; a narrower rule makes the pending edit CREEP.
+      if (!covering.some((leaf) => ruleGranted(scope.rule, { parent: leaf.rule }))) claimers.push(scope.agent);
     }
-    if (claimers.length === 0 || after.some((scope) => scope.re.test(file))) continue;
-    orphans.push({ file, claimers: [...new Set(claimers)] });
+    if (claimers.length > 0) orphans.push({ file, claimers: [...new Set(claimers)] });
   }
   return orphans;
 }

@@ -23,7 +23,7 @@ interface RuleOptions {
 }
 
 /** Whether one parent rule alone grants the child rule. Rules are never combined across parent scopes. */
-function ruleGranted(child: Rule, options: RuleOptions): boolean {
+export function ruleGranted(child: Rule, options: RuleOptions): boolean {
   const { parent } = options;
   if (parent.any) return true;
   if (child.any) return false;
