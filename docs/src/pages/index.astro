@@ -14,7 +14,7 @@ const reportLines = demo.report.split("\n")
 const install = "npm install -g https://github.com/AndersCan/sarhad/releases/latest/download/sarhad.tgz"
 
 function colourOf(agent: string | undefined): string {
-  return agent === undefined ? "#6b7280" : (AGENT_COLOURS[agents.indexOf(agent) % AGENT_COLOURS.length] ?? "#6b7280")
+  return agent === undefined ? "#9ca3af" : (AGENT_COLOURS[agents.indexOf(agent) % AGENT_COLOURS.length] ?? "#9ca3af")
 }
 
 function scopeBody(agent: string): string {
@@ -89,7 +89,7 @@ function scopeBody(agent: string): string {
         </section>
       </div>
 
-      <div class="stage" aria-label="A recorded sarhad run">
+      <div class="stage" role="region" aria-label="A recorded sarhad run">
         <div class="tree">
           {
             files.map((changed) => (
@@ -148,7 +148,7 @@ function scopeBody(agent: string): string {
         <a class="button" href={`${base}scopes/`}>Scope format</a>
         <a class="button" href="https://github.com/AndersCan/sarhad">GitHub</a>
       </nav>
-      <p class="fine">The run above is real: <code>docs/scripts/landing-demo.sh</code> records it with the current sarhad.</p>
+      <p class="fine">The run above is real: <code>docs/scripts/landing-demo.sh</code> records it with the current sarhad. Only the timings are fixed, so the page stays stable.</p>
     </section>
   </body>
 </html>
@@ -432,7 +432,7 @@ function scopeBody(agent: string): string {
     padding: 0.05rem 0.5rem;
     border-radius: 999px;
     background: var(--red);
-    color: #fff;
+    color: #111;
     font-weight: 700;
   }
 
@@ -630,9 +630,9 @@ function scopeBody(agent: string): string {
     to { stroke-dashoffset: 0; }
   }
   @keyframes focus {
-    0% { opacity: 0.25; }
+    0% { opacity: 0.55; }
     35%, 65% { opacity: 1; }
-    100% { opacity: 0.25; }
+    100% { opacity: 0.55; }
   }
   @keyframes fence {
     from { opacity: 0; transform: scale(0.94); border-color: transparent; }
@@ -656,12 +656,12 @@ function scopeBody(agent: string): string {
     50% { box-shadow: 0 0 0 8px #f43f5e55; }
   }
   @keyframes flag {
-    from { border-color: #6b7280; }
+    from { border-color: #9ca3af; }
     to { border-color: var(--red); background: #f43f5e14; }
   }
   @keyframes recede {
     from { opacity: 1; transform: none; filter: none; }
-    to { opacity: 0.12; transform: scale(0.92); filter: blur(2px); }
+    to { opacity: 0.2; transform: scale(0.92); filter: blur(2px); }
   }
   @keyframes rise {
     from { opacity: 0; transform: translateY(40px) scale(0.96); }
