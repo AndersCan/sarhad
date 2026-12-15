@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `start` refuses uncommitted edits to a file whose only matching scopes grant nothing
+  (a glob with no value, `{}` or `{edit: []}`), as it refuses a file no glob names. It used
+  to fold such edits into the base unchecked.
 - `split callers` finds callers by binding, with TypeScript's language server, not by
   name: a function of the same name elsewhere is no longer a caller, and a call
   through an alias, a namespace or a re-export now is. `import` lines and re-exports

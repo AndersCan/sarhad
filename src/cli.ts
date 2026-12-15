@@ -4,7 +4,7 @@
 // sarhad scopes [repo] [--json] check scopes against each other; exit 1 on an ERROR
 // sarhad split <mode> [repo] --max-tokens <n>  cut a review, conflicts or an implementation into chunks
 // sarhad --help | --version
-import { claims, inAnyScope, parseScopes, readScopeFiles, type Scope } from "./scopes.ts";
+import { claims, grantsSomething, inAnyScope, parseScopes, readScopeFiles, type Scope } from "./scopes.ts";
 import { type Command, HELP, parseArgs } from "./args.ts";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
@@ -291,9 +291,10 @@ async function start(input: string): Promise<number> {
   const scopes = written.scopes;
   if (scopes.length > 0) {
     const outside = new Set<string>();
+    const granting = scopes.filter(grantsSomething);
     for (const change of fileChanges(repo, "HEAD")) {
       for (const file of [change.file, change.oldFile]) {
-        if (file !== undefined && !inAnyScope(file, scopes)) outside.add(file);
+        if (file !== undefined && !inAnyScope(file, granting)) outside.add(file);
       }
     }
     if (outside.size > 0) {

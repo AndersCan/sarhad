@@ -1,4 +1,4 @@
-import { claims, parseScopes } from "./scopes.ts";
+import { claims, grantsSomething, parseScopes } from "./scopes.ts";
 import assert from "node:assert/strict";
 import { diffChanges } from "./diff.ts";
 import { test } from "node:test";
@@ -62,4 +62,16 @@ test("a move that also renames, from a scope listing only the old name, is claim
 test("a move into a scope from outside it is not claimed by that scope alone", async () => {
   const [move] = await diffChanges([{ file: "src/c.ts", oldFile: "lib/b.ts", before: RUN, after: RUN }]);
   assert.deepEqual(claims(move, scopesOf({ "alpha.yaml": "src/**: any\n" })).agents, []);
+});
+
+test("a scope with a value, an add right or edit names grants something", () => {
+  for (const text of ["src/a.ts: any\n", "src/a.ts: append\n", "src/a.ts:\n  add: true\n", "src/a.ts:\n  edit: [run]\n"]) {
+    assert.deepEqual(scopesOf({ "alpha.yaml": text }).map(grantsSomething), [true], text);
+  }
+});
+
+test("a scope with no value, an empty mapping or an empty edit list grants nothing", () => {
+  for (const text of ["src/a.ts:\n", "src/a.ts: {}\n", "src/a.ts:\n  edit: []\n", "src/a.ts:\n  add: false\n"]) {
+    assert.deepEqual(scopesOf({ "alpha.yaml": text }).map(grantsSomething), [false], text);
+  }
 });
