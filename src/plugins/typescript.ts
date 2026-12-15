@@ -48,7 +48,8 @@ function isEmptyList(field: unknown): boolean {
 
 /** tsconfig.json text without comments or trailing commas; string contents are left alone. */
 function stripJsonc(text: string): string {
-  return text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\/|,(?=\s*[}\]])/g, (token) => (token.startsWith('"') ? token : ""));
+  const withoutComments = text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (token) => (token.startsWith('"') ? token : ""));
+  return withoutComments.replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g, (token) => (token.startsWith('"') ? token : ""));
 }
 
 /**
@@ -62,6 +63,7 @@ export function solutionReferences(text: string): string[] | undefined {
   } catch {
     return undefined;
   }
+  if (!parsed) return undefined;
   const references = Array.isArray(parsed.references) ? parsed.references : [];
   const paths = references.flatMap((reference) => (typeof reference?.path === "string" ? [reference.path] : []));
   // With neither field tsc includes every source under the folder, so only an explicit empty list owns no files.
