@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { isolateConfigDirs } from "./isolate.ts";
+import { isolateConfigDirs, type UnsafeOnSignalOptions } from "./isolate.ts";
 
 const ROOT = "/fake/tmp/sarhad-test-config-abc";
 const MARKER = "SARHAD_TEST_CONFIG_ROOT";
@@ -11,11 +11,12 @@ interface Calls {
   makeDir: string[];
   removeRoot: string[];
   onExit: Array<() => void>;
+  onSignal: Array<{ signal: string; cleanup: () => void }>;
 }
 
 function fakes() {
-  const calls: Calls = { makeRoot: [], makeDir: [], removeRoot: [], onExit: [] };
-  const options = {
+  const calls: Calls = { makeRoot: [], makeDir: [], removeRoot: [], onExit: [], onSignal: [] };
+  const fake = {
     makeRoot(prefix: string): string {
       calls.makeRoot.push(prefix);
       return ROOT;
@@ -29,8 +30,11 @@ function fakes() {
     onExit(cleanup: () => void): void {
       calls.onExit.push(cleanup);
     },
+    onSignal(signal: NodeJS.Signals, options: UnsafeOnSignalOptions): void {
+      calls.onSignal.push({ signal, cleanup: options.cleanup });
+    },
   };
-  return { calls, options };
+  return { calls, options: fake };
 }
 
 test("without the marker, creates the root and sets marker and config variables", () => {
@@ -75,6 +79,7 @@ test("with the marker already set, leaves the env unchanged and calls no handler
   assert.deepEqual(calls.makeDir, []);
   assert.deepEqual(calls.removeRoot, []);
   assert.deepEqual(calls.onExit, []);
+  assert.deepEqual(calls.onSignal, []);
 });
 
 test("the cleanup given to onExit removes the root, and nothing is removed before it runs", () => {
@@ -87,4 +92,19 @@ test("the cleanup given to onExit removes the root, and nothing is removed befor
   assert.deepEqual(calls.removeRoot, []);
   calls.onExit[0]();
   assert.deepEqual(calls.removeRoot, [ROOT]);
+});
+
+test("SIGTERM and SIGINT each get a cleanup that removes the root", () => {
+  const { calls, options } = fakes();
+  const env: NodeJS.ProcessEnv = {};
+
+  isolateConfigDirs(env, options);
+
+  assert.deepEqual(
+    calls.onSignal.map((entry) => entry.signal),
+    ["SIGTERM", "SIGINT"],
+  );
+  assert.deepEqual(calls.removeRoot, []);
+  for (const entry of calls.onSignal) entry.cleanup();
+  assert.deepEqual(calls.removeRoot, [ROOT, ROOT]);
 });
