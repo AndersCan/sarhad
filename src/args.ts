@@ -33,9 +33,13 @@ commands:
            ERROR when two agents may edit the same entity or an any scope
            overlaps another; WARN when two may add to one file, or a glob
            matches no tracked file (an exact path in an existing folder
-           is taken as a file still to be created, so no WARN)
+           is taken as a file still to be created, so no WARN). A dot in
+           a scope file name nests it: a.b.yaml must stay inside a.yaml,
+           and a.yaml must exist
   start    record the base commit and check it once; run before the agents
-           work (prints the scopes findings too, without failing)
+           work (prints the scopes findings too, without failing). Run
+           again on the same base, it adds new scope files that widen no
+           recorded scope, even with edits pending, and exits 2 otherwise
   check    report what changed since the base; run after each batch of edits
   rebase   after the agents' commits were rebased onto <onto> (a commit
            that holds the base), move the base there, keeping the scopes

@@ -16,6 +16,8 @@ import { diffChanges, type Change } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
 import { sameApi } from "./api-order.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
+import { nestFindings } from "./grant/grant.ts";
+import { agentsOf, containersOf } from "./nest/names.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { tscChannel, typescript } from "./plugins/typescript.ts";
 import { config } from "./config.ts";
@@ -26,6 +28,7 @@ import { QUERY_REVISION } from "./lang.ts";
 import { split } from "./split/command.ts";
 import { styleText } from "node:util";
 import { colourLine } from "./colour/colour.ts";
+import { addedLine, addLayer, refusalLine } from "./stack/layer.ts";
 
 const PLUGINS: Plugin[] = [typescript];
 
@@ -146,11 +149,13 @@ function rootScopeFiles(repo: string): Record<string, string> {
 }
 
 function findingsOf(repo: string): FindingsOutcome {
-  const parsed = parseScopes(rootScopeFiles(repo));
+  const scopeFiles = rootScopeFiles(repo);
+  const parsed = parseScopes(scopeFiles);
   if (!parsed.ok) return parsed;
   // Globs match repo-root paths, so list from the root (`:/`) even when repo is a subdirectory.
   const files = git(repo, ["ls-files", "--full-name", "-z", "--", ":/"]).split("\0").filter(Boolean);
-  return { ok: true, findings: scopeFindings({ scopes: parsed.scopes, files }) };
+  const nest = nestFindings({ agents: agentsOf(scopeFiles), scopes: parsed.scopes });
+  return { ok: true, findings: [...nest, ...scopeFindings({ scopes: parsed.scopes, files })] };
 }
 
 /** Prints one report line, coloured when stdout is a terminal; a pipe, NO_COLOR or an agent's shell gets plain text. */
@@ -161,7 +166,7 @@ function say(line: string): void {
 function printFindings(findings: Finding[]): void {
   for (const finding of findings) {
     const where = finding.file ?? finding.glob;
-    say(`${finding.level} ${where}: ${finding.message}`);
+    say(where === undefined ? `${finding.level} ${finding.message}` : `${finding.level} ${where}: ${finding.message}`);
   }
 }
 
@@ -194,6 +199,68 @@ interface ScopeRecord {
   scopesFile: string;
 }
 
+interface LayerRecordOptions {
+  repo: string;
+  base: string;
+  scopesFile: string;
+  changed: string[];
+  /** The structural changes since the base, so a layer cannot leave one unclaimed. */
+  pending: Change[];
+}
+
+/** The decided layer step: "added" carries the write that records it, so a caller can defer the write past later steps. */
+type LayerStep = { step: "refused" } | { step: "unchanged" } | { step: "added"; write: () => void };
+
+function isNever(value: never): never {
+  throw new Error(`unexpected value: ${String(value)}`);
+}
+
+/** A base's recorded scope files; empty when there is no record or it is not JSON, which is not a plan. */
+function readRecord(scopesFile: string): Record<string, string> {
+  try {
+    return (existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, "utf8")).files : {}) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Written to a temporary file and renamed, so an interrupted start never leaves a truncated record. */
+function writeRecord(scopesFile: string, files: Record<string, string>): void {
+  const temporary = `${scopesFile}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify({ version: 1, files }));
+  renameSync(temporary, scopesFile);
+}
+
+/**
+ * Adds the current scope files to a base's record as layers (addLayer), or refuses them and names why.
+ * "unchanged" means nothing was added, so the caller decides what follows.
+ */
+function addScopeLayers(options: LayerRecordOptions): LayerStep {
+  const { repo, base, scopesFile, changed, pending } = options;
+  const recorded = readRecord(scopesFile);
+  if (Object.keys(recorded).length === 0) return { step: "unchanged" };
+  let current: Record<string, string> = {};
+  try {
+    current = rootScopeFiles(repo);
+  } catch {
+    // Unreadable scope files count as removed, so every recorded agent is refused.
+  }
+  const outcome = addLayer(recorded, { current, changed, pending });
+  const shortBase = base.slice(0, 12);
+  if (!outcome.ok) {
+    console.error(refusalLine(outcome.refused, { base: shortBase, repo }));
+    return { step: "refused" };
+  }
+  if (outcome.added.length === 0) return { step: "unchanged" };
+  const { files, added } = outcome;
+  function write(): void {
+    writeRecord(scopesFile, files);
+    console.log(addedLine(added, { base: shortBase }));
+  }
+  return { step: "added", write };
+}
+
+/** Records the scope files of a base that has no record yet; a record that exists is kept, its layers were added by addScopeLayers. */
 function recordScopes(options: ScopeRecord): void {
   const { repo, scopesFile } = options;
   let current: Record<string, string> = {};
@@ -202,22 +269,9 @@ function recordScopes(options: ScopeRecord): void {
   } catch {
     // start refused scope files that do not read before this; one that stopped reading since is an empty record, replaced by a later start.
   }
-  let recorded: Record<string, string> = {};
-  try {
-    recorded = (existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, "utf8")).files : {}) ?? {};
-  } catch {
-    // A record that is not JSON is not a plan: it is replaced below.
-  }
   // A record that parses as JSON is kept even when its scopes do not parse: a start after widening a malformed scope file must stay fail-closed.
-  if (Object.keys(recorded).length > 0) {
-    const changed = JSON.stringify(recorded) !== JSON.stringify(current);
-    if (changed) console.error("WARN .scopes changed since this base was recorded; check keeps the first record");
-    return;
-  }
-  // Written to a temporary file and renamed, so an interrupted start never leaves a truncated record.
-  const temporary = `${scopesFile}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify({ version: 1, files: current }));
-  renameSync(temporary, scopesFile);
+  if (Object.keys(readRecord(scopesFile)).length > 0) return;
+  writeRecord(scopesFile, current);
 }
 
 /** The scopes as written; `unreadable` when scope files exist but do not read or parse. */
@@ -270,9 +324,20 @@ async function start(input: string): Promise<number> {
     // Same tree as the record means no edits since it: a snapshot re-taken under another identity is not an edit.
     const editsPending = base !== head && git(repo, ["rev-parse", `${base}^{tree}`]) !== git(repo, ["rev-parse", `${previous}^{tree}`]);
     if (headUnmoved && editsPending) {
-      console.error(`working tree changed since base ${previousShort}; run 'sarhad check ${repo}', then commit or discard the changes before 'sarhad start' again`);
       const changes = fileChanges(repo, previous);
       const changedFiles = [...new Set(changes.flatMap((change) => change.oldFile === undefined ? [change.file] : [change.file, change.oldFile]))].sort();
+      // Edits pending on the recorded base may add scope layers to its record; they never need a clean tree.
+      const pending = (await diffChanges(changes)).filter((change) => change.type !== "cosmetic");
+      const layered = addScopeLayers({ repo, base: previous, scopesFile: join(baseCacheDir(state, previous), "scopes.json"), changed: changedFiles, pending });
+      switch (layered.step) {
+        case "refused": return 2;
+        case "added":
+          layered.write();
+          return 0;
+        case "unchanged": break;
+        default: return isNever(layered);
+      }
+      console.error(`working tree changed since base ${previousShort}; run 'sarhad check ${repo}', then commit or discard the changes before 'sarhad start' again`);
       const changedList = changedFiles.join(", ");
       const discard = discardCommand(repo, { base: previous, files: changedFiles });
       console.error(`changed: ${changedList}`);
@@ -304,6 +369,15 @@ async function start(input: string): Promise<number> {
       return 2;
     }
   }
+  // A base already recorded (same sha, or an earlier start of it) takes new scope files as layers; a refusal writes nothing.
+  /** The layers are written only once the snapshots exist, so a failed start keeps the record it had. */
+  const layers = addScopeLayers({ repo, base, scopesFile: join(baseCacheDir(state, base), "scopes.json"), changed: [], pending: [] });
+  switch (layers.step) {
+    case "refused": return 2;
+    case "added":
+    case "unchanged": break;
+    default: return isNever(layers);
+  }
   const cacheDir = baseCacheDir(state, base);
   mkdirSync(cacheDir, { recursive: true });
   // The working tree is the base right now, so check it in place: no worktree, warm caches.
@@ -323,6 +397,11 @@ async function start(input: string): Promise<number> {
   const project: ProjectFile = { version: PROJECT_VERSION, prefix };
   writeFileSync(join(cacheDir, "project.json"), JSON.stringify(project));
   recordScopes({ repo, scopesFile: join(cacheDir, "scopes.json") });
+  switch (layers.step) {
+    case "added": layers.write(); break;
+    case "unchanged": break;
+    default: isNever(layers);
+  }
   // The base moves only once every snapshot and the scopes exist: a failed start keeps the previous base.
   writeFileSync(baseFile, base + "\n");
   const short = base.slice(0, 12);
@@ -600,6 +679,9 @@ async function check(input: string, asJson: boolean): Promise<number> {
     return 2;
   }
   const scopes = parsed.scopes;
+  // A container claims nothing: its leaves do. Hints and scope warnings below still see every scope.
+  const containers = containersOf(agentsOf(recorded.files));
+  const claimingScopes = scopes.filter((scope) => !containers.has(scope.agent));
   // Change paths are repo-root relative; plugins report paths relative to their folder. Prefix them so both match.
   function rootRel(snapshot: Snapshot): Snapshot {
     return rootRelative(snapshot, { prefix });
@@ -647,11 +729,11 @@ async function check(input: string, asJson: boolean): Promise<number> {
   // ---- assemble ----
   const structural = changes.filter((c) => c.type !== "cosmetic");
   const rows = structural.map((c) => {
-    const v = claims(c, scopes);
+    const verdict = claims(c, claimingScopes);
     const api = c.path.includes("::") ? undefined : apiChanges.find((a) => a.file === c.file && a.path === c.top);
     const sig = c.exported && c.type !== "added" && (c.headerChanged || !!api || c.type !== "modified");
-    return { ...c, before: undefined, after: undefined, agents: v.agents, why: v.why,
-      creep: v.agents.length === 0, overlap: v.agents.length > 1 && c.path !== "<top-level>", sig, api };
+    return { ...c, before: undefined, after: undefined, agents: verdict.agents, why: verdict.why,
+      creep: verdict.agents.length === 0, overlap: verdict.agents.length > 1 && c.path !== "<top-level>", sig, api };
   });
   const shown = new Set(rows.filter((r) => r.api).map((r) => `${r.file}|${r.top}`));
   // A rename or move removes the old declaration from the API; that is the same change, not a second one.
@@ -665,7 +747,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
     if (!row.creep) continue;
     const files = [row.file, row.oldFile ?? row.file];
     const scoped = new Set<string>();
-    for (const scope of scopes) if (files.some((file) => scope.re.test(file))) scoped.add(scope.agent);
+    for (const scope of claimingScopes) if (files.some((file) => scope.re.test(file))) scoped.add(scope.agent);
     if (scoped.size === 1) suspects.set(`${row.file}|${row.path}`, [...scoped][0]);
   }
   const reported = rows.map((row) => {

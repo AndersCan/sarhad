@@ -340,9 +340,9 @@ test("import change: the <top-level> entity is modified, in scope, not CREEP", (
   checked.exitIs(0);
 });
 
-test("npm test runs the acceptance script, then, with config folders isolated and unit tests barred from writing files or spawning, the src, src/split, src/callers, src/lsp, test and src/testing/config suites", () => {
+test("npm test runs the acceptance script, then, with config folders isolated and unit tests barred from writing files or spawning, the src, src/split, src/callers, src/lsp, src/nest, src/grant, src/stack, test and src/testing/config suites", () => {
   const pkg: { scripts: { test: string } } = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
-  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --import ./src/testing/config/isolate.setup.ts --import ./src/testing/config/guard.setup.ts --test src/*.test.ts src/split/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts src/testing/config/*.test.ts test/*.test.ts");
+  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --import ./src/testing/config/isolate.setup.ts --import ./src/testing/config/guard.setup.ts --test src/*.test.ts src/split/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts src/nest/*.test.ts src/grant/*.test.ts src/stack/*.test.ts src/testing/config/*.test.ts test/*.test.ts");
 });
 
 test("check before start exits 2 and says to run start", () => {
@@ -357,7 +357,7 @@ test("start run again over pending edits, with HEAD unmoved, exits 2 and the edi
   write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
   const restarted = cli(["start", dir]);
   assert.equal(restarted.status, 2);
-  assert.match(restarted.stderr, /^working tree changed since base [0-9a-f]{12}; run 'sarhad check .+', then commit or discard the changes before 'sarhad start' again$/m);
+  assert.match(restarted.stderr, /^sarhad: scopes would widen base [0-9a-f]{12}: g \(changed since recorded\)/m);
   const checked = check(dir);
   assert.equal(checked.row("src/b.ts::x").creep, true);
   checked.exitIs(1);
@@ -1246,7 +1246,7 @@ test("add: true lets the agent create a new file in its glob, not a file outside
 
 test("a failed start keeps the scopes recorded before it", () => {
   const dir = repo({ g: "src/a.ts: any\n" });
-  write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
+  write(dir, { ".scopes/h.yaml": "src/b.ts: any\n" });
   const broken = spawnSync(process.execPath, [CLI, "start", dir], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SWARM_TSC: "/nonexistent/tsc" } });
   assert.notEqual(broken.status, 0);
   assert.equal(broken.stderr, "sarhad: spawnSync /nonexistent/tsc ENOENT\n");
@@ -1259,9 +1259,9 @@ test("a failed start keeps the scopes recorded before it", () => {
 test("re-running start on the same base keeps the scopes recorded first", () => {
   const dir = repo({ g: "src/a.ts: any\n" });
   write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
-  const started = cli(["start", dir]);
-  assert.equal(started.status, 0);
-  assert.match(started.stderr, /WARN \.scopes changed since this base was recorded/);
+  const restarted = cli(["start", dir]);
+  assert.equal(restarted.status, 2);
+  assert.match(restarted.stderr, /sarhad: scopes would widen base [0-9a-f]{12}: g \(changed since recorded\)/);
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
   const checked = check(dir);
   assert.equal(checked.row("src/b.ts::x").creep, true);
