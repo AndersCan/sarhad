@@ -1,0 +1,674 @@
+---
+import demoJson from "../landing/demo.json"
+import { changedFiles, type Demo, lineKind } from "../landing/report.ts"
+
+const demo: Demo = demoJson
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/")
+const AGENT_COLOURS = ["#38bdf8", "#a78bfa", "#34d399", "#fbbf24"]
+const agents = Object.keys(demo.scopes)
+const files = changedFiles(demo).toSorted((left, right) => Number(left.agent === undefined) - Number(right.agent === undefined))
+const agentCount = agents.length
+const creepFile = files.find((changed) => changed.entities.some((entity) => entity.creep))
+const creep = { file: creepFile?.file, name: creepFile?.entities.find((entity) => entity.creep)?.name }
+const reportLines = demo.report.split("\n")
+const install = "npm install -g https://github.com/AndersCan/sarhad/releases/latest/download/sarhad.tgz"
+
+function colourOf(agent: string | undefined): string {
+  return agent === undefined ? "#6b7280" : (AGENT_COLOURS[agents.indexOf(agent) % AGENT_COLOURS.length] ?? "#6b7280")
+}
+
+function scopeBody(agent: string): string {
+  return (demo.scopes[agent] ?? "").split("\n").slice(1).map((line) => line.trim()).join("\n")
+}
+---
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>sarhad: see every edit no agent was scoped to make</title>
+    <meta
+      name="description"
+      content="Run coding agents in parallel in one git tree. sarhad reports what changed, entity by entity, and flags every edit no agent's scope allowed."
+    />
+    <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
+  </head>
+  <body>
+    <header class="hero">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path class="post" d="M8 6v20" /><path class="post" d="M24 6v20" /><path class="rail" d="M12 16h8" />
+      </svg>
+      <h1>Agents wander.<br /><span>sarhad notices.</span></h1>
+      <p class="lede">
+        Run {agentCount} coding agents in one git tree. Afterwards, sarhad lists what changed, function by function, and flags every
+        edit that no agent's scope allowed.
+      </p>
+      <p class="fine">No LLM. Nothing runs on each edit. One command before the agents start, one after.</p>
+      <nav class="actions">
+        <a class="button primary" href={`${base}getting-started/`}>Get started</a>
+        <a class="button" href={`${base}what/`}>Read the docs</a>
+      </nav>
+      <p class="cue" aria-hidden="true">Scroll to watch a real run ↓</p>
+    </header>
+
+    <main class="story">
+      <div class="steps">
+        <section class="step" id="s1">
+          <p class="num">1</p>
+          <h2>{agentCount} agents, one tree</h2>
+          <p>
+            The agent that splits the work writes one scope per agent in <code>.scopes/</code>: the files and functions that agent
+            may change. <code>sarhad scopes</code> checks that no two scopes collide before anyone starts.
+          </p>
+        </section>
+        <section class="step" id="s2">
+          <p class="num">2</p>
+          <h2>Record the base</h2>
+          <p><code>sarhad start</code> notes the commit the agents work from and how many compiler errors it already has.</p>
+        </section>
+        <section class="step" id="s3">
+          <p class="num">3</p>
+          <h2>They work in parallel</h2>
+          <p>Each agent edits the functions in its own scope. So far, everything stays inside the fences.</p>
+        </section>
+        <section class="step" id="s4">
+          <p class="num">4</p>
+          <h2>One edit lands outside every fence</h2>
+          <p>
+            While fixing search, an agent also tidies <code>{creep.name}</code> in <code>{creep.file}</code>. No scope allows it.
+            In a big diff, this is the line nobody reads.
+          </p>
+        </section>
+        <section class="step" id="s5">
+          <p class="num">5</p>
+          <h2><code>sarhad check</code> names it</h2>
+          <p>
+            One line per changed function. The edit no scope allows is marked <strong class="red">CREEP</strong>, and the exit code is {demo.exit},
+            so your script or CI stops there.
+          </p>
+        </section>
+      </div>
+
+      <div class="stage" aria-label="A recorded sarhad run">
+        <div class="tree">
+          {
+            files.map((changed) => (
+              <article class:list={["file", { unowned: changed.agent === undefined }]} style={`--agent: ${colourOf(changed.agent)}`}>
+                <header>
+                  <span class="path">{changed.file}</span>
+                  <span class="owner">{changed.agent ?? "no scope"}</span>
+                </header>
+                <pre class="scope">{changed.agent === undefined ? "nobody may edit" : scopeBody(changed.agent)}</pre>
+                <ul class="chips">
+                  {changed.entities.map((entity) => (
+                    <li class:list={["chip", { creep: entity.creep }]}>
+                      <span class="pop">
+                        <b>{entity.mark}</b> {entity.name}
+                        {entity.creep && <em>CREEP</em>}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            ))
+          }
+        </div>
+
+        <div class="prompt">
+          <div class="cmd scopes-cmd">
+            <span class="out">
+              <span class="dollar">$</span> sarhad scopes .{"\n"}{demo.scopesOut}
+            </span>
+          </div>
+          <div class="cmd start-cmd">
+            <span class="out">
+              <span class="dollar">$</span> sarhad start .{"\n"}{demo.startOut}
+            </span>
+          </div>
+        </div>
+
+        <div class="report">
+          <div class="bar"><i></i><i></i><i></i><span>~/shop</span></div>
+          <pre><span class="dollar">$</span> sarhad check .{"\n"}{reportLines.map((line) => <span class={`line line-${lineKind(line)}`}>{line}{"\n"}</span>)}<span class="exit">exit {demo.exit}</span></pre>
+        </div>
+      </div>
+    </main>
+
+    <section class="try">
+      <h2>Try it on your repo</h2>
+      <p>Node.js 22.18 or later. Works with any agents that share one git working tree.</p>
+      <pre class="install"><span class="dollar">$</span> {install}</pre>
+      <ol>
+        <li><span>When your orchestrator splits the work, it writes one <code>.scopes/&lt;agent&gt;.yaml</code> per agent and runs</span> <code>sarhad scopes .</code></li>
+        <li><span>Before the agents start:</span> <code>sarhad start .</code></li>
+        <li><span>After they finish:</span> <code>sarhad check .</code></li>
+      </ol>
+      <nav class="actions">
+        <a class="button primary" href={`${base}getting-started/`}>Getting started</a>
+        <a class="button" href={`${base}scopes/`}>Scope format</a>
+        <a class="button" href="https://github.com/AndersCan/sarhad">GitHub</a>
+      </nav>
+      <p class="fine">The run above is real: <code>docs/scripts/landing-demo.sh</code> records it with the current sarhad.</p>
+    </section>
+  </body>
+</html>
+
+<!-- Inline, so the build's CSS minifier cannot fold animation-timeline into the animation shorthand, which browsers reject. -->
+<style is:inline>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --line: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --amber: #f59e0b;
+    --red: #f43f5e;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 17px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  code,
+  pre {
+    font-family: var(--mono);
+  }
+  code {
+    font-size: 0.88em;
+    background: #1f2630;
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+  }
+  a {
+    color: inherit;
+  }
+
+  .hero {
+    min-height: 92vh;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    text-align: center;
+    padding: 4rem 1.5rem 2rem;
+    background: radial-gradient(60rem 30rem at 50% 0%, #f59e0b1f, transparent 70%);
+  }
+  .mark {
+    width: 72px;
+    height: 72px;
+  }
+  .mark .post {
+    stroke: var(--amber);
+    stroke-width: 3;
+    stroke-linecap: round;
+  }
+  .mark .rail {
+    stroke: var(--text);
+    stroke-width: 3;
+    stroke-linecap: round;
+  }
+  .hero h1 {
+    font-size: clamp(2.4rem, 7vw, 4.6rem);
+    line-height: 1.05;
+    margin: 1.2rem 0 1rem;
+    letter-spacing: -0.03em;
+  }
+  .hero h1 span {
+    color: var(--amber);
+  }
+  .lede {
+    max-width: 38rem;
+    font-size: 1.2rem;
+    margin: 0 auto;
+  }
+  .fine {
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+  .actions {
+    display: flex;
+    gap: 0.75rem;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 1.2rem;
+  }
+  .button {
+    text-decoration: none;
+    padding: 0.6rem 1.2rem;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    font-weight: 600;
+  }
+  .button.primary {
+    background: var(--amber);
+    border-color: var(--amber);
+    color: #111;
+  }
+  .cue {
+    margin-top: 3.5rem;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+
+  .story {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    gap: 3rem;
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: 0 1.5rem;
+  }
+  .step {
+    padding: 2.5rem 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .step .num {
+    font: 700 0.85rem var(--mono);
+    color: var(--amber);
+    margin: 0;
+  }
+  .step h2 {
+    font-size: 1.7rem;
+    line-height: 1.2;
+    margin: 0.3rem 0 0.6rem;
+  }
+  .red {
+    color: var(--red);
+  }
+
+  .stage {
+    position: sticky;
+    top: 1rem;
+    align-self: start;
+    display: grid;
+    gap: 1rem;
+    align-content: center;
+    padding: 2rem 0;
+  }
+  .tree {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.9rem;
+  }
+  .file {
+    border: 2px dashed var(--agent);
+    border-radius: 12px;
+    padding: 0.7rem 0.8rem;
+    background: color-mix(in srgb, var(--agent) 7%, var(--panel));
+    min-height: 9.5rem;
+  }
+  .file.unowned {
+    border-style: dotted;
+    background: var(--panel);
+  }
+  .file header {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font: 600 0.82rem var(--mono);
+  }
+  .owner {
+    color: var(--agent);
+  }
+  .scope {
+    margin: 0.4rem 0 0.6rem;
+    font-size: 0.75rem;
+    color: var(--muted);
+    white-space: pre-wrap;
+  }
+  .chips {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .chip .pop {
+    display: inline-block;
+    font: 0.8rem var(--mono);
+    padding: 0.2rem 0.5rem;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--agent) 22%, transparent);
+    border: 1px solid color-mix(in srgb, var(--agent) 60%, transparent);
+  }
+  .chip b {
+    color: var(--agent);
+  }
+  .chip.creep .pop {
+    background: #f43f5e26;
+    border-color: var(--red);
+  }
+  .chip.creep b,
+  .chip em {
+    color: var(--red);
+  }
+  .chip em {
+    font-style: normal;
+    font-weight: 700;
+    margin-left: 0.3rem;
+  }
+
+  .prompt,
+  .report pre,
+  .install {
+    font-size: 0.8rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .prompt {
+    display: grid;
+    gap: 0.6rem;
+  }
+  .cmd {
+    background: #010409;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.6rem 0.8rem;
+    font-family: var(--mono);
+    color: var(--muted);
+  }
+  .dollar {
+    color: var(--amber);
+  }
+  .report {
+    background: #010409;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 30px 60px #0008;
+  }
+  .report .bar {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
+    padding: 0.5rem 0.8rem;
+    border-bottom: 1px solid var(--line);
+    color: var(--muted);
+    font: 0.75rem var(--mono);
+  }
+  .report .bar i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #30363d;
+  }
+  .report .bar span {
+    margin-left: 0.5rem;
+  }
+  .report pre {
+    margin: 0;
+    padding: 0.9rem 1rem 1.1rem;
+  }
+  .line-file {
+    color: var(--text);
+    font-weight: 700;
+  }
+  .line-entity,
+  .line-plain {
+    color: var(--muted);
+  }
+  .line-creep {
+    color: var(--red);
+    font-weight: 700;
+    background: #f43f5e1f;
+    display: inline-block;
+    width: 100%;
+  }
+  .line-result {
+    color: var(--text);
+  }
+  .exit {
+    display: inline-block;
+    margin-top: 0.4rem;
+    padding: 0.05rem 0.5rem;
+    border-radius: 999px;
+    background: var(--red);
+    color: #fff;
+    font-weight: 700;
+  }
+
+  .try {
+    max-width: 48rem;
+    margin: 6rem auto 5rem;
+    padding: 0 1.5rem;
+    text-align: center;
+  }
+  .try h2 {
+    font-size: 2.2rem;
+    margin-bottom: 0.3rem;
+  }
+  .install {
+    text-align: left;
+    background: #010409;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.8rem 1rem;
+  }
+  .try ol {
+    text-align: left;
+    display: grid;
+    gap: 0.5rem;
+    padding-left: 1.4rem;
+  }
+
+  @media (max-width: 52rem) {
+    .story {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    .stage {
+      grid-row: 1;
+      position: relative;
+      top: 0;
+    }
+    .step {
+      min-height: auto;
+      padding: 1.5rem 0;
+    }
+  }
+
+  /* With scroll-driven animations and motion allowed, the stage sticks and plays as the steps scroll by. */
+  @media (prefers-reduced-motion: no-preference) {
+    .mark .post,
+    .mark .rail {
+      stroke-dasharray: 22;
+      animation: draw 0.9s ease-out both;
+    }
+    .mark .rail {
+      animation-delay: 0.6s;
+    }
+
+    @supports (animation-timeline: view()) {
+      .story {
+        timeline-scope: --s1, --s2, --s3, --s4, --s5;
+      }
+      #s1 { view-timeline-name: --s1; }
+      #s2 { view-timeline-name: --s2; }
+      #s3 { view-timeline-name: --s3; }
+      #s4 { view-timeline-name: --s4; }
+      #s5 { view-timeline-name: --s5; }
+
+      .step {
+        min-height: 75vh;
+        padding: 0;
+        animation: focus linear both;
+        animation-timeline: view();
+      }
+      .stage {
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        align-self: start;
+      }
+      .stage {
+        grid-template-rows: 1fr auto auto 1fr;
+      }
+      .tree {
+        grid-row: 2;
+        grid-column: 1;
+      }
+      .prompt {
+        grid-row: 3;
+        grid-column: 1;
+        grid-template-areas: "cmd";
+      }
+      .cmd {
+        grid-area: cmd;
+      }
+      .report {
+        grid-row: 1 / -1;
+        grid-column: 1;
+        align-self: center;
+      }
+
+      .file {
+        animation: fence linear both;
+        animation-timeline: --s1;
+        animation-range: entry 60% cover 50%;
+      }
+      .scopes-cmd {
+        animation: appear linear both;
+        animation-timeline: --s1;
+        animation-range: cover 30% cover 50%;
+      }
+      .scopes-cmd .out {
+        display: block;
+        animation: vanish linear both;
+        animation-timeline: --s2;
+        animation-range: entry 60% cover 40%;
+      }
+      .start-cmd {
+        animation: appear linear both;
+        animation-timeline: --s2;
+        animation-range: cover 40% cover 55%;
+      }
+      .prompt {
+        animation: vanish linear both;
+        animation-timeline: --s5;
+        animation-range: entry 40% cover 30%;
+      }
+      .chip .pop {
+        animation: pop linear both;
+        animation-timeline: --s3;
+        animation-range: cover 35% cover 55%;
+      }
+      .chip.creep .pop {
+        animation: pop linear both, alarm linear both;
+        animation-timeline: --s4, --s4;
+        animation-range: cover 35% cover 50%, cover 50% cover 65%;
+      }
+      .file.unowned {
+        animation: fence linear both, flag linear both;
+        animation-timeline: --s1, --s4;
+        animation-range: entry 60% cover 50%, cover 45% cover 60%;
+      }
+      .tree {
+        animation: recede linear both;
+        animation-timeline: --s5;
+        animation-range: entry 50% cover 40%;
+      }
+      .report {
+        animation: rise linear both;
+        animation-timeline: --s5;
+        animation-range: entry 50% cover 45%;
+      }
+      .line-creep {
+        animation: glow linear both;
+        animation-timeline: --s5;
+        animation-range: cover 45% cover 60%;
+      }
+      .exit {
+        animation: pop linear both;
+        animation-timeline: --s5;
+        animation-range: cover 55% cover 65%;
+      }
+
+      @media (max-width: 52rem) {
+        .stage {
+          height: 62vh;
+          z-index: 1;
+          background: linear-gradient(var(--bg) 85%, transparent);
+          padding: 0.5rem 0;
+        }
+        .step {
+          min-height: 70vh;
+          justify-content: flex-start;
+        }
+        .tree {
+          gap: 0.5rem;
+        }
+        .file {
+          min-height: 0;
+          padding: 0.5rem;
+        }
+        .scope {
+          display: none;
+        }
+        .file header {
+          flex-direction: column;
+          gap: 0;
+          font-size: 0.75rem;
+        }
+        .report pre {
+          font-size: 0.68rem;
+        }
+      }
+    }
+  }
+
+  @keyframes draw {
+    from { stroke-dashoffset: 22; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes focus {
+    0% { opacity: 0.25; }
+    35%, 65% { opacity: 1; }
+    100% { opacity: 0.25; }
+  }
+  @keyframes fence {
+    from { opacity: 0; transform: scale(0.94); border-color: transparent; }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes appear {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes vanish {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
+  @keyframes pop {
+    0% { opacity: 0; transform: scale(0.4); }
+    70% { opacity: 1; transform: scale(1.12); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes alarm {
+    0%, 100% { box-shadow: 0 0 0 0 #f43f5e00; }
+    50% { box-shadow: 0 0 0 8px #f43f5e55; }
+  }
+  @keyframes flag {
+    from { border-color: #6b7280; }
+    to { border-color: var(--red); background: #f43f5e14; }
+  }
+  @keyframes recede {
+    from { opacity: 1; transform: none; filter: none; }
+    to { opacity: 0.12; transform: scale(0.92); filter: blur(2px); }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(40px) scale(0.96); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes glow {
+    from { background: transparent; }
+    to { background: #f43f5e33; }
+  }
+</style>

@@ -33,7 +33,7 @@ export default defineConfig({
         {
           label: "Start",
           items: [
-            { label: "What sarhad is", slug: "index" },
+            { label: "What sarhad is", slug: "what" },
             { label: "Getting started", slug: "getting-started" },
           ],
         },
