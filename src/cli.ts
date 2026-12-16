@@ -30,6 +30,7 @@ import { styleText } from "node:util";
 import { colourLine } from "./colour/colour.ts";
 import { addedLine, addLayer, refusalLine } from "./stack/layer.ts";
 import { replanLines, replanOf } from "./stack/replan.ts";
+import { apiDelta } from "./report/api-delta.ts";
 
 const PLUGINS: Plugin[] = [typescript];
 
@@ -920,13 +921,6 @@ async function check(input: string, asJson: boolean): Promise<number> {
       timings: Object.fromEntries(nowSnaps.map((s) => [s.plugin, s.ms])), exit }, null, 2));
     return exit;
   }
-  // Show where two declarations differ, not their common prefix.
-  function delta(a = "", b = "") {
-    let i = 0; while (i < a.length && a[i] === b[i]) i++;
-    let j = 0; while (j < a.length - i && j < b.length - i && a.at(-1 - j) === b.at(-1 - j)) j++;
-    const cut = (s: string) => (i > 24 ? "…" + s.slice(i - 20, s.length - j) : s.slice(0, s.length - j)) + (j ? "…" : "");
-    return `${cut(a) || "∅"} → ${cut(b) || "∅"}`;
-  }
   for (const [file, fileRows] of Map.groupBy(reported, (r) => r.file)) {
     say(styleText("bold", file));
     for (const r of fileRows) {
@@ -947,10 +941,10 @@ async function check(input: string, asJson: boolean): Promise<number> {
       const name = r.path.padEnd(18);
       const detail = size.padEnd(18);
       say(`  ${mark} ${name} ${detail} ${flag}`);
-      if (r.api && r.type !== "added") say(`      api: ${delta(r.api.before, r.api.after)}`);
+      if (r.api && r.type !== "added") say(`      api: ${apiDelta(r.api.before, { after: r.api.after })}`);
     }
   }
-  for (const a of orphanApi) console.log(`API changed with no edit to it: ${a.file} ${a.path}: ${delta(a.before, a.after)}`);
+  for (const a of orphanApi) console.log(`API changed with no edit to it: ${a.file} ${a.path}: ${apiDelta(a.before, { after: a.after })}`);
   if (cosmetic.length) console.log(`cosmetic only, ignored: ${cosmetic.join(", ")}`);
   for (const s of nowSnaps) {
     const es = errors.filter((e) => e.plugin === s.plugin);
