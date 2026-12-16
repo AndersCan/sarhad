@@ -11,7 +11,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "test/acceptance.sh && node --import ./src/testing/config/isolate.setup.ts --import ./src/testing/config/guard.setup.ts --test src/*.test.ts src/split/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts src/nest/*.test.ts src/grant/*.test.ts src/implement/*.test.ts src/stack/*.test.ts src/report/*.test.ts src/hints/*.test.ts src/testing/config/*.test.ts test/*.test.ts",
+    "test": "test/acceptance.sh && node --import ./src/testing/config/isolate.setup.ts --import ./src/testing/config/guard.setup.ts --test src/*.test.ts src/split/*.test.ts src/split/conflict/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts src/nest/*.test.ts src/grant/*.test.ts src/implement/*.test.ts src/stack/*.test.ts src/report/*.test.ts src/hints/*.test.ts src/testing/config/*.test.ts test/*.test.ts",
     "typecheck": "tsc -p .",
     "build": "tsc -p tsconfig.build.json && node scripts/copy-grammars.ts"
   },

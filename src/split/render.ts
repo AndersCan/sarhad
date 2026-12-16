@@ -1,8 +1,11 @@
 // A split's three outputs: a line per unit, JSON, and one markdown file per chunk to hand an agent.
 import { type Chunk, fenceFor, lineRange, type Unit } from "./pack.ts";
 import { chunkScope, type ScopeRule } from "../implement/scope.ts";
+import { type Sides, sidesText } from "./conflict/sides.ts";
+import { baseMarkdown } from "./conflict/base.ts";
 import { callerScope } from "../callers/chunks.ts";
 import { contextText } from "../implement/context.ts";
+import { conflictScope } from "./conflict/scope.ts";
 import { MENTION_MARK } from "../callers/units.ts";
 import { parse } from "yaml";
 
@@ -14,6 +17,8 @@ export interface SplitResult {
   base?: string;
   /** callers: the `--symbol` value, `<file>::<name>`. */
   symbol?: string;
+  /** conflict: which side of each block is which. */
+  sides?: Sides;
   notes: Partial<Record<"high" | "mid" | "low", string>>;
   chunks: Chunk[];
   warnings: string[];
@@ -39,11 +44,12 @@ interface ScopeOfOptions {
   result: SplitResult;
 }
 
-/** What a chunk may change, for the modes that write a scope: implement and callers. */
+/** What a chunk may change, for the modes that write a scope: implement, callers and conflict. */
 export function scopeOf(chunk: Chunk, options: ScopeOfOptions): Record<string, ScopeRule> | undefined {
   const { result } = options;
   if (result.mode === "implement") return chunkScope(chunk, { chunks: result.chunks, ...(result.match ? { match: true } : {}) });
   if (result.mode === "callers") return callerScope(chunk);
+  if (result.mode === "conflict") return conflictScope(chunk, { chunks: result.chunks });
   return undefined;
 }
 
@@ -56,8 +62,8 @@ function yamlScalar(text: string): string {
 export function scopeYaml(scope: Record<string, ScopeRule>): string {
   const lines: string[] = [];
   for (const [file, rule] of Object.entries(scope)) {
-    if (rule === "any") {
-      lines.push(`${yamlScalar(file)}: any`);
+    if (rule === "any" || rule === "append") {
+      lines.push(`${yamlScalar(file)}: ${rule}`);
       continue;
     }
     const patterns = Array.isArray(rule.add) ? rule.add.map(yamlScalar) : [];
@@ -179,12 +185,14 @@ export function renderJson(result: SplitResult, options: { files?: Map<number, s
           ...(unit.tier ? { tier: unit.tier, why: unit.why } : {}),
           ...(unit.part ? { part: `${unit.part.index}/${unit.part.count}` } : {}),
           ...(unit.context ? { context: unit.context.map((entry) => entry.name) } : {}),
+          ...(unit.base ? { base: unit.base } : {}),
         };
       }),
     };
   });
   const report = { mode: result.mode, maxTokens: result.maxTokens, ...(result.base ? { base: result.base } : {}),
     ...(result.symbol ? { symbol: result.symbol } : {}),
+    ...(result.sides ? { sides: result.sides } : {}),
     totalTokens: totalTokens(result.chunks), chunks, warnings: result.warnings,
     ...(result.pathMatchedNone ? { pathMatchedNone: true } : {}) };
   return `${JSON.stringify(report, undefined, 2)}\n`;
@@ -201,7 +209,7 @@ export const INTRO: Record<SplitMode, string> = {
 export const ADD_PATTERNS = "A new top-level name you add to a file must start as one of its add patterns does (total* allows totalOf).";
 
 function hasAddPatterns(scope: Record<string, ScopeRule>): boolean {
-  return Object.values(scope).some((rule) => rule !== "any" && Array.isArray(rule.add));
+  return Object.values(scope).some((rule) => typeof rule === "object" && Array.isArray(rule.add));
 }
 
 /** The line a callers chunk names its symbol on. */
@@ -218,7 +226,9 @@ export function renderChunk(chunk: Chunk, options: { result: SplitResult }): str
   const note = chunk.tier ? result.notes[chunk.tier] : undefined;
   if (note) out.push("", note);
   if (result.symbol) out.push("", symbolLine(result.symbol));
-  const scope = scopeOf(chunk, { result });
+  if (result.sides) out.push("", sidesText(result.sides));
+  // A conflict chunk's scope is for `check`: its agent edits inside the blocks, and the names `check` sees there can read oddly (`format#2`).
+  const scope = result.mode === "conflict" ? undefined : scopeOf(chunk, { result });
   if (scope) out.push("", "Scope:", "", "```yaml", scopeYaml(scope).trimEnd(), "```");
   if (scope && hasAddPatterns(scope)) out.push("", ADD_PATTERNS);
   const language = result.mode === "review" ? "diff" : "";
@@ -240,6 +250,7 @@ export function renderChunk(chunk: Chunk, options: { result: SplitResult }): str
     const context = contextText(unit, { shown });
     if (context) out.push("", context);
     for (const entry of unit.context ?? []) shown.add(`${unit.file}\0${entry.name}`);
+    if (unit.base) out.push("", baseMarkdown(unit.base));
   }
   return `${out.join("\n")}\n`;
 }

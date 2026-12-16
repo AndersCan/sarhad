@@ -9,7 +9,9 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { callerUnits } from "../callers/find.ts";
 import { config } from "../config.ts";
 import { estimateTokens } from "./tokens.ts";
-import { git } from "../git.ts";
+import { conflictState, git } from "../git.ts";
+import { describeSides, type Sides, sidesText } from "./conflict/sides.ts";
+import { conflictScopeWarnings } from "./conflict/scope.ts";
 import { globRe } from "../scopes.ts";
 import { packCallers } from "../callers/chunks.ts";
 import type { Session } from "../lsp/session.ts";
@@ -63,12 +65,17 @@ function symbolText(symbol: SymbolRef): string {
   return `${symbol.file}::${symbol.name}`;
 }
 
-/** The units' share of the budget: what is left after the chunk's title and instructions (callers: and its symbol line), before any tier note. */
-function unitBudget(command: SplitCommand): number {
+/** The units' share of the budget: what is left after the chunk's title and instructions (callers: and its symbol line; conflict: its sides), before any tier note. */
+interface UnitBudgetOptions {
+  sides?: Sides;
+}
+
+function unitBudget(command: SplitCommand, options: UnitBudgetOptions): number {
   const symbol = command.symbol ? estimateTokens(`\n${symbolLine(symbolText(command.symbol))}`) : 0;
   // An implement chunk with add patterns says how to name new entities, after its scope.
   const addNote = command.mode === "implement" ? estimateTokens(`\n\n${ADD_PATTERNS}`) : 0;
-  return command.maxTokens - CHUNK_OVERHEAD - estimateTokens(INTRO[command.mode]) - symbol - addNote;
+  const sides = options.sides ? estimateTokens(`\n${sidesText(options.sides)}`) : 0;
+  return command.maxTokens - CHUNK_OVERHEAD - estimateTokens(INTRO[command.mode]) - symbol - addNote - sides;
 }
 
 /** An implement or callers unit also costs its line in the chunk's scope, quotes included, and (implement) its context block. */
@@ -102,16 +109,17 @@ interface UnitsForOptions {
   patterns: RegExp[];
   policy: TierPolicy;
   base?: string;
+  budget: number;
 }
 
 async function unitsFor(command: SplitCommand, options: UnitsForOptions): Promise<Found> {
-  const { repo, patterns, policy, base } = options;
+  const { repo, patterns, policy, base, budget } = options;
   switch (command.mode) {
     case "review": return { ok: true, units: await reviewUnits(repo, { patterns, policy, base: base ?? "HEAD" }) };
-    case "conflict": return { ok: true, units: await conflictUnits(repo, { patterns }) };
+    case "conflict": return { ok: true, units: await conflictUnits(repo, { patterns, budget }) };
     case "implement": {
       const found = await implementUnits(repo, { patterns, match: command.match });
-      return { ok: true, units: withScopeCost(found.units, { patterns: true, budget: unitBudget(command) }), warnings: found.warnings };
+      return { ok: true, units: withScopeCost(found.units, { patterns: true, budget }), warnings: found.warnings };
     }
     case "callers": return callersFound(command, { repo, patterns });
     default: return isNever(command.mode);
@@ -131,7 +139,7 @@ function connectServer(top: string): Promise<Session | undefined> {
 async function callersFound(command: SplitCommand, options: CallersFoundOptions): Promise<Found> {
   if (command.symbol === undefined) return { ok: false, message: "split callers needs --symbol <file>::<name>" };
   const found = await callerUnits(options.repo, { symbol: command.symbol, patterns: options.patterns, connect: connectServer });
-  return found.ok ? { ok: true, units: withScopeCost(found.units, { patterns: false, budget: unitBudget(command) }), ...(found.warnings ? { warnings: found.warnings } : {}) } : found;
+  return found.ok ? { ok: true, units: withScopeCost(found.units, { patterns: false, budget: unitBudget(command, {}) }), ...(found.warnings ? { warnings: found.warnings } : {}) } : found;
 }
 
 function isNever(value: never): never {
@@ -226,7 +234,8 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const loaded = loadPolicy(command.tiers);
   if (!loaded.ok) return { exit: 2, stderr: loaded.message };
   const { policy } = loaded;
-  const budget = unitBudget(command);
+  const sides = command.mode === "conflict" ? describeSides(conflictState(repo)) : undefined;
+  const budget = unitBudget(command, { sides });
   const noteTokens = Object.fromEntries(TIERS.map((tier) => [tier, estimateTokens(policy[tier].note ?? "")]));
   const tightest = budget - Math.max(...Object.values(noteTokens));
   const least = command.maxTokens - tightest + 50;
@@ -242,7 +251,7 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const prefix = command.name ?? "chunk";
   const kept = notChunkFileOf(repo, { out: command.out, tracked });
   async function found(patterns: RegExp[]): Promise<Found> {
-    const all = await unitsFor(command, { repo, patterns, policy, base });
+    const all = await unitsFor(command, { repo, patterns, policy, base, budget });
     return all.ok ? { ok: true, units: all.units.filter((unit) => kept(unit.file)), warnings: all.warnings } : all;
   }
   const selected = await found(paths.patterns);
@@ -259,9 +268,11 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const draft: SplitResult = { mode: command.mode, maxTokens: command.maxTokens, ...(base ? { base } : {}), notes, chunks, warnings: [] };
   if (command.symbol) draft.symbol = symbolText(command.symbol);
   if (command.match) draft.match = true;
+  if (sides) draft.sides = sides;
   if (pathMatchedNone) draft.pathMatchedNone = pathMatchedNone;
   const measured = chunks.map((chunk) => measure(chunk, { result: draft }));
-  const result: SplitResult = { ...draft, chunks: measured, warnings: [...foundWarnings, ...warningsOf(measured, { maxTokens: command.maxTokens })] };
+  const scopeWarnings = command.mode === "conflict" ? conflictScopeWarnings(measured) : [];
+  const result: SplitResult = { ...draft, chunks: measured, warnings: [...foundWarnings, ...warningsOf(measured, { maxTokens: command.maxTokens }), ...scopeWarnings] };
   if (command.out !== undefined) {
     const clash = trackedWriteOf(result, { tracked: outTracked, out: command.out, prefix });
     if (clash) return { exit: 2, stderr: `--out ${command.out}: ${clash} is tracked by git; choose a folder without tracked chunk files` };

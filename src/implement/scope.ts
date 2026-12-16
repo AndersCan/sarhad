@@ -2,7 +2,7 @@
 import { type Chunk, lineRange, type Unit } from "../split/pack.ts";
 
 /** One file's rule in a chunk's scope; `add` is `true` (any new name) or name patterns such as `"total*"`. */
-export type ScopeRule = "any" | { edit: string[]; add?: true | string[] };
+export type ScopeRule = "any" | "append" | { edit: string[]; add?: true | string[] };
 
 export interface ChunkScopeOptions {
   /** Every chunk of the split, this one included. */
