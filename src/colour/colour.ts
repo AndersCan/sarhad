@@ -11,7 +11,7 @@ export interface ColourOptions {
 
 const MARKS: Record<string, Format> = { "+": "green", "-": "red", "!": "yellow", ">": "cyan" };
 const ENTITY_ROW = /^( {2})(\S)( .*?)((?:CREEP \(|OVERLAP \(|\(container CREEP\)).*)?$/;
-const PLUGIN_ROW = /^(\S+: \+)(\d+)( errors.*)$/;
+const PLUGIN_ROW = /^(\S+: \+)(\d+)( errors?.*)$/;
 
 function colourEntityRow(row: RegExpExecArray, options: ColourOptions): string {
   const [, indent = "", mark = "", rest = "", flag = ""] = row;

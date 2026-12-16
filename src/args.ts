@@ -134,7 +134,8 @@ ${REPO_NOTE}
 exit status:
   0  done, or check found no CREEP and no new compiler errors, or scopes
      found no ERROR
-  1  check found CREEP or new compiler errors, or scopes found an ERROR
+  1  check found CREEP, new compiler errors or a scope ERROR on a file
+     the base does not hold yet, or scopes found an ERROR
   2  usage error, or the command could not run
 `;
 
