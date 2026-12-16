@@ -110,7 +110,7 @@ test("split implement --match: only the stubs are work, each chunk's scope allow
   const totalChunk = chunks.find((chunk) => chunk.units.some((unit) => unit.entities.includes("total")));
   assert.ok(totalChunk);
   const markdown = readFileSync(totalChunk.file, "utf8");
-  assert.match(markdown, /## Context in src\/cart\.ts: Line\n/);
+  assert.match(markdown, /## Context in src\/cart\.ts: imports, Line\n/);
   assert.match(markdown, /export interface Line \{\n {2}price: Money;\n {2}quantity: number;\n\}/);
   assert.doesNotMatch(markdown, /count/);
   const scopes = sarhad(["scopes", "."], { cwd: repo });
