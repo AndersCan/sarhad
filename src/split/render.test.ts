@@ -203,13 +203,18 @@ test("renderChunk: includes the tier note", () => {
 });
 
 test("chunkFileName: pads to two digits", () => {
-  assert.equal(chunkFileName(chunk(1, []), { count: 5 }), "chunk-01");
-  assert.equal(chunkFileName(chunk(12, []), { count: 20 }), "chunk-12");
+  assert.equal(chunkFileName(chunk(1, []), { count: 5, prefix: "chunk" }), "chunk-01");
+  assert.equal(chunkFileName(chunk(12, []), { count: 20, prefix: "chunk" }), "chunk-12");
 });
 
 test("chunkFileName: widens past 99", () => {
-  assert.equal(chunkFileName(chunk(7, []), { count: 150 }), "chunk-007");
-  assert.equal(chunkFileName(chunk(100, []), { count: 150 }), "chunk-100");
+  assert.equal(chunkFileName(chunk(7, []), { count: 150, prefix: "chunk" }), "chunk-007");
+  assert.equal(chunkFileName(chunk(100, []), { count: 150, prefix: "chunk" }), "chunk-100");
+});
+
+test("chunkFileName: uses the given prefix", () => {
+  assert.equal(chunkFileName(chunk(3, []), { count: 5, prefix: "impl" }), "impl-03");
+  assert.equal(chunkFileName(chunk(7, []), { count: 150, prefix: "impl.callers" }), "impl.callers-007");
 });
 
 function callersChunk(): Chunk {

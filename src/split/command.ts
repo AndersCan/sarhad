@@ -24,6 +24,8 @@ export interface SplitCommand {
   tiers?: string;
   paths: string[];
   out?: string;
+  /** --out: the chunk file prefix; chunk when absent. */
+  name?: string;
   /** callers: the entity whose call sites are split. */
   symbol?: SymbolRef;
 }
@@ -128,10 +130,16 @@ function reviewBase(repo: string, options: ReviewBaseOptions): { ok: true; sha: 
   }
 }
 
-/** The files `--out` writes; a run removes those a run before left. */
-const CHUNK_FILE = /^chunk-\d{2,}\.(md|yaml)$/;
+/** The files one prefix writes: `<prefix>-NN.md|yaml`. The prefix holds only letters, digits, `_`, `-` and `.`, so only `.` needs escaping. */
+function chunkFileOf(prefix: string): RegExp {
+  const escaped = prefix.replace(/\./g, "\\.");
+  return new RegExp(`^${escaped}-\\d{2,}\\.(md|yaml)$`);
+}
 
-/** Whether a repo path is kept: not an untracked chunk file in `--out`, when that is inside the repo, so a rerun does not split its own output. */
+/** The files of any valid prefix: `<prefix>-NN.md|yaml`, a dotted prefix included. */
+const ANY_CHUNK_FILE = /^[A-Za-z0-9_][A-Za-z0-9_-]*(\.[A-Za-z0-9_][A-Za-z0-9_-]*)*-\d{2,}\.(md|yaml)$/;
+
+/** Whether a repo path is kept: not an untracked chunk file of any prefix in `--out`, when that is inside the repo, so a rerun does not split its own output. */
 interface NotChunkOptions {
   out?: string;
   tracked: Set<string>;
@@ -145,7 +153,7 @@ function notChunkFileOf(repo: string, options: NotChunkOptions): (file: string) 
   const outside = directory === ".." || directory.startsWith(`..${sep}`) || isAbsolute(directory);
   if (outside) return () => true;
   return (file) => {
-    const chunkOfOut = CHUNK_FILE.test(basename(file)) && dirname(file) === (directory || ".");
+    const chunkOfOut = ANY_CHUNK_FILE.test(basename(file)) && dirname(file) === (directory || ".");
     return !(chunkOfOut && !tracked.has(join(top, file)));
   };
 }
@@ -205,6 +213,7 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const base = reviewed?.sha;
   const tracked = command.out === undefined ? new Set<string>() : trackedFilesOf(repo);
   const outTracked = command.out === undefined ? new Set<string>() : trackedFilesAt(command.out);
+  const prefix = command.name ?? "chunk";
   const kept = notChunkFileOf(repo, { out: command.out, tracked });
   async function found(patterns: RegExp[]): Promise<Found> {
     const all = await unitsFor(command, { repo, patterns, policy, base });
@@ -227,13 +236,13 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const measured = chunks.map((chunk) => measure(chunk, { result: draft }));
   const result: SplitResult = { ...draft, chunks: measured, warnings: [...foundWarnings, ...warningsOf(measured, { maxTokens: command.maxTokens })] };
   if (command.out !== undefined) {
-    const clash = trackedWriteOf(result, { tracked: outTracked, out: command.out });
+    const clash = trackedWriteOf(result, { tracked: outTracked, out: command.out, prefix });
     if (clash) return { exit: 2, stderr: `--out ${command.out}: ${clash} is tracked by git; choose a folder without tracked chunk files` };
   }
   let files: Map<number, string> | undefined;
   if (command.out !== undefined) {
     try {
-      files = writeChunks(result, { tracked: outTracked, out: command.out });
+      files = writeChunks(result, { tracked: outTracked, out: command.out, prefix });
     } catch (error: unknown) {
       const reason = unwritableReason(error);
       if (reason === undefined) throw error;
@@ -289,12 +298,13 @@ function realpathOf(path: string): string {
 interface TrackedWriteOptions {
   tracked: Set<string>;
   out: string;
+  prefix: string;
 }
 
 function trackedWriteOf(result: SplitResult, options: TrackedWriteOptions): string | undefined {
   const directory = realpathOf(resolve(options.out));
   for (const chunk of result.chunks) {
-    const name = chunkFileName(chunk, { count: result.chunks.length });
+    const name = chunkFileName(chunk, { count: result.chunks.length, prefix: options.prefix });
     const written = scopeOf(chunk, { result }) ? [`${name}.md`, `${name}.yaml`] : [`${name}.md`];
     const clash = written.find((file) => options.tracked.has(join(directory, file)));
     if (clash) return clash;
@@ -305,24 +315,26 @@ function trackedWriteOf(result: SplitResult, options: TrackedWriteOptions): stri
 interface WriteOptions {
   tracked: Set<string>;
   out: string;
+  prefix: string;
 }
 
-/** Removes the chunk files of a run before, then writes chunk-NN.md (and, for implement and callers, chunk-NN.yaml, a .scopes file) per chunk; returns their paths by chunk id. */
+/** Removes the chunk files of this run's prefix a run before left, then writes `<prefix>-NN.md` (and, for implement and callers, `<prefix>-NN.yaml`, a .scopes file) per chunk; returns their paths by chunk id. */
 function writeChunks(result: SplitResult, options: WriteOptions): Map<number, string> {
   mkdirSync(resolve(options.out), { recursive: true });
   const directory = realpathSync.native(resolve(options.out));
-  const { tracked } = options;
+  const { tracked, prefix } = options;
+  const ownFile = chunkFileOf(prefix);
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
     // A link is removed as itself: rmSync does not follow it, so its target is left alone.
-    const isChunkFile = (entry.isFile() || entry.isSymbolicLink()) && CHUNK_FILE.test(entry.name);
+    const isChunkFile = (entry.isFile() || entry.isSymbolicLink()) && ownFile.test(entry.name);
     // A chunk file under version control is the repo's own file, not a leftover of a run.
     const isLeftover = isChunkFile && !tracked.has(path);
     if (isLeftover) rmSync(path);
   }
   const files = new Map<number, string>();
   for (const chunk of result.chunks) {
-    const name = chunkFileName(chunk, { count: result.chunks.length });
+    const name = chunkFileName(chunk, { count: result.chunks.length, prefix });
     const path = join(directory, `${name}.md`);
     writeFileSync(path, renderChunk(chunk, { result }));
     const scope = scopeOf(chunk, { result });
