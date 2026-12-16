@@ -72,6 +72,37 @@ function isPlannedFile(glob: string, options: IsPlannedFileOptions): boolean {
   return options.files.some((file) => file.startsWith(folder));
 }
 
+interface IsPlannedFolderGlobOptions {
+  files: string[];
+}
+
+/**
+ * A glob on a folder no tracked file is under yet, inside a folder that holds tracked files, is a folder a planner
+ * may expect an agent to create. A one-segment folder, or one inside a folder with no tracked files, is likelier a typo such as `scr/**`.
+ */
+function isPlannedFolderGlob(glob: string, options: IsPlannedFolderGlobOptions): boolean {
+  if (!/[*?]/.test(glob)) return false;
+  const segments = glob.split("/");
+  const wildcard = segments.findIndex((segment) => /[*?]/.test(segment));
+  const folderSegments = segments.slice(0, wildcard);
+  if (folderSegments.length < 2) return false;
+  const parentSegments = folderSegments.slice(0, -1);
+  const folder = folderSegments.join("/") + "/";
+  const parent = parentSegments.join("/") + "/";
+  if (options.files.includes(folderSegments.join("/"))) return false;
+  const folderHasFiles = options.files.some((file) => file.startsWith(folder));
+  if (folderHasFiles) return false;
+  return options.files.some((file) => file.startsWith(parent));
+}
+
+/**
+ * One sample path a planned folder glob stands for: each `**` becomes `x`, then each remaining `*` or `?`.
+ * Pairs are checked on this one path only, so two planned folder globs that overlap on other paths are not compared.
+ */
+function sampleFolderPath(glob: string): string {
+  return glob.replace(/\*\*/g, "x").replace(/[*?]/g, "x");
+}
+
 interface PairFindingsOptions {
   scopes: Scope[];
 }
@@ -106,10 +137,13 @@ export function scopeFindings(check: ScopeCheck): Finding[] {
     if (matched.has(scope)) continue;
     const shared = !/[*?]/.test(scope.glob) && scopes.some((other) => other.agent !== scope.agent && other.re.test(scope.glob));
     if (shared || isPlannedFile(scope.glob, { files })) planned.add(scope.glob);
+    if (isPlannedFolderGlob(scope.glob, { files })) planned.add(sampleFolderPath(scope.glob));
   }
   for (const file of planned) findings.push(...pairFindings(file, { scopes }));
   for (const scope of scopes) {
-    if (matched.has(scope) || isPlannedFile(scope.glob, { files })) continue;
+    if (matched.has(scope)) continue;
+    const plannedGlob = isPlannedFile(scope.glob, { files }) || isPlannedFolderGlob(scope.glob, { files });
+    if (plannedGlob) continue;
     findings.push({ level: "WARN", glob: scope.glob, agents: [scope.agent], message: `${scope.agent}'s glob ${scope.glob} matches no tracked file` });
   }
   return findings;

@@ -1093,9 +1093,9 @@ test("scopes: two agents who may add or append to one file: WARN, exit 0", () =>
 });
 
 test("scopes: a glob matching no tracked file is a WARN; disjoint edit lists are clean", () => {
-  const dir = init({ p: "src/a.ts:\n  edit: [foo]\nsrc/nwe/**: any\n", q: "src/a.ts:\n  edit: [Box]\n" });
+  const dir = init({ p: "src/a.ts:\n  edit: [foo]\nscr/**: any\n", q: "src/a.ts:\n  edit: [Box]\n" });
   const { code, report } = scopesOf(dir);
-  assert.deepEqual(report.findings, [{ level: "WARN", glob: "src/nwe/**", agents: ["p"], message: "p's glob src/nwe/** matches no tracked file" }]);
+  assert.deepEqual(report.findings, [{ level: "WARN", glob: "scr/**", agents: ["p"], message: "p's glob scr/** matches no tracked file" }]);
   assert.equal(code, 0);
 });
 

@@ -39,7 +39,8 @@ const COMMAND_ENTRIES: { topics: HelpTopic[]; text: string }[] = [
            ERROR when two agents may edit the same entity or an any scope
            overlaps another; WARN when two may add to one file, or a glob
            matches no tracked file (an exact path in an existing folder
-           is taken as a file still to be created, so no WARN). A dot in
+           is taken as a file still to be created, so no WARN, and so is a
+           glob on a new folder inside a folder with tracked files). A dot in
            a scope file name nests it: a.b.yaml must stay inside a.yaml,
            and a.yaml must exist
 ` },
