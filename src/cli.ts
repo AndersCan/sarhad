@@ -287,6 +287,20 @@ function sameFiles(left: Record<string, string>, right: Record<string, string>):
   return leftNames.length === rightNames.length && leftNames.every((name, index) => name === rightNames[index] && left[name] === right[name]);
 }
 
+/** Whether two scope file sets hold the same texts under the same agents, file extensions aside (a rename only). */
+function sameAgentTexts(files: Record<string, string>, other: Record<string, string>): boolean {
+  const left = agentTextKeys(files);
+  const right = agentTextKeys(other);
+  return left.length === right.length && left.every((key, index) => key === right[index]);
+}
+
+/** Sorted keys of a scope file set: each file's agent name (extension dropped) and text. */
+function agentTextKeys(files: Record<string, string>): string[] {
+  const keys: string[] = [];
+  for (const [name, text] of Object.entries(files)) keys.push(JSON.stringify([name.replace(/\.ya?ml$/, ""), text]));
+  return keys.sort();
+}
+
 function unchangedLine(shortBase: string): string {
   return `scopes unchanged since recorded on base ${shortBase}; nothing replaced`;
 }
@@ -365,6 +379,20 @@ function replanStep(options: ReplanStepOptions): ReplanStep {
       };
     }
     if (sameFiles(recorded.files, current)) return { step: "same" };
+    // Same agents and texts under new file names: not a replan; the record takes the current names and says what moved.
+    if (sameAgentTexts(recorded.files, current)) {
+      const pairs: string[] = [];
+      const oldNames = Object.keys(recorded.files).sort();
+      for (const oldName of oldNames) {
+        const agent = oldName.replace(/\.ya?ml$/, "");
+        const newName = Object.keys(current).find((name) => name.replace(/\.ya?ml$/, "") === agent);
+        if (newName !== undefined && newName !== oldName) pairs.push(`${oldName} -> ${newName}`);
+      }
+      const shortBase = base.slice(0, 12);
+      const renamedList = pairs.join(", ");
+      const line = `scope files renamed on base ${shortBase}: ${renamedList}; nothing replaced`;
+      return { step: "added", write: () => { writeRecord(scopesFile, { files: current, replans: recorded.replans }); console.log(line); } };
+    }
   }
   const count = recorded.replans + 1;
   const lines = replanLines(replanOf(recorded.files, { current, pending }), { base: base.slice(0, 12), count });

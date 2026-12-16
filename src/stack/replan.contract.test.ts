@@ -24,9 +24,9 @@ function change(over: Pick<Change, "file" | "path" | "type">): Change {
 
 const addItem = change({ file: "src/cart.ts", path: "addItem", type: "modified" });
 
-test("a scope file renamed from a.yaml to a.yml is the same agent, listed as changed", () => {
+test("a scope file renamed from a.yaml to a.yml with the same text is not listed as changed", () => {
   assert.deepEqual(replanOf({ "a.yaml": "src/a.ts: any\n" }, { current: { "a.yml": "src/a.ts: any\n" }, pending: [] }), {
-    dropped: [], added: [], changed: ["a"], shifts: [], recordedReads: true,
+    dropped: [], added: [], changed: [], shifts: [], recordedReads: true,
   });
 });
 
