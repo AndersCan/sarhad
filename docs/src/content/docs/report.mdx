@@ -130,6 +130,7 @@ This sample is from the page's scopes: nothing claims `src/app.ts`, so a top-lev
 - **OVERLAP**: two or more agents' scopes allow the change, so the check flags it after the fact. Both agents are named. `pad` is allowed to both alpha and beta. Scopes that both allow an edit to the same name make `start` print `ERROR`, as above. `check` also reports OVERLAP for a new entity that two agents may both add. `sarhad scopes` reports either case before any edit: an ERROR, or a may-both-add WARN.
 - **container CREEP**: a member of a CREEP class or other container, such as a method. Its line reads `(container CREEP)`, and it is not counted again in the result.
 - **suspect**: when exactly one agent's scope covers a CREEP's file (or either end of a move), the report names it. This is a guess, not attribution. Any agent could have made the edit. With zero or several agents scoped to the file, no suspect is named.
+- **plan hint**: when every CREEP of a file has the same suspect, and widening that agent's one scope on the file by at most 5 edit names and add patterns would claim them all without changing any other row's claim, a line after the file's rows gives the entry to set or add in `.scopes/<agent>.yaml`, and the `start --replan` command. It is for the planner: a deliberate plan stays as it is, and an editing agent must not act on it. No hint for a move, a deletion, top-level statements, an unparsed file, or a nested agent.
 
 ### Cosmetic edits and suppressions
 
@@ -180,7 +181,7 @@ Exit codes for `check`:
 
 ### `--json`
 
-`sarhad check <repo> --json` prints one object: `base`, `replans`, `changes`, `cosmetic`, `apiChanges`, `newErrors`, `scopeErrors` (the planned-file scope ERRORs, as `scopes --json` prints them), `warnings`, `timings` (milliseconds per plugin) and `exit`. `replans` is how many times `start --replan` replaced this base's scopes; it is 0 when never. Above 0, the first `warnings` entry says so. Each `changes` entry is one row, such as this one from the run above:
+`sarhad check <repo> --json` prints one object: `base`, `replans`, `changes`, `planHints`, `cosmetic`, `apiChanges`, `newErrors`, `scopeErrors` (the planned-file scope ERRORs, as `scopes --json` prints them), `warnings`, `timings` (milliseconds per plugin) and `exit`. `replans` is how many times `start --replan` replaced this base's scopes; it is 0 when never. Above 0, the first `warnings` entry says so. Each `changes` entry is one row, such as this one from the run above:
 
 ```json
 {
@@ -228,5 +229,6 @@ Fields:
 - `linesAdded`, `linesRemoved`: a line diff of the entity's text. `oldPath`: the old entity path, on renames and moves. `oldFile`: on every entity of a file git reports as renamed, and on the source of a move.
 - `agents` (agents whose scope allows the change), `why`, `creep`, `overlap`, `sig` (exported, and its signature or inferred API changed).
 - `suspect`: only when one agent is named. `api` (`plugin`, `file`, `path`, `before`, `after`): only when the inferred API changed. An added row has only `after`.
+- `planHints`: one object per hint: `file`, `agent`, `scopeFile`, `action` (`set` replaces the entry keyed by the file, `add` adds one), `edit` and `add` (what the entry gains), `entry` (the YAML line); `[]` when none.
 
 Each `newErrors` item has `file`, `line`, `code`, `msg` and `plugin`, for example `{"file": "src/app.ts", "line": 8, "code": "TS2322", "msg": "Type 'string' is not assignable to type 'boolean | undefined'.", "plugin": "tsc"}`.
