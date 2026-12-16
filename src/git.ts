@@ -121,3 +121,71 @@ export function workingPatch(repo: string, base: string): string {
   const args = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-M", "-U3"];
   return diffWorkingTree(repo, { base, args, config: ["-c", "core.quotePath=off"] });
 }
+
+interface IsAncestorOptions {
+  older: string;
+  newer: string;
+}
+
+/** git exits 1 when `older` is not an ancestor of `newer`; any failure reads as no. */
+export function isAncestor(repo: string, options: IsAncestorOptions): boolean {
+  try {
+    git(repo, ["merge-base", "--is-ancestor", options.older, options.newer]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type GitRun = (repo: string, args: string[]) => string; // throws when git exits non-zero
+export interface UpstreamOptions { base: string; run?: GitRun }
+export interface Upstream { ref: string; onto: string; count: number }
+
+interface AttemptOptions { repo: string; args: string[] }
+
+/** One git call; a failure reads as undefined, so it skips only the candidate it belongs to. */
+function attempt(run: GitRun, options: AttemptOptions): string | undefined {
+  try { return run(options.repo, options.args); } catch { return undefined; }
+}
+
+interface OwnBranchOptions { name: string | undefined; own: string | undefined }
+
+/** True when a candidate's branch name is the current branch's; an unknown name or detached HEAD never matches. */
+function isOwnBranch(options: OwnBranchOptions): boolean {
+  return options.name !== undefined && options.name === options.own;
+}
+
+/**
+ * The first candidate (upstream, origin's default branch, main, master) whose merge-base with HEAD lies past `base`.
+ * A candidate named like the current branch is skipped: that ref holds the branch's own commits, so the hint would fold them into the base.
+ */
+export function upstreamOf(repo: string, options: UpstreamOptions): Upstream | undefined {
+  const { base } = options;
+  const run: GitRun = options.run ?? git;
+  // Detached HEAD has no branch name, so no candidate is skipped for it.
+  const own = attempt(run, { repo, args: ["symbolic-ref", "--short", "-q", "HEAD"] });
+  const upstreamRef = attempt(run, { repo, args: ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"] });
+  const upstreamName = upstreamRef !== undefined && own !== undefined
+    ? attempt(run, { repo, args: ["config", "--get", `branch.${own}.merge`] })?.replace(/^refs\/heads\//, "")
+    : undefined;
+  const originHead = attempt(run, { repo, args: ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"] });
+  const candidates: { ref: string | undefined; name: string | undefined }[] = [
+    { ref: upstreamRef, name: upstreamName },
+    { ref: originHead, name: originHead?.replace(/^origin\//, "") },
+    { ref: "main", name: "main" },
+    { ref: "master", name: "master" },
+  ];
+  for (const { ref, name } of candidates) {
+    if (ref === undefined || isOwnBranch({ name, own })) continue;
+    const commit = attempt(run, { repo, args: ["rev-parse", "--verify", "-q", `${ref}^{commit}`] });
+    if (commit === undefined) continue;
+    const mergeBase = attempt(run, { repo, args: ["merge-base", "HEAD", ref] });
+    if (mergeBase === undefined || mergeBase === base) continue;
+    if (attempt(run, { repo, args: ["merge-base", "--is-ancestor", base, mergeBase] }) === undefined) continue;
+    const count = attempt(run, { repo, args: ["rev-list", "--count", `${base}..${mergeBase}`] });
+    if (count === undefined) continue;
+    // When the ref has not moved past the merge-base, naming the ref is the clearer `rebase` target; otherwise name the commit.
+    return { ref, onto: mergeBase === commit ? ref : mergeBase, count: Number(count) };
+  }
+  return undefined;
+}
