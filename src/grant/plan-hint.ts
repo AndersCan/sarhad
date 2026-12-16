@@ -58,8 +58,8 @@ interface HoldsOptions {
 const ADD_NAME = /^[^*?\s]+$/;
 
 /**
- * Plans at most one hint per file. One agent named by every CREEP row, with a scope file, no dot in its name, and one
- * non-any, non-append scope on the file. No CREEP row moved, deleted, or at `<top-level>` or `<file>`. Gains: 1 to
+ * Plans at most one hint per file. One agent named by every CREEP row, with a scope file, no dot in its name, no `*` or
+ * `?` in the file's path, and one non-any, non-append scope on the file. No CREEP row moved, deleted, or at `<top-level>` or `<file>`. Gains: 1 to
  * `MAX_GAINED` names. Kept only if `claims` then gives those rows exactly that agent and the rest unchanged.
  */
 export function planHints(rows: HintRow[], options: PlanHintsOptions): PlanHint[] {
@@ -79,6 +79,8 @@ export function planHints(rows: HintRow[], options: PlanHintsOptions): PlanHint[
 
 function hintFor(options: FileHintOptions): PlanHint | undefined {
   const { file, rows, plan } = options;
+  // A scope key is a glob whose `*` and `?` cannot be escaped, so the entry would also claim other files.
+  if (/[*?]/.test(file)) return undefined;
   const creepRows = rows.filter((row) => row.creep);
   const agent = creepRows[0]?.suspect;
   if (agent === undefined || creepRows.some((row) => row.suspect !== agent)) return undefined;
