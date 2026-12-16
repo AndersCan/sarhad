@@ -5,7 +5,7 @@ import { MAX_LEVELS } from "./nest/names.ts";
 import type { SplitCommand } from "./split/command.ts";
 
 export type Command =
-  | { kind: "help" }
+  | { kind: "help"; topic?: HelpTopic }
   | { kind: "version" }
   | { kind: "start"; repo: string; replan: boolean }
   | { kind: "rebase"; onto: string; repo: string }
@@ -22,22 +22,28 @@ export const USAGE = {
   rebase: "usage: sarhad rebase <onto> [<repo>]",
   scopes: "usage: sarhad scopes [<repo>] [--json]",
   split: "usage: sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--symbol <file>::<name>] [--path <glob>]... [--match <regex>]... [--out <dir>] [--name <prefix>] [--json]",
+  "split review": "usage: sarhad split review [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--path <glob>]... [--out <dir>] [--name <prefix>] [--json]",
+  "split conflict": "usage: sarhad split conflict [<repo>] --max-tokens <n> [--path <glob>]... [--out <dir>] [--name <prefix>] [--json]",
+  "split implement": "usage: sarhad split implement [<repo>] --max-tokens <n> [--path <glob>]... [--match <regex>]... [--out <dir>] [--name <prefix>] [--json]",
+  "split callers": "usage: sarhad split callers [<repo>] --max-tokens <n> --symbol <file>::<name> [--path <glob>]... [--out <dir>] [--name <prefix>] [--json]",
 };
 
-export const HELP = `usage: sarhad <command> [<repo>] [options]
+export type HelpTopic = "start" | "check" | "rebase" | "scopes" | "split" | "split review" | "split conflict" | "split implement" | "split callers";
 
-Report what parallel coding agents changed in one working tree, entity by
-entity, and flag every change that no agent's scope allows.
+const ALL_TOPICS: HelpTopic[] = ["start", "check", "rebase", "scopes", "split", "split review", "split conflict", "split implement", "split callers"];
+const SPLIT_TOPICS: HelpTopic[] = ["split", "split review", "split conflict", "split implement", "split callers"];
 
-commands:
-  scopes   check the scopes against each other before the agents work:
+// The "commands:" section, one entry per command. The general help prints every entry, in this order.
+const COMMAND_ENTRIES: { topics: HelpTopic[]; text: string }[] = [
+  { topics: ["scopes"], text: `  scopes   check the scopes against each other before the agents work:
            ERROR when two agents may edit the same entity or an any scope
            overlaps another; WARN when two may add to one file, or a glob
            matches no tracked file (an exact path in an existing folder
            is taken as a file still to be created, so no WARN). A dot in
            a scope file name nests it: a.b.yaml must stay inside a.yaml,
            and a.yaml must exist
-  start    record the base commit and check it once; run before the agents
+` },
+  { topics: ["start"], text: `  start    record the base commit and check it once; run before the agents
            work (prints the scopes findings too, without failing). Run
            again on the same base, it adds new scope files that widen no
            recorded scope, even with edits pending, and exits 2 otherwise;
@@ -45,59 +51,129 @@ commands:
            scope files as they are now, printing the agents dropped, added
            and changed and every pending change whose claim changes; check
            then warns
-  check    report what changed since the base; run after each batch of edits
-  rebase   after the agents' commits were rebased onto <onto> (a commit
+` },
+  { topics: ["check"], text: `  check    report what changed since the base; run after each batch of edits
+` },
+  { topics: ["rebase"], text: `  rebase   after the agents' commits were rebased onto <onto> (a commit
            that holds the base), move the base there, keeping the scopes
            recorded by start, so the commits it brings in are not CREEP
-  split    cut work into chunks of at most --max-tokens (an estimate, not a
+` },
+  { topics: SPLIT_TOPICS, text: `  split    cut work into chunks of at most --max-tokens (an estimate, not a
            tokenizer count), one per agent:
-             review     the diff from --base to the working tree, by hunk,
+` },
+  { topics: ["split", "split review"], text: `             review     the diff from --base to the working tree, by hunk,
                         tiered high/mid/low; a chunk holds one tier
-             conflict   each conflict block of the unmerged files
-             implement  tracked and untracked files, by top-level
+` },
+  { topics: ["split", "split conflict"], text: `             conflict   each conflict block of the unmerged files
+` },
+  { topics: ["split", "split implement"], text: `             implement  tracked and untracked files, by top-level
                         entity; each chunk gets a .scopes rule (with
                         --match, only the matching entities, each with
                         the declarations of its file it names)
-             callers    the top-level code that calls or references
+` },
+  { topics: ["split", "split callers"], text: `             callers    the top-level code that calls or references
                         --symbol, as TypeScript's language server
                         resolves it, in file and line order; each chunk
                         gets a .scopes rule that allows exactly that code
+` },
+];
 
-options:
-  --json       check, scopes and split: print the report as JSON on stdout
-  --replan     start: replace the base's recorded scopes (see start)
-  --max-tokens <n>  split: the budget of one chunk, instructions included
-  --base <rev>      split review: review what HEAD added since its merge base
+// The "options:" section, one entry per option. The general help prints every entry, in this order.
+const OPTION_ENTRIES: { topics: HelpTopic[]; text: string }[] = [
+  { topics: ["check", "scopes", ...SPLIT_TOPICS], text: `  --json       check, scopes and split: print the report as JSON on stdout
+` },
+  { topics: ["start"], text: `  --replan     start: replace the base's recorded scopes (see start)
+` },
+  { topics: SPLIT_TOPICS, text: `  --max-tokens <n>  split: the budget of one chunk, instructions included
+` },
+  { topics: ["split", "split review"], text: `  --base <rev>      split review: review what HEAD added since its merge base
                     with <rev> (default: uncommitted changes, against HEAD)
-  --tiers <file>    split review: YAML with high/mid/low, each with paths
+` },
+  { topics: ["split", "split review"], text: `  --tiers <file>    split review: YAML with high/mid/low, each with paths
                     (globs that force the tier) and note (the instruction a
                     chunk of that tier carries)
-  --symbol <file>::<name>  split callers: the top-level entity whose call
+` },
+  { topics: ["split", "split callers"], text: `  --symbol <file>::<name>  split callers: the top-level entity whose call
                     sites to cut; <file> is a path from the repository's top
-  --path <glob>     split: only files matching; repeat for more
-  --match <regex>   split implement: only top-level entities whose text
+` },
+  { topics: SPLIT_TOPICS, text: `  --path <glob>     split: only files matching; repeat for more
+` },
+  { topics: ["split", "split implement"], text: `  --match <regex>   split implement: only top-level entities whose text
                     matches (a JavaScript regex, ^ and $ at line ends,
                     such as skeleton-notimplemented); the rest of their
                     files is context; repeat for more
-  --out <dir>       split: write chunk-NN.md per chunk (implement and
+` },
+  { topics: SPLIT_TOPICS, text: `  --out <dir>       split: write chunk-NN.md per chunk (implement and
                     callers: and chunk-NN.yaml, a scope to copy into
                     .scopes/), first removing the chunk files a run before
                     left there
-  --name <prefix>   split --out: name the chunk files <prefix>-NN (default
+` },
+  { topics: SPLIT_TOPICS, text: `  --name <prefix>   split --out: name the chunk files <prefix>-NN (default
                     chunk), so chunk sets from several splits can sit in one
                     .scopes/; a run removes only the files of its own prefix
-  -h, --help   show this help and exit
-  --version    print the version and exit
+` },
+  { topics: ALL_TOPICS, text: `  -h, --help   show this help and exit
+` },
+  { topics: [], text: `  --version    print the version and exit
+` },
+];
 
-<repo> is a path inside a git repository with at least one commit.
+const HELP_HEAD = `usage: sarhad <command> [<repo>] [options]
+
+Report what parallel coding agents changed in one working tree, entity by
+entity, and flag every change that no agent's scope allows.
+
+`;
+
+const REPO_NOTE = `<repo> is a path inside a git repository with at least one commit.
 Default: the current directory. Scopes are read from the root .scopes/*.yaml.
+`;
 
+const GENERAL_TAIL = `
+${REPO_NOTE}
 exit status:
   0  done, or check found no CREEP and no new compiler errors, or scopes
      found no ERROR
   1  check found CREEP or new compiler errors, or scopes found an ERROR
   2  usage error, or the command could not run
 `;
+
+const TOPIC_TAIL = `
+${REPO_NOTE}
+every command, the exit status and --version: sarhad --help
+`;
+
+interface HelpEntry {
+  topics: HelpTopic[];
+  text: string;
+}
+
+interface HelpFilter {
+  topic?: HelpTopic;
+}
+
+/** The entries' text in order; with a topic, only the entries that name it. */
+function textsOf(entries: HelpEntry[], filter: HelpFilter = {}): string {
+  let text = "";
+  for (const entry of entries) {
+    if (filter.topic === undefined || entry.topics.includes(filter.topic)) text += entry.text;
+  }
+  return text;
+}
+
+/** The help for a topic (a command, or a split mode), or the general help when there is no topic. */
+export function helpText(topic?: HelpTopic): string {
+  if (topic === undefined) {
+    const commands = textsOf(COMMAND_ENTRIES);
+    const options = textsOf(OPTION_ENTRIES);
+    return `${HELP_HEAD}commands:\n${commands}\noptions:\n${options}${GENERAL_TAIL}`;
+  }
+  const commands = textsOf(COMMAND_ENTRIES, { topic });
+  const options = textsOf(OPTION_ENTRIES, { topic });
+  return `${USAGE[topic]}\n\n${commands}\noptions:\n${options}${TOPIC_TAIL}`;
+}
+
+export const HELP = helpText();
 
 const COMMANDS = ["start", "check", "rebase", "scopes", "split"];
 const SPLIT_MODES = ["review", "conflict", "implement", "callers"] as const;
@@ -142,15 +218,40 @@ function dashValueMessageOf(message: string, options: DashValueOptions): string 
   return `--${option} needs a value (to give one that starts with a dash, write --${option}=<value>)`;
 }
 
-/** The command word: the first argument that is neither an option nor an option's value. */
-function commandWordOf(argv: string[]): string | undefined {
+/** Index of the command word: the first argument that is neither an option nor an option's value; -1 if none. */
+function commandIndexOf(argv: string[]): number {
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
-    if (arg === "--") return argv[index + 1];
-    if (!arg.startsWith("-")) return arg;
+    if (arg === "--") return index + 1 < argv.length ? index + 1 : -1;
+    if (!arg.startsWith("-")) return index;
     if (SPLIT_OPTIONS.includes(arg.slice(2))) index++;
   }
-  return undefined;
+  return -1;
+}
+
+function commandWordOf(argv: string[]): string | undefined {
+  const index = commandIndexOf(argv);
+  return index < 0 ? undefined : argv[index];
+}
+
+/** `split <mode>` when the first positional after `split` is a mode, else `split`. */
+function splitTopicOf(argv: string[]): HelpTopic {
+  const mode = SPLIT_MODES.find((known) => known === commandWordOf(argv));
+  return mode === undefined ? "split" : `split ${mode}`;
+}
+
+/** The help topic named by argv's command word; undefined for no or an unknown command. */
+function helpTopicOf(argv: string[]): HelpTopic | undefined {
+  const index = commandIndexOf(argv);
+  const word = index < 0 ? undefined : argv[index];
+  const topic = ALL_TOPICS.find((known) => known === word);
+  if (topic === "split") return splitTopicOf(argv.slice(index + 1));
+  return topic;
+}
+
+function helpOf(argv: string[]): Parsed {
+  const topic = helpTopicOf(argv);
+  return { ok: true, cmd: topic === undefined ? { kind: "help" } : { kind: "help", topic } };
 }
 
 function usageOf(name: string | undefined): string {
@@ -282,7 +383,7 @@ function compileMatch(sources: string[]): { ok: true; patterns: RegExp[] } | { o
 export function parseArgs(argv: string[]): Parsed {
   // A bare `sarhad` is a usage error, so a gate that runs it without a command fails rather than passes.
   if (argv.length === 0) return { ok: false, error: { message: "no command given", usage: USAGE.general } };
-  if (argv.includes("--help") || argv.includes("-h")) return { ok: true, cmd: { kind: "help" } };
+  if (argv.includes("--help") || argv.includes("-h")) return helpOf(argv);
   if (argv.includes("--version")) return { ok: true, cmd: { kind: "version" } };
   const word = commandWordOf(argv);
   const raw = unsafeNodeParse(argv);
