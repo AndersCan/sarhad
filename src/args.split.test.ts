@@ -1,4 +1,5 @@
 import { HELP, parseArgs, USAGE } from "./args.ts";
+import { nameFindings } from "./nest/names.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -27,6 +28,44 @@ test("parseArgs: split refuses what it cannot run", () => {
   assert.deepEqual(parseArgs(["check", "--max-tokens", "9"]), { ok: false, error: { message: 'unknown option "--max-tokens" for check', usage: USAGE.check } });
 });
 
+test("parseArgs: split --name sets the chunk file prefix, only when given", () => {
+  assert.deepEqual(parseArgs(["split", "implement", "--max-tokens", "9", "--name", "impl", "--out", "o"]),
+    { ok: true, cmd: { kind: "split", mode: "implement", repo: ".", maxTokens: 9, json: false, paths: [], out: "o", name: "impl" } });
+  assert.deepEqual(parseArgs(["split", "implement", "--max-tokens", "9", "--out", "o"]),
+    { ok: true, cmd: { kind: "split", mode: "implement", repo: ".", maxTokens: 9, json: false, paths: [], out: "o" } });
+  for (const name of ["impl.calls", "a_b-c", "X9", "a.b.c.d.e.f.g.h.i"]) {
+    assert.deepEqual(parseArgs(["split", "callers", "--max-tokens", "9", "--symbol", "f.ts::g", "--out", "o", "--name", name]),
+      { ok: true, cmd: { kind: "split", mode: "callers", repo: ".", maxTokens: 9, json: false, paths: [], out: "o", name, symbol: { file: "f.ts", name: "g" } } });
+  }
+});
+
+test("parseArgs: split --name refuses what it cannot name", () => {
+  const usage = USAGE.split;
+  function bad(prefix: string) {
+    return `--name "${prefix}": use letters, digits, _ and -, with . between name parts; no / and no leading, trailing or double .`;
+  }
+  const refusals: [string[], string][] = [
+    [["--name", "impl"], "--name is for --out; give --out <dir> too"],
+    [["--name=", "--out", "o"], "--name needs a value"],
+    [["--name", "a/b", "--out", "o"], bad("a/b")],
+    [["--name", ".hidden", "--out", "o"], bad(".hidden")],
+    [["--name", "a..b", "--out", "o"], bad("a..b")],
+    [["--name", "a.", "--out", "o"], bad("a.")],
+    [["--name=-x", "--out", "o"], bad("-x")],
+    [["--name", "a b", "--out", "o"], bad("a b")],
+    [["--name", "ä", "--out", "o"], bad("ä")],
+    [["--name", "a.b.c.d.e.f.g.h.i.j.k", "--out", "o"], '--name "a.b.c.d.e.f.g.h.i.j.k": nests deeper than 10 levels'],
+  ];
+  for (const [extra, message] of refusals) {
+    assert.deepEqual(parseArgs(["split", "implement", "--max-tokens", "9", ...extra]), { ok: false, error: { message, usage } }, extra.join(" "));
+  }
+});
+
+test("parseArgs: --name is a split option only", () => {
+  assert.deepEqual(parseArgs(["check", "--name", "impl"]), { ok: false, error: { message: 'unknown option "--name" for check', usage: USAGE.check } });
+  assert.deepEqual(parseArgs(["start", "--name", "impl"]), { ok: false, error: { message: 'unknown option "--name" for start', usage: USAGE.start } });
+});
+
 test("parseArgs: after --, the command word is what an unknown option is blamed against", () => {
   // After --, "--json" is a positional: the command word, so it is an unknown command.
   assert.deepEqual(parseArgs(["--bogus", "--", "--json"]), { ok: false, error: { message: 'unknown command "--json"', usage: USAGE.general } });
@@ -34,4 +73,13 @@ test("parseArgs: after --, the command word is what an unknown option is blamed 
 
 test("split --help: implement covers untracked files too", () => {
   assert.match(HELP, /implement {2}tracked and untracked files/);
+});
+
+// A ten-part prefix gives ten-part agents (`-NN` adds no level), which names.ts accepts; split must take it too.
+test("split --name takes a prefix whose chunk agents nest exactly MAX_LEVELS deep", () => {
+  const prefix = "a.b.c.d.e.f.g.h.i.j";
+  const parents = ["a", "a.b", "a.b.c", "a.b.c.d", "a.b.c.d.e", "a.b.c.d.e.f", "a.b.c.d.e.f.g", "a.b.c.d.e.f.g.h", "a.b.c.d.e.f.g.h.i"];
+  assert.deepEqual(nameFindings([...parents, `${prefix}-01`]), [], "the chunk agent is a valid agent name");
+  const parsed = parseArgs(["split", "implement", "--max-tokens", "9", "--out", "o", "--name", prefix]);
+  assert.equal(parsed.ok, true, JSON.stringify(parsed));
 });

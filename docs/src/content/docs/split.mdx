@@ -78,8 +78,9 @@ Read every caller of a changed signature.
 
 - Without `--base`, the review covers uncommitted changes. Untracked files are included.
 - `--json` prints the same units and chunks as data instead of text.
-- `--out` writes one `chunk-NN.md` per chunk. `implement` and `callers` also write a `chunk-NN.yaml` scope per chunk. Chunk numbers have two or more digits.
-- Before writing, a run removes the `chunk-NN.md` and `chunk-NN.yaml` files an earlier run left in `<dir>`. If `<dir>` is inside the repo, those files are left out of the split. Keep `<dir>` outside the repo or git-ignored.
+- `--out` writes one `<prefix>-NN.md` per chunk. `implement` and `callers` also write a `<prefix>-NN.yaml` scope per chunk. Chunk numbers have two or more digits.
+- `--name <prefix>` sets the prefix, `chunk` by default. It needs `--out`. A prefix is one or more name parts joined by `.`, each part letters, digits, `_` or `-`, at most 10 parts. Any other value exits 2.
+- Before writing, a run removes the `<prefix>-NN.md` and `<prefix>-NN.yaml` files an earlier run with the same prefix left in `<dir>`. Files with other prefixes stay. If `<dir>` is inside the repo, chunk files of any prefix there are left out of the split. Keep `<dir>` outside the repo or git-ignored.
 - A chunk file that git tracks is never removed or overwritten. A run that would write one exits 2.
 - When `--path` matches none of what the mode finds, the result says so. In `--json`, the result carries `"pathMatchedNone": true`. `implement` sets it whenever `--path` matches nothing. The other modes set it only when an unfiltered run finds units.
 
@@ -173,6 +174,26 @@ src/b.ts: { edit: [h] }
 ```
 
 Top-level lines are open to every chunk scoped to that file. [`sarhad check`](/sarhad/report/) flags any edit outside the scope.
+
+### Several splits in one plan
+
+Give each split its own `--name` and share one `--out` folder. Chunk files then cannot collide:
+
+```sh
+sarhad split implement . --path src/mail.ts --max-tokens 200 --name impl --out /tmp/plan
+sarhad split callers . --symbol src/a.ts::f --max-tokens 200 --name calls --out /tmp/plan
+cp /tmp/plan/*.yaml .scopes/
+sarhad scopes .
+```
+
+```
+ERROR src/b.ts: calls-01 and fixer both edit g
+result: 1 ERROR, 0 WARN
+```
+
+This error means the plan gives one entity to two agents. Here `.scopes/fixer.yaml` already gives `g` in `src/b.ts` to `fixer`. Drop `g` from one of the two scope files, or hand that chunk to the agent that already owns it. Then run `sarhad scopes` again before `sarhad start`. A chunk set added after `start` joins as a layer when it widens nothing ([scopes](/sarhad/scopes/#adding-scopes-mid-run)).
+
+Chunk names are flat, so each chunk is its own top-level agent and no parent scope file is needed. A dotted prefix such as `impl.calls` nests the chunks under an existing `impl` agent instead.
 
 ### Budget and token estimate
 

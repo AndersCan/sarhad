@@ -217,9 +217,16 @@ function isNever(value: never): never {
   throw new Error(`unexpected value: ${String(value)}`);
 }
 
-export function chunkFileName(chunk: Chunk, options: { count: number }): string {
+interface ChunkFileNameOptions {
+  count: number;
+  prefix: string;
+}
+
+/** `<prefix>-NN`: at least two digits, wider when the chunk count needs it. */
+export function chunkFileName(chunk: Chunk, options: ChunkFileNameOptions): string {
   const width = String(options.count).length;
-  return `chunk-${String(chunk.id).padStart(Math.max(width, 2), "0")}`;
+  const number = String(chunk.id).padStart(Math.max(width, 2), "0");
+  return `${options.prefix}-${number}`;
 }
 
 export function renderJson(result: SplitResult, options: { files?: Map<number, string> }): string {

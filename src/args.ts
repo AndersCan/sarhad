@@ -1,6 +1,7 @@
 // Pure argument parsing for the sarhad CLI: no output, so each rule is checked on data.
 import { parseArgs as nodeParseArgs } from "node:util";
 import { parseSymbol } from "./callers/symbol.ts";
+import { MAX_LEVELS } from "./nest/names.ts";
 import type { SplitCommand } from "./split/command.ts";
 
 export type Command =
@@ -20,7 +21,7 @@ export const USAGE = {
   check: "usage: sarhad check [<repo>] [--json]",
   rebase: "usage: sarhad rebase <onto> [<repo>]",
   scopes: "usage: sarhad scopes [<repo>] [--json]",
-  split: "usage: sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--symbol <file>::<name>] [--path <glob>]... [--out <dir>] [--json]",
+  split: "usage: sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--symbol <file>::<name>] [--path <glob>]... [--out <dir>] [--name <prefix>] [--json]",
 };
 
 export const HELP = `usage: sarhad <command> [<repo>] [options]
@@ -76,6 +77,9 @@ options:
                     callers: and chunk-NN.yaml, a scope to copy into
                     .scopes/), first removing the chunk files a run before
                     left there
+  --name <prefix>   split --out: name the chunk files <prefix>-NN (default
+                    chunk), so chunk sets from several splits can sit in one
+                    .scopes/; a run removes only the files of its own prefix
   -h, --help   show this help and exit
   --version    print the version and exit
 
@@ -92,7 +96,7 @@ exit status:
 const COMMANDS = ["start", "check", "rebase", "scopes", "split"];
 const SPLIT_MODES = ["review", "conflict", "implement", "callers"] as const;
 // Every split option takes a value.
-const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out", "symbol"];
+const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out", "symbol", "name"];
 
 type Values = ReturnType<typeof nodeParseArgs>["values"];
 type Flags = { json: boolean; replan: boolean; positionals: string[]; values: Values };
@@ -101,7 +105,7 @@ type Broken = { word: string | undefined; unknownOption: string | undefined; mes
 
 const NODE_OPTIONS = {
   json: { type: "boolean" }, replan: { type: "boolean" }, "max-tokens": { type: "string" }, base: { type: "string" },
-  tiers: { type: "string" }, path: { type: "string", multiple: true }, out: { type: "string" }, symbol: { type: "string" },
+  tiers: { type: "string" }, path: { type: "string", multiple: true }, out: { type: "string" }, symbol: { type: "string" }, name: { type: "string" },
 } as const;
 
 // The one unsafe call: node:util throws on an unknown option, and that comes back as a value.
@@ -194,6 +198,18 @@ function splitError(message: string): Parsed {
   return { ok: false, error: { message, usage: USAGE.split } };
 }
 
+const NAME_PART = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/;
+
+/** A chunk prefix is name parts joined by dots, each a valid agent-name part; at most MAX_LEVELS parts. */
+function nameErrorOf(prefix: string): string | undefined {
+  const parts = prefix.split(".");
+  if (!parts.every((part) => NAME_PART.test(part))) {
+    return `--name "${prefix}": use letters, digits, _ and -, with . between name parts; no / and no leading, trailing or double .`;
+  }
+  if (parts.length > MAX_LEVELS) return `--name "${prefix}": nests deeper than ${MAX_LEVELS} levels`;
+  return undefined;
+}
+
 /** `split <mode> [<repo>]` and its options; positionals here are the ones after `split`. */
 function splitOf(flags: Flags): Parsed {
   const [modeWord, repoWord, extra] = flags.positionals;
@@ -205,16 +221,18 @@ function splitOf(flags: Flags): Parsed {
   if (typeof raw !== "string") return splitError("split needs --max-tokens <n>");
   if (!/^[1-9]\d*$/.test(raw)) return splitError(`--max-tokens must be a positive whole number, not "${raw}"`);
   if (!Number.isSafeInteger(Number(raw))) return splitError(`--max-tokens must be at most ${Number.MAX_SAFE_INTEGER}`);
-  const { base, tiers, out, path, symbol } = flags.values;
+  const { base, tiers, out, path, symbol, name } = flags.values;
   const emptyOptions = [
     { name: "base", empty: base === "" },
     { name: "tiers", empty: tiers === "" },
     { name: "out", empty: out === "" },
     { name: "symbol", empty: symbol === "" },
     { name: "path", empty: Array.isArray(path) && path.some((glob) => glob === "") },
+    { name: "name", empty: name === "" },
   ];
   const emptyOption = emptyOptions.find((option) => option.empty);
   if (emptyOption !== undefined) return splitError(`--${emptyOption.name} needs a value`);
+  if (name !== undefined && out === undefined) return splitError("--name is for --out; give --out <dir> too");
   if (mode !== "review" && base !== undefined) return splitError(`--base is for split review, not ${mode}`);
   if (mode !== "review" && tiers !== undefined) return splitError(`--tiers is for split review, not ${mode}`);
   if (mode !== "callers" && symbol !== undefined) return splitError(`--symbol is for split callers, not ${mode}`);
@@ -224,7 +242,12 @@ function splitOf(flags: Flags): Parsed {
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
   const paths = Array.isArray(path) ? path.filter((glob) => typeof glob === "string") : [];
   const command: SplitCommand = { mode, repo: repoWord ?? ".", maxTokens: Number(raw), json: flags.json, paths };
-  const optional = { base: text(base), tiers: text(tiers), out: text(out) };
+  const prefix = text(name);
+  if (prefix !== undefined) {
+    const nameError = nameErrorOf(prefix);
+    if (nameError !== undefined) return splitError(nameError);
+  }
+  const optional = { base: text(base), tiers: text(tiers), out: text(out), name: prefix };
   for (const [key, value] of Object.entries(optional)) if (value !== undefined) Object.assign(command, { [key]: value });
   if (parsed) command.symbol = parsed.symbol;
   return { ok: true, cmd: { kind: "split", ...command } };
