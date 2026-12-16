@@ -32,6 +32,7 @@ import { addedLine, addLayer, refusalLine } from "./stack/layer.ts";
 import { replanLines, replanOf } from "./stack/replan.ts";
 import { apiDelta } from "./report/api-delta.ts";
 import { onlyOptionalAdded } from "./hints/optional-members.ts";
+import { planHintLine, planHints } from "./grant/plan-hint.ts";
 
 const PLUGINS: Plugin[] = [typescript];
 
@@ -946,6 +947,11 @@ async function check(input: string, asJson: boolean): Promise<number> {
     const suspect = suspects.get(`${row.file}|${row.path}`);
     return suspect ? { ...row, suspect } : row;
   });
+  const hints = planHints(reported, {
+    scopes: claimingScopes,
+    scopeFiles: Object.keys(recorded.files),
+    containers: scopes.filter((scope) => containers.has(scope.agent)),
+  });
   const orphanApi = apiChanges.filter((a) => !shown.has(`${a.file}|${a.path}`)
     && !rows.some((r) => r.file === a.file && r.top === a.path && (r.type === "added" || r.type === "deleted")));
   // Hints: files mentioning a changed signature that no scope covers. Textual, so a hint only;
@@ -994,7 +1000,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const exit = creep || errors.length || planned.length ? 1 : 0;
 
   if (asJson) {
-    console.log(JSON.stringify({ base, replans, changes: reported, cosmetic, apiChanges, newErrors: errors, scopeErrors: planned, warnings,
+    console.log(JSON.stringify({ base, replans, changes: reported, planHints: hints, cosmetic, apiChanges, newErrors: errors, scopeErrors: planned, warnings,
       timings: Object.fromEntries(nowSnaps.map((s) => [s.plugin, s.ms])), exit }, null, 2));
     return exit;
   }
@@ -1020,6 +1026,8 @@ async function check(input: string, asJson: boolean): Promise<number> {
       say(`  ${mark} ${name} ${detail} ${flag}`);
       if (r.api && r.type !== "added") say(`      api: ${apiDelta(r.api.before, { after: r.api.after })}`);
     }
+    const hint = hints.find((h) => h.file === file);
+    if (hint) say(planHintLine(hint, { repo: input }));
   }
   for (const a of orphanApi) console.log(`API changed with no edit to it: ${a.file} ${a.path}: ${apiDelta(a.before, { after: a.after })}`);
   if (cosmetic.length) console.log(`cosmetic only, ignored: ${cosmetic.join(", ")}`);
