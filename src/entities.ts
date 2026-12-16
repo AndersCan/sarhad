@@ -3,6 +3,8 @@ import { Language, type Node, Parser, Query, type Tree } from "web-tree-sitter";
 import { createHash } from "node:crypto";
 import { LANGS, langFor, type LangSpec } from "./lang.ts";
 
+type EntityPart = { text: string; tokens: string };
+
 export type Entity = {
   path: string;       // qualified name inside the file: "Options::strict"
   name: string;
@@ -14,6 +16,8 @@ export type Entity = {
   endLine: number;
   /** For `<top-level>`, the 1-based lines its code sits on; its startLine..endLine range holds other entities too. */
   lines?: number[];
+  /** For `<top-level>`, its import lines and its other statements, each with its own text and token hash. */
+  parts?: { imports: EntityPart; statements: EntityPart };
   tokens: string;     // hash of leaf tokens without ordinary comments: equal means cosmetic-only edit
   suppressions: string[]; // suppression comments inside it (`// @ts-ignore`), trimmed
   shape: string;      // hash of tokens with this entity's own name blanked: finds renames/moves
@@ -78,6 +82,24 @@ function suppressionsOf(tokens: Node[]): string[] {
   return found;
 }
 
+interface PartOfOptions {
+  text: string; // the whole file's text
+}
+
+/** The text lines a top-level token list sits on (every row each token spans), and the hash of its token texts. */
+function partOf(tokens: Node[], options: PartOfOptions): EntityPart {
+  if (!tokens.length) return { text: "", tokens: "" };
+  const codeRows = new Set<number>();
+  for (const token of tokens) for (let row = token.startPosition.row; row <= token.endPosition.row; row++) codeRows.add(row);
+  const textLines = options.text.split("\n");
+  const rows = [...codeRows].sort((a, b) => a - b);
+  const rowTexts: string[] = [];
+  for (const row of rows) rowTexts.push(textLines[row]);
+  const tokenTexts: string[] = [];
+  for (const token of tokens) tokenTexts.push(token.text);
+  return { text: rowTexts.join("\n"), tokens: h(tokenTexts.join("\u0001")) };
+}
+
 /** Entities of one file, or null when no grammar covers it (the caller treats the file as one unit). */
 export async function extract(file: string, text: string): Promise<Entity[] | null> {
   const spec = langFor(file);
@@ -140,9 +162,14 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
     const rows = [...codeRows].sort((a, b) => a - b);
     const textLines = text.split("\n");
     const rowTexts = rows.map((row) => textLines[row]);
+    const importNodes = tree.rootNode.children.filter((node) => spec.importStatement(node));
+    function isImport(token: Node): boolean {
+      return importNodes.some((o) => token.startIndex >= o.startIndex && token.endIndex <= o.endIndex);
+    }
     out.push({ path: "<top-level>", name: "<top-level>", kind: "module", parent: null, exported: false,
       text: rowTexts.join("\n"), startLine: rows[0] + 1, endLine: rows[rows.length - 1] + 1,
       lines: rows.map((r) => r + 1),
+      parts: { imports: partOf(rest.filter(isImport), { text }), statements: partOf(rest.filter((t) => !isImport(t)), { text }) },
       tokens: h(toks), shape: h(toks), header: "", suppressions: suppressionsOf(rest) });
   }
   return out;

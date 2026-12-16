@@ -156,9 +156,16 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
   const notListed = (name: string) => (s: Scope) =>
     s.rule.append ? "scope is append-only" : `${name} not in ${s.agent}'s edit list`;
   if (c.path === "<top-level>") {
-    // Imports and top-level statements: any agent scoped to the file may need them.
-    for (const s of scopes) if (s.re.test(c.file)) agents.add(s.agent);
-    return { agents: [...agents], why: agents.size ? "" : "no scope covers this file" };
+    // Import lines go to any scope on the file that grants something; other statements need add, append or any.
+    const statementsTouched = !c.statements || c.statements.changed;
+    why = "no scope covers this file";
+    for (const scope of scopes) {
+      if (!scope.re.test(c.file)) continue;
+      if (!grantsSomething(scope)) why = `${scope.agent}'s scope grants nothing on ${c.file}`;
+      else if (statementsTouched && !(scope.rule.any || scope.rule.add || scope.rule.append)) why = `top-level statements need add in ${scope.agent}'s scope`;
+      else agents.add(scope.agent);
+    }
+    return { agents: [...agents], why: agents.size ? "" : why };
   }
   const newTop = c.type === "added" && !c.path.includes("::");
   const created = (r: Rule) => c.fileCreated && r.add;

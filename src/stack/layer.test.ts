@@ -157,8 +157,8 @@ test("addedLine lists added agents", () => {
 });
 
 /**
- * A glob with no value grants no edit, but claims() still gives it the file's <top-level> changes (imports, statements).
- * A new top-level agent with such a glob on a changed file takes over a pending CREEP: the layer must refuse it.
+ * A glob with no value grants nothing, so claims() gives it none of the file's <top-level> changes (imports, statements).
+ * The layer still refuses a new top-level agent whose glob matches a changed file, granting or not.
  */
 test("a new top-level agent whose rule-less glob matches a changed file is refused", () => {
   const recorded = { "a.yaml": "src/a.ts: any\n" };

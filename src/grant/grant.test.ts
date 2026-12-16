@@ -81,7 +81,7 @@ test("nestFindings reports an empty parent scope file's outside glob", () => {
   ]);
 });
 
-// A rule-less glob still claims the file's <top-level> changes, so a child's rule-less glob outside its parent reaches outside it.
+// A rule-less glob grants nothing, yet it still matches the file, so a child's such glob outside its parent is reported by outsideGlobs.
 test("a child's rule-less glob outside its parent reaches outside", () => {
   const files = { "a.yaml": "src/a.ts: any\n", "a.b.yaml": "secret/key.ts:\n" };
   const parsed = parseScopes(files);
@@ -92,7 +92,7 @@ test("a child's rule-less glob outside its parent reaches outside", () => {
   };
   const parentClaims = claims(topLevel, parsed.scopes.filter((scope) => scope.agent === "a")).agents;
   const childClaims = claims(topLevel, parsed.scopes.filter((scope) => scope.agent === "a.b")).agents;
-  assert.deepEqual([parentClaims, childClaims], [[], ["a.b"]]);
+  assert.deepEqual([parentClaims, childClaims], [[], []]);
   assert.deepEqual(outsideGlobs("a.b", { agents: ["a", "a.b"], scopes: parsed.scopes }), ["secret/key.ts"]);
 });
 
