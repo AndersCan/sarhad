@@ -61,3 +61,32 @@ base ceb1fb6c09be recorded for /home/you/shop; run 'sarhad check /home/you/shop'
 $ sarhad rebase main .
 sarhad: base ceb1fb6c09be holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check /home/you/shop', commit the edits, then run 'sarhad start /home/you/shop' again before rebasing
 ```
+
+### Take a hand fix out of check
+
+A planner who fixes a file by hand while agents run sees that edit as CREEP, with no suspect, because no scope claims it. Commit only the planner's own paths, then move the base onto that commit.
+
+```sh
+$ sarhad start .
+base dd9abf9a20ce recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
+$ sarhad check .
+src/money.ts
+  ~ add                body +1/-1
+src/other.ts
+  ~ name               body +1/-1         CREEP (no scope claims it)
+result: 1 CREEP, 0 new errors
+$ git add src/other.ts
+$ git commit -qm 'planner: fix name'
+$ sarhad rebase HEAD .
+base moved dd9abf9a20ce -> 2feeb0fb44d5 (1 commit brought in), scopes kept from dd9abf9a20ce; run 'sarhad check /home/you/shop'
+$ sarhad check .
+src/money.ts
+  ~ add                body +1/-1
+result: clean; 1 change since base 2feeb0fb44d5
+```
+
+The agents' uncommitted edits are still checked against their scopes, so `src/money.ts` stays in the report.
+
+- Commit only files no agent is editing. A commit of a file an agent edits takes that agent's edits into the base, unchecked.
+- Run `sarhad check` first to see which paths are the hand fix.
+- `rebase HEAD` refuses a base that `start` took with uncommitted edits. See the last refusal under [How](#how).

@@ -1,0 +1,115 @@
+/** End-to-end: a planner commits its own hand edit mid-run, then sarhad rebase HEAD keeps the agents' uncommitted edits checked against their scopes. */
+import { after, test } from "node:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import assert from "node:assert/strict";
+
+const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
+
+type Row = { file: string; path: string; creep: boolean; suspect?: string };
+type Report = { changes: Row[]; exit: number };
+interface GitOptions { args: string[] }
+
+const dirs: string[] = [];
+after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
+
+/** Runs the CLI with args and returns its result; output stays in memory. */
+function cli(args: string[]) {
+  return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 60_000 });
+}
+
+/** Runs git in dir and returns its trimmed stdout, failing the test if git fails. */
+function git(dir: string, options: GitOptions): string {
+  const result = spawnSync("git", options.args, { cwd: dir, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+/** Writes files relative to dir, creating directories. */
+function write(dir: string, files: Record<string, string>): void {
+  for (const file of Object.keys(files)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), files[file]);
+  }
+}
+
+/** A committed repo: src/money.ts, src/other.ts, and fill-01 (untracked) scoped to add in money.ts. */
+function initRepo(): string {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-coordinator-edit-"));
+  dirs.push(dir);
+  write(dir, {
+    "src/money.ts": "export function add(a: number, b: number): number { return a + b; }\nexport function zero(): number { return 0; }\n",
+    "src/other.ts": 'export function name(): string { return "x"; }\n',
+  });
+  git(dir, { args: ["init", "-q"] });
+  git(dir, { args: ["config", "user.email", "t@x"] });
+  git(dir, { args: ["config", "user.name", "t"] });
+  git(dir, { args: ["add", "-A"] });
+  git(dir, { args: ["commit", "-qm", "base"] });
+  write(dir, { ".scopes/fill-01.yaml": "src/money.ts: {edit: [add]}\n" });
+  return dir;
+}
+
+/** Parses the JSON check report; the shape is trusted because the CLI writes it. */
+function report(stdout: string): Report {
+  const parsed: Report = JSON.parse(stdout);
+  return parsed;
+}
+
+test("a planner commit of its own paths, then rebase HEAD, leaves the planner's change clean while the agent edits stay checked", () => {
+  const dir = initRepo();
+  assert.equal(cli(["start", dir]).status, 0);
+
+  write(dir, { "src/money.ts": "export function add(a: number, b: number): number { return b + a; }\nexport function zero(): number { return 0; }\n" });
+  write(dir, { "src/other.ts": 'export function name(): string { return "y"; }\n' });
+
+  const before = cli(["check", dir, "--json"]);
+  assert.equal(before.status, 1, before.stdout + before.stderr);
+  const beforeReport = report(before.stdout);
+  const creep = beforeReport.changes.find((r) => r.file === "src/other.ts" && r.path === "name");
+  assert.ok(creep, before.stdout);
+  assert.equal(creep.creep, true);
+  assert.equal("suspect" in creep, false);
+
+  git(dir, { args: ["add", "src/other.ts"] });
+  git(dir, { args: ["commit", "-qm", "planner: fix name"] });
+  const rebased = cli(["rebase", "HEAD", dir]);
+  assert.equal(rebased.status, 0, rebased.stderr);
+  assert.match(rebased.stdout, /base moved [0-9a-f]{12} -> [0-9a-f]{12} \(1 commit brought in\)/);
+
+  const after1 = cli(["check", dir, "--json"]);
+  assert.equal(after1.status, 0, after1.stdout + after1.stderr);
+  const afterReport = report(after1.stdout);
+  assert.equal(afterReport.changes.length, 1, after1.stdout);
+  assert.equal(afterReport.changes[0].file, "src/money.ts");
+  assert.equal(afterReport.changes[0].path, "add");
+  assert.equal(afterReport.changes[0].creep, false);
+  // git() trims stdout, so the porcelain leading space of " M" may be gone: accept both.
+  assert.match(git(dir, { args: ["status", "--porcelain"] }), /^ ?M src\/money\.ts$/m);
+
+  write(dir, { "src/money.ts": "export function add(a: number, b: number): number { return b + a; }\nexport function zero(): number { return 1; }\n" });
+  const stray = cli(["check", dir, "--json"]);
+  assert.equal(stray.status, 1, stray.stdout + stray.stderr);
+  const strayRow = report(stray.stdout).changes.find((r) => r.file === "src/money.ts" && r.path === "zero");
+  assert.ok(strayRow, stray.stdout);
+  assert.equal(strayRow.creep, true);
+  assert.equal(strayRow.suspect, "fill-01");
+});
+
+test("rebase HEAD refuses when start ran with uncommitted edits in the base", () => {
+  const dir = initRepo();
+  write(dir, { "src/money.ts": "export function add(a: number, b: number): number { return b + a; }\nexport function zero(): number { return 0; }\n" });
+  assert.equal(cli(["start", dir]).status, 0);
+
+  write(dir, { "src/other.ts": 'export function name(): string { return "y"; }\n' });
+  git(dir, { args: ["add", "src/other.ts"] });
+  git(dir, { args: ["commit", "-qm", "planner: fix name"] });
+
+  const refused = cli(["rebase", "HEAD", dir]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /holds edits that were not committed when start ran/);
+  assert.equal(readFileSync(join(dir, "src", "money.ts"), "utf8").includes("b + a"), true);
+});
