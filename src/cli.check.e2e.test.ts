@@ -357,7 +357,7 @@ test("start run again over pending edits, with HEAD unmoved, exits 2 and the edi
   write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
   const restarted = cli(["start", dir]);
   assert.equal(restarted.status, 2);
-  assert.match(restarted.stderr, /^sarhad: scopes would widen base [0-9a-f]{12}: g \(changed since recorded\)/m);
+  assert.match(restarted.stderr, /^sarhad: scopes differ from the plan recorded on base [0-9a-f]{12}: g \(changed since recorded\)/m);
   const checked = check(dir);
   assert.equal(checked.row("src/b.ts::x").creep, true);
   checked.exitIs(1);
@@ -1261,7 +1261,7 @@ test("re-running start on the same base keeps the scopes recorded first", () => 
   write(dir, { ".scopes/g.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
   const restarted = cli(["start", dir]);
   assert.equal(restarted.status, 2);
-  assert.match(restarted.stderr, /sarhad: scopes would widen base [0-9a-f]{12}: g \(changed since recorded\)/);
+  assert.match(restarted.stderr, /sarhad: scopes differ from the plan recorded on base [0-9a-f]{12}: g \(changed since recorded\)/);
   edit(dir, { file: "src/b.ts", before: "= 1", after: "= 2" });
   const checked = check(dir);
   assert.equal(checked.row("src/b.ts::x").creep, true);

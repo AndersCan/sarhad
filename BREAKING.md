@@ -81,7 +81,7 @@
   of the base by `start` and missed by `check`; now it is reported, and outside
   every scope it is CREEP, so `check` exits 1.
 - `start` on a base already recorded, with changed or removed scope files, now exits 2
-  and names each refused agent, as `sarhad: scopes would widen base <sha>: <agent> (<reason>); ...`.
+  and names each refused agent, as `sarhad: scopes differ from the plan recorded on base <sha>: <agent> (<reason>); ...`.
   It used to print the `WARN`, keep the first record and exit 0. Restore each recorded
   scope file as it was recorded, then run `sarhad start` again.
 - `start` on a clean tree whose recorded base is a snapshot on HEAD (for example after
@@ -92,6 +92,10 @@
   `why`) names them all, as `zero in no agent's edit list (fill-02, fill-03)` or `tax matches
   no agent's add patterns (a, b)`, joined with `; ` when the reasons differ. It used to name
   only one of the scopes.
+- `start`'s refusal of scope files that differ from the record now reads
+  `sarhad: scopes differ from the plan recorded on base <sha>: ...; undo or narrow those scope
+  changes, ...`, where 0.7.0 read `scopes would widen base <sha>: ...; undo or narrow those scope
+  files, ...`: a removed scope file is no widening. The per-agent reasons are unchanged.
 
 ## 0.5.0
 
