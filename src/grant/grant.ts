@@ -11,11 +11,33 @@ interface GrantOptions {
 }
 
 
+interface SegmentsInsideOptions {
+  parent: string;
+}
+
+/**
+ * True when wildcard child glob `child` matches only paths the parent glob `parent` matches, segment by segment (no `**` in child).
+ * A child segment is covered by the same text, or by a parent `<prefix>*` segment (prefix free of `*` and `?`) the child segment starts with.
+ */
+function segmentsInside(child: string, options: SegmentsInsideOptions): boolean {
+  if (child.includes("**")) return false;
+  const childSegs = child.split("/");
+  const parentSegs = options.parent.split("/");
+  if (childSegs.length !== parentSegs.length) return false;
+  return childSegs.every((seg, i) => {
+    const parentSeg = parentSegs[i];
+    if (seg === parentSeg) return true;
+    if (!parentSeg.endsWith("*")) return false;
+    const prefix = parentSeg.slice(0, -1);
+    return !/[*?]/.test(prefix) && seg.startsWith(prefix);
+  });
+}
+
 /** True when child glob `child` lies inside the parent scope's glob. */
 function globInside(child: string, parent: Scope): boolean {
   if (child === parent.glob || parent.glob === "**") return true;
   if (parent.glob.endsWith("/**")) return child.startsWith(parent.glob.slice(0, -2));
-  if (/[*?]/.test(child)) return false;
+  if (/[*?]/.test(child)) return segmentsInside(child, { parent: parent.glob });
   return parent.re.test(child);
 }
 
