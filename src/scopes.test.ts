@@ -75,3 +75,34 @@ test("a scope with no value, an empty mapping or an empty edit list grants nothi
     assert.deepEqual(scopesOf({ "alpha.yaml": text }).map(grantsSomething), [false], text);
   }
 });
+
+const TWO = "export function total() {\n  return 1;\n}\n";
+
+async function addedTop(name: string) {
+  const changes = await diffChanges([{ file: "src/cart.ts", before: TWO, after: `${TWO}function ${name}() {\n  return 2;\n}\n` }]);
+  const added = changes.find((change) => change.path === name);
+  assert.ok(added, `an added ${name}`);
+  return added;
+}
+
+test("add patterns: a new name goes to the agent whose add pattern is its longest start, add: true counting as the empty start", async () => {
+  const scopes = scopesOf({
+    "a.yaml": "src/cart.ts: {edit: [total], add: true}\n",
+    "b.yaml": "src/cart.ts: {add: [\"tot*\"]}\n",
+    "c.yaml": "src/cart.ts: {add: [\"totalTax*\", \"sum*\"]}\n",
+  });
+  assert.deepEqual(claims(await addedTop("helper"), scopes).agents, ["a"]);
+  assert.deepEqual(claims(await addedTop("totalOf"), scopes).agents, ["b"]);
+  assert.deepEqual(claims(await addedTop("totalTaxRate"), scopes).agents, ["c"]);
+  assert.deepEqual(claims(await addedTop("sumAll"), scopes).agents, ["c"]);
+});
+
+test("add patterns: a new name no pattern starts is CREEP, saying it matches none of the agent's add patterns", async () => {
+  const verdict = claims(await addedTop("helper"), scopesOf({ "b.yaml": "src/cart.ts: {edit: [total], add: [\"total*\"]}\n" }));
+  assert.deepEqual(verdict, { agents: [], why: "helper matches none of b's add patterns" });
+});
+
+test("add patterns: an add value that is neither a boolean nor patterns is refused", () => {
+  const parsed = parseScopes({ "b.yaml": "src/cart.ts: {add: total}\n" });
+  assert.deepEqual(parsed, { ok: false, message: 'scope "src/cart.ts" in .scopes/b.yaml: add pattern "total" must be a name start followed by one * (such as "total*")' });
+});

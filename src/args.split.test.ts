@@ -83,3 +83,18 @@ test("split --name takes a prefix whose chunk agents nest exactly MAX_LEVELS dee
   const parsed = parseArgs(["split", "implement", "--max-tokens", "9", "--out", "o", "--name", prefix]);
   assert.equal(parsed.ok, true, JSON.stringify(parsed));
 });
+
+test("parseArgs: split implement --match compiles each value as a multiline regex", () => {
+  const parsed = parseArgs(["split", "implement", "--max-tokens", "500", "--match", "skeleton-notimplemented", "--match", "^\\s*// TODO"]);
+  assert.ok(parsed.ok && parsed.cmd.kind === "split");
+  assert.deepEqual(parsed.cmd.match, [/skeleton-notimplemented/m, /^\s*\/\/ TODO/m]);
+});
+
+test("parseArgs: --match is refused outside implement, empty, or when it does not compile", () => {
+  const refusals: [string[], string][] = [
+    [["split", "review", "--max-tokens", "9", "--match", "x"], "--match is for split implement, not review"],
+    [["split", "implement", "--max-tokens", "9", "--match", ""], "--match needs a value"],
+    [["split", "implement", "--max-tokens", "9", "--match", "a("], '--match "a(" is not a regular expression: Invalid regular expression: /a(/m: Unterminated group'],
+  ];
+  for (const [argv, message] of refusals) assert.deepEqual(parseArgs(argv), { ok: false, error: { message, usage: USAGE.split } });
+});

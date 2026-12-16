@@ -1,0 +1,135 @@
+// The declarations an entity being filled names in its own file, shown beside it so its agent need not hunt for them.
+import type { Context, Row, Unit } from "../split/pack.ts";
+import { fenceFor } from "../split/pack.ts";
+import type { Entity } from "../entities.ts";
+import { commentStart, floorOf, headerSpan } from "./header.ts";
+
+export interface FileOptions {
+  /** Every entity `extract` found in the file, members and `<top-level>` included. */
+  entities: Entity[];
+  /** The file's lines, `lines[0]` being line 1: the text split on `\n`, a final empty string dropped, any `\r` kept. */
+  lines: string[];
+}
+
+const TOP_LEVEL = "<top-level>";
+
+/** The rows showing a top-level declaration: its comment block and its shown lines, each line once, in order. */
+export function declarationRows(entity: Entity, options: FileOptions): Row[] {
+  const commentTop = commentStart(options.lines, { line: entity.startLine, floor: floorOf(entity.startLine, options) });
+  const numbers = new Set<number>(rangeOf(commentTop, { end: entity.startLine - 1 }));
+  for (const line of declarationLines(entity, options)) numbers.add(line);
+  const sorted = [...numbers].sort((left, right) => left - right);
+  const rows: Row[] = [];
+  for (const line of sorted) rows.push({ text: options.lines[line - 1] ?? "", line });
+  return rows;
+}
+
+/** The lines of a declaration other than its comment block, per its kind. */
+function declarationLines(entity: Entity, options: FileOptions): number[] {
+  switch (entity.kind) {
+    case "interface":
+    case "type":
+    case "enum":
+      return rangeOf(entity.startLine, { end: entity.endLine });
+    case "class":
+      return classLines(entity, options);
+    case "variable":
+      return variableLines(entity);
+    default:
+      return spanLines(headerSpan(entity));
+  }
+}
+
+function classLines(entity: Entity, options: FileOptions): number[] {
+  const lines = spanLines(headerSpan(entity));
+  for (const member of options.entities) {
+    if (member.parent !== entity.path) continue;
+    for (const line of spanLines(headerSpan(member))) lines.push(line);
+  }
+  const endText = (options.lines[entity.endLine - 1] ?? "").trim();
+  if (/^[};]+$/.test(endText)) lines.push(entity.endLine);
+  return lines;
+}
+
+function variableLines(entity: Entity): number[] {
+  const index = entity.text.split("\n").findIndex((line) => line.includes("=>") || /[{[]$/.test(line.trim()));
+  return rangeOf(entity.startLine, { end: index === -1 ? entity.startLine : entity.startLine + index });
+}
+
+interface Span {
+  startLine: number;
+  endLine: number;
+}
+
+function spanLines(span: Span): number[] {
+  return rangeOf(span.startLine, { end: span.endLine });
+}
+
+interface RangeOptions {
+  end: number;
+}
+
+function rangeOf(start: number, options: RangeOptions): number[] {
+  const numbers: number[] = [];
+  for (let line = start; line <= options.end; line += 1) numbers.push(line);
+  return numbers;
+}
+
+/** The other top-level declarations of `selected`'s file that its text names, by start line, each with its rows. */
+export function contextOf(selected: Entity, options: FileOptions): Context[] {
+  const found: Context[] = [];
+  const byStart = [...options.entities].sort((left, right) => left.startLine - right.startLine);
+  for (const candidate of byStart) {
+    const isOther = candidate.parent === null && candidate.path !== TOP_LEVEL;
+    if (!isOther || candidate.name === selected.name) continue;
+    if (!isNamedIn(selected.text, { name: candidate.name })) continue;
+    found.push({ name: candidate.path, rows: declarationRows(candidate, options) });
+  }
+  return found;
+}
+
+interface IsNamedInOptions {
+  name: string;
+}
+
+/** Whether `options.name` occurs in `text` with no identifier character right before or after it. */
+function isNamedIn(text: string, options: IsNamedInOptions): boolean {
+  const { name } = options;
+  if (name.length === 0) return false;
+  for (let index = text.indexOf(name); index !== -1; index = text.indexOf(name, index + 1)) {
+    const before = [...text.slice(Math.max(0, index - 2), index)].at(-1);
+    const after = [...text.slice(index + name.length, index + name.length + 2)][0];
+    if (!isIdentifierChar(before) && !isIdentifierChar(after)) return true;
+  }
+  return false;
+}
+
+function isIdentifierChar(char: string | undefined): boolean {
+  return char !== undefined && /[\p{ID_Continue}$]/u.test(char);
+}
+
+export interface ContextTextOptions {
+  /** `<file>\0<name>` of every entity and context entry the chunk shows already. */
+  shown: Set<string>;
+}
+
+/** The markdown block showing a unit's context entries not already shown, or `""` when none are left. */
+export function contextText(unit: Unit, options: ContextTextOptions): string {
+  const kept: Context[] = [];
+  for (const entry of unit.context ?? []) {
+    if (!options.shown.has(`${unit.file}\0${entry.name}`)) kept.push(entry);
+  }
+  if (kept.length === 0) return "";
+  const bodies: string[] = [];
+  const names: string[] = [];
+  for (const entry of kept) {
+    const rowTexts: string[] = [];
+    for (const row of entry.rows) rowTexts.push(row.text);
+    bodies.push(rowTexts.join("\n"));
+    names.push(entry.name);
+  }
+  const body = bodies.join("\n\n");
+  const fence = fenceFor(body);
+  const heading = names.join(", ");
+  return [`## Context in ${unit.file}: ${heading}`, "", fence, body, fence].join("\n");
+}

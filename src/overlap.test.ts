@@ -73,3 +73,11 @@ test("an any scope of a and a sibling ab on one file is an ERROR", () => {
   );
   assert.deepEqual(got, [{ level: "ERROR", file: "src/a.ts", agents: ["a", "ab"], message: "a's any scope overlaps ab's" }]);
 });
+
+test("add patterns: two agents with different add patterns on one file are clean; an equal pattern is a WARN", () => {
+  const tracked = ["src/cart.ts"];
+  const clean = findings({ "a.yaml": "src/cart.ts: {add: true}\n", "b.yaml": "src/cart.ts: {add: [\"total*\"]}\n", "c.yaml": "src/cart.ts: {add: [\"totalTax*\"]}\n" }, { tracked });
+  assert.deepEqual(clean, []);
+  const same = findings({ "a.yaml": "src/cart.ts: {add: [\"sum*\", \"total*\"]}\n", "b.yaml": "src/cart.ts: {add: [\"total*\"]}\n" }, { tracked });
+  assert.deepEqual(same, [{ level: "WARN", file: "src/cart.ts", agents: ["a", "b"], message: "a and b may both add here; new names may collide" }]);
+});

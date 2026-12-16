@@ -1,10 +1,12 @@
-// .scopes/<agent>.yaml:  <glob>: any | append | { edit: [names], add: bool }
+// .scopes/<agent>.yaml:  <glob>: any | append | { edit: [names], add: bool | name patterns }
+import { addPrefixes, parseAdd } from "./grant/add.ts";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { isAlias, isMap, isScalar, parse, parseDocument } from "yaml";
 import type { Change } from "./diff.ts";
 
-type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean };
+/** `addPrefixes`: from `add: ["total*"]`, the starts of the new names the rule may add; absent when `add` is a boolean. */
+type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean; addPrefixes?: string[] };
 export type Scope = { agent: string; glob: string; re: RegExp; rule: Rule };
 
 type GlobOptions = { glob: string; fileName: string };
@@ -124,14 +126,47 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       }
       // A scalar edit is one name; as a string, includes() would match by substring
       const edit = typeof options.edit === "string" ? [options.edit] : options.edit ?? [];
+      const add = parseAdd(addValueOf(value), { glob, fileName });
+      if (!add.ok) return add;
+      const prefixes = add.addPrefixes ? { addPrefixes: add.addPrefixes } : {};
       scopes.push({ agent, glob, re: compiled.re,
-        rule: { edit, add: !!options.add, any: value === "any", append: value === "append" } });
+        rule: { edit, add: add.add, any: value === "any", append: value === "append", ...prefixes } });
     }
   }
   return { ok: true, scopes };
 }
 
 export type Verdict = { agents: string[]; why: string };
+
+/** A rule's `add` value, whatever its type; undefined for a scalar rule (`any`, `append`). */
+function addValueOf(value: unknown): unknown {
+  return value && typeof value === "object" && "add" in value ? value.add : undefined;
+}
+
+interface RankOptions {
+  name: string;
+}
+
+/** The length of the longest add start of `rule` that `name` begins with; -1 when the rule may add no such name. */
+function addRank(rule: Rule, options: RankOptions): number {
+  let rank = -1;
+  for (const prefix of addPrefixes(rule)) if (options.name.startsWith(prefix)) rank = Math.max(rank, prefix.length);
+  return rank;
+}
+
+interface AddsNewNameOptions {
+  file: string;
+  name: string;
+  scopes: Scope[];
+}
+
+/** A new name goes to the scopes whose add pattern is the longest start of it; `add: true` and `append` start every name. */
+function addsNewName(rule: Rule, options: AddsNewNameOptions): boolean {
+  const rank = addRank(rule, options);
+  let best = -1;
+  for (const scope of options.scopes) if (scope.re.test(options.file)) best = Math.max(best, addRank(scope.rule, options));
+  return rank >= 0 && rank === best;
+}
 
 interface NameCheck { top: string }
 
@@ -182,18 +217,20 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
     // Leaving the old file is an edit there; arriving is an add here. Both must be allowed.
     // Checked arriving first: when both ends refuse, the name the agent may not edit is the reason shown, not the add.
     const beforeTo = why;
-    const to = allows(c.file, (r) => r.add || r.append || created(r), () => `cannot add to ${c.file}`);
+    const arriving = allows(c.file, (r) => addsNewName(r, { file: c.file, name: c.top, scopes }) || created(r), () => `cannot add to ${c.file}`);
     const destRefused = why !== beforeTo;
     const sourceWhy = notListed(c.oldPath ?? c.path);
     // When the destination refused, only a scope that also covers the destination may replace that reason with a source one.
     const from = allows(oldFile, (r) => r.edit.includes(oldTop), (scope) => destRefused && !scope.re.test(c.file) ? why : sourceWhy(scope));
-    for (const a of from) if (to.has(a)) agents.add(a);
-    if (from.size && to.size && !agents.size) why = "move needs one agent allowed at both ends";
+    for (const a of from) if (arriving.has(a)) agents.add(a);
+    const noAgentAtBothEnds = from.size && arriving.size && !agents.size;
+    if (noAgentAtBothEnds) why = "move needs one agent allowed at both ends";
   } else {
     const names = c.type === "renamed" ? [c.oldPath!.split("::")[0], c.top] : [c.top];
     for (const a of allows(c.file,
-      (r) => created(r) || (newTop && (r.add || r.append)) || (!newTop && names.every((n) => r.edit.includes(n)) ),
-      notListed(c.top))) agents.add(a);
+      // A new name in a created file still goes by the longest add pattern, so `add: true` does not share it with a pattern's owner.
+      (r) => (!newTop && created(r)) || (newTop && addsNewName(r, { file: c.file, name: c.top, scopes })) || (!newTop && names.every((n) => r.edit.includes(n)) ),
+      (s) => newTop && s.rule.addPrefixes ? `${c.top} matches none of ${s.agent}'s add patterns` : notListed(c.top)(s))) agents.add(a);
   }
   return { agents: [...agents], why: agents.size ? "" : why };
 }
@@ -202,5 +239,5 @@ export const inAnyScope = (file: string, scopes: Scope[]) => scopes.some((s) => 
 
 /** Whether a scope grants any right; a glob with no value, `{}` or `{edit: []}` matches files but grants nothing. */
 export function grantsSomething(scope: Scope) {
-  return scope.rule.any || scope.rule.append || scope.rule.add || scope.rule.edit.length > 0;
+  return scope.rule.any || scope.rule.append || scope.rule.add || scope.rule.edit.length > 0 || (scope.rule.addPrefixes?.length ?? 0) > 0;
 }

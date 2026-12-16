@@ -9,6 +9,12 @@ export interface Row {
   line?: number;
 }
 
+/** A declaration of a unit's file shown beside it, read-only: its name and the lines that show it. */
+export interface Context {
+  name: string;
+  rows: Row[];
+}
+
 export interface Unit {
   file: string;
   rows: Row[];
@@ -25,6 +31,8 @@ export interface Unit {
   renamedFrom?: string;
   /** For a part, the unit it was cut from. */
   whole?: Unit;
+  /** implement --match: the declarations of the file that the unit's entities name; counted in `tokens` by the caller, shown on every part. */
+  context?: Context[];
 }
 
 export interface Chunk {

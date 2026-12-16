@@ -1,6 +1,6 @@
 import { type Chunk, cutUnit, type Unit, unitOf } from "./pack.ts";
 import assert from "node:assert/strict";
-import { chunkScope } from "./render.ts";
+import { chunkScope } from "../implement/scope.ts";
 import { test } from "node:test";
 
 test("parts: a part that holds only the last row removing an entity still names it", () => {
@@ -43,5 +43,5 @@ test("parts: implement on a file with thousands of entities finishes quickly", {
   const firstNames = chunks[0].units.flatMap((unit) => unit.entities);
   assert.deepEqual(chunkScope(chunks[0], { chunks }), { "many.ts": { edit: firstNames, add: true } });
   const middleNames = chunks[49].units.flatMap((unit) => unit.entities);
-  assert.deepEqual(chunkScope(chunks[49], { chunks }), { "many.ts": { edit: middleNames } });
+  assert.deepEqual(chunkScope(chunks[49], { chunks }), { "many.ts": { edit: middleNames, add: middleNames.map((name) => `${name}*`) } });
 });

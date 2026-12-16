@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { parse } from "yaml";
 import { type Chunk, type Unit, unitOf } from "./pack.ts";
 import {
-  chunkFileName, chunkScope, INTRO, renderChunk, renderJson, renderText, scopeYaml, splitEntityWarnings, type SplitResult,
+  chunkFileName, INTRO, renderChunk, renderJson, renderText, scopeYaml, splitEntityWarnings, type SplitResult,
 } from "./render.ts";
-import type { ScopeRule } from "./render.ts";
+import { chunkScope, type ScopeRule } from "../implement/scope.ts";
 import { estimateTokens } from "./tokens.ts";
 
 function unit(overrides: Partial<Unit> & { file: string }): Unit {
@@ -31,12 +31,12 @@ test("chunkScope: a file held only by this chunk is any", () => {
   assert.deepEqual(chunkScope(a, { chunks: [a, b] }), { "src/a.ts": "any" });
 });
 
-test("chunkScope: a file spread over two chunks gives the first add and edit, the second edit only", () => {
+test("chunkScope: a file spread over two chunks gives the first add and edit, the second edit and its entities' add patterns", () => {
   const first = chunk(1, [unit({ file: "src/a.ts", entities: ["one"] })]);
   const second = chunk(2, [unit({ file: "src/a.ts", entities: ["two"] })]);
   const chunks = [first, second];
   assert.deepEqual(chunkScope(first, { chunks }), { "src/a.ts": { edit: ["one"], add: true } });
-  assert.deepEqual(chunkScope(second, { chunks }), { "src/a.ts": { edit: ["two"] } });
+  assert.deepEqual(chunkScope(second, { chunks }), { "src/a.ts": { edit: ["two"], add: ["two*"] } });
 });
 
 test("chunkScope: an entity whose part index is 2 is not in an edit list", () => {
@@ -53,7 +53,7 @@ test("chunkScope: edit goes to the chunk whose part shows the entity, not the on
   const body = chunk(2, [unit({ file: "src/a.ts", entities: ["calc"], rows: [{ text: "function calc() {}", line: 20 }], part: { index: 2, count: 2 } })]);
   const chunks = [header, body];
   assert.deepEqual(chunkScope(header, { chunks }), { "src/a.ts": { edit: [], add: true } });
-  assert.deepEqual(chunkScope(body, { chunks }), { "src/a.ts": { edit: ["calc"] } });
+  assert.deepEqual(chunkScope(body, { chunks }), { "src/a.ts": { edit: ["calc"], add: ["calc*"] } });
 });
 
 test("chunkScope: add goes to the chunk with the file's first lines when a later run sits in an earlier chunk", () => {
@@ -61,7 +61,7 @@ test("chunkScope: add goes to the chunk with the file's first lines when a later
   const early = chunk(2, [unit({ file: "src/a.ts", entities: ["one"], rows: [{ text: "one", line: 1 }] })]);
   const chunks = [late, early];
   assert.deepEqual(chunkScope(early, { chunks }), { "src/a.ts": { edit: ["one"], add: true } });
-  assert.deepEqual(chunkScope(late, { chunks }), { "src/a.ts": { edit: ["two"] } });
+  assert.deepEqual(chunkScope(late, { chunks }), { "src/a.ts": { edit: ["two"], add: ["two*"] } });
 });
 
 test("chunkScope: a file with no entities spread over chunks is any for the chunk with its first lines only", () => {
@@ -95,7 +95,7 @@ test("chunkScope: an entity whose rows sit only in a later part is edited by the
   const second = chunk(2, [unit({ file: "src/a.ts", entities: ["b"], part: { index: 2, count: 2 } })]);
   const chunks = [first, second];
   assert.deepEqual(chunkScope(first, { chunks }), { "src/a.ts": { edit: ["a"], add: true } });
-  assert.deepEqual(chunkScope(second, { chunks }), { "src/a.ts": { edit: ["b"] } });
+  assert.deepEqual(chunkScope(second, { chunks }), { "src/a.ts": { edit: ["b"], add: ["b*"] } });
 });
 
 test("scopeYaml: parses back to the same object and quotes <top-level>", () => {

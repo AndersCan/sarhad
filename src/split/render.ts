@@ -1,12 +1,12 @@
 // A split's three outputs: a line per unit, JSON, and one markdown file per chunk to hand an agent.
 import { type Chunk, fenceFor, lineRange, type Unit } from "./pack.ts";
+import { chunkScope, type ScopeRule } from "../implement/scope.ts";
 import { callerScope } from "../callers/chunks.ts";
+import { contextText } from "../implement/context.ts";
 import { MENTION_MARK } from "../callers/units.ts";
 import { parse } from "yaml";
 
 export type SplitMode = "review" | "conflict" | "implement" | "callers";
-
-export type ScopeRule = "any" | { edit: string[]; add?: true };
 
 export interface SplitResult {
   mode: SplitMode;
@@ -18,6 +18,7 @@ export interface SplitResult {
   chunks: Chunk[];
   warnings: string[];
   pathMatchedNone?: true; // nothing to split only because --path left out what the mode found
+  match?: true; // implement --match: only the matching entities are work
 }
 
 function where(unit: Unit): string {
@@ -34,82 +35,6 @@ function totalTokens(chunks: Chunk[]): number {
   return chunks.reduce((total, chunk) => total + chunk.tokens, 0);
 }
 
-/**
- * What one implement chunk may change, as a .scopes file says it: `any` for a file the chunk holds whole. A file spread
- * over chunks gives each entity to the chunk with the first part that shows it (`edit`), and `add` to the chunk with
- * the file's first line; a file with no entities is `any` for that chunk alone.
- */
-export function chunkScope(chunk: Chunk, options: { chunks: Chunk[] }): Record<string, ScopeRule> {
-  const index = scopeIndexOf(options.chunks);
-  const scope: Record<string, ScopeRule> = {};
-  for (const file of new Set(chunk.units.map((unit) => unit.file))) {
-    // A name holding * or ? would read back as a glob that claims other files, so it may not hold a whole-file `any`.
-    const starred = /[*?]/.test(file);
-    const entry = index.get(file);
-    const onlyThisChunk = entry !== undefined && entry.owners.size === 1 && entry.owners.has(chunk.id);
-    if (!entry || onlyThisChunk) {
-      if (!starred) scope[file] = "any";
-      continue;
-    }
-    const first = entry.first === chunk.id;
-    if (!entry.named) {
-      if (first && !starred) scope[file] = "any";
-      continue;
-    }
-    const edit = [...(entry.edits.get(chunk.id) ?? [])];
-    if (edit.length > 0 || first) scope[file] = first ? { edit, add: true } : { edit };
-  }
-  // A rename's old path has no unit of its own: its chunk is the one holding the new path's first part, so one scope covers it.
-  const from = chunk.units.find((unit) => unit.renamedFrom && index.get(unit.file)?.first === chunk.id)?.renamedFrom;
-  if (from) scope[from] = "any";
-  return scope;
-}
-
-interface FileScope {
-  /** Ids of the chunks holding any unit of the file. */
-  owners: Set<number>;
-  /** Id of the chunk holding the file's first unit by line. */
-  first: number;
-  /** Whether any unit of the file names an entity. */
-  named: boolean;
-  /** Chunk id to the entities it is the first chunk to show, in the order the file names them. */
-  edits: Map<number, string[]>;
-}
-
-// chunkScope is asked once per chunk with the same array, so index each array's files once.
-const scopeIndexes = new WeakMap<Chunk[], Map<string, FileScope>>();
-
-function scopeIndexOf(chunks: Chunk[]): Map<string, FileScope> {
-  const cached = scopeIndexes.get(chunks);
-  if (cached) return cached;
-  const heldByFile = new Map<string, { id: number; unit: Unit }[]>();
-  for (const other of chunks) {
-    for (const unit of other.units) {
-      const held = heldByFile.get(unit.file) ?? [];
-      held.push({ id: other.id, unit });
-      heldByFile.set(unit.file, held);
-    }
-  }
-  const index = new Map<string, FileScope>();
-  for (const [file, held] of heldByFile) {
-    // A file's later run can fill an earlier chunk, so order its units by line, not by chunk.
-    held.sort((left, right) => (lineRange(left.unit)?.start ?? 0) - (lineRange(right.unit)?.start ?? 0));
-    const owner = new Map<string, number>();
-    for (const entry of held) {
-      for (const name of entry.unit.entities) if (!owner.has(name)) owner.set(name, entry.id);
-    }
-    const edits = new Map<number, string[]>();
-    for (const [name, id] of owner) {
-      const names = edits.get(id) ?? [];
-      names.push(name);
-      edits.set(id, names);
-    }
-    index.set(file, { owners: new Set(held.map((entry) => entry.id)), first: held[0].id, named: owner.size > 0, edits });
-  }
-  scopeIndexes.set(chunks, index);
-  return index;
-}
-
 interface ScopeOfOptions {
   result: SplitResult;
 }
@@ -117,7 +42,7 @@ interface ScopeOfOptions {
 /** What a chunk may change, for the modes that write a scope: implement and callers. */
 export function scopeOf(chunk: Chunk, options: ScopeOfOptions): Record<string, ScopeRule> | undefined {
   const { result } = options;
-  if (result.mode === "implement") return chunkScope(chunk, { chunks: result.chunks });
+  if (result.mode === "implement") return chunkScope(chunk, { chunks: result.chunks, ...(result.match ? { match: true } : {}) });
   if (result.mode === "callers") return callerScope(chunk);
   return undefined;
 }
@@ -135,7 +60,9 @@ export function scopeYaml(scope: Record<string, ScopeRule>): string {
       lines.push(`${yamlScalar(file)}: any`);
       continue;
     }
-    const add = rule.add ? ", add: true" : "";
+    const patterns = Array.isArray(rule.add) ? rule.add.map(yamlScalar) : [];
+    const listed = patterns.join(", ");
+    const add = rule.add === true ? ", add: true" : rule.add ? `, add: [${listed}]` : "";
     lines.push(`${yamlScalar(file)}: { edit: [${rule.edit.map(yamlScalar).join(", ")}]${add} }`);
   }
   return lines.length > 0 ? `${lines.join("\n")}\n` : "{}\n";
@@ -207,7 +134,7 @@ function emptyReason(result: SplitResult): string {
   switch (result.mode) {
     case "review": return missed ? "--path matched none of the changes since the base" : "no changes since the base";
     case "conflict": return missed ? "--path matched none of the unmerged files" : "no unmerged files";
-    case "implement": return missed ? "--path matched no non-empty text file" : "no files selected";
+    case "implement": return implementEmptyReason(result);
     case "callers": return missed ? "--path matched none of the files that name the symbol" : "nothing names the symbol outside its definition";
     default: return isNever(result.mode);
   }
@@ -215,6 +142,12 @@ function emptyReason(result: SplitResult): string {
 
 function isNever(value: never): never {
   throw new Error(`unexpected value: ${String(value)}`);
+}
+
+function implementEmptyReason(result: SplitResult): string {
+  const missed = result.pathMatchedNone === true;
+  if (result.match) return missed ? "--match matched no top-level entity in the files --path matched" : "--match matched no top-level entity";
+  return missed ? "--path matched no non-empty text file" : "no files selected";
 }
 
 interface ChunkFileNameOptions {
@@ -245,6 +178,7 @@ export function renderJson(result: SplitResult, options: { files?: Map<number, s
           file: unit.file, lines: range ? [range.start, range.end] : undefined, entities: unit.entities, tokens: unit.tokens,
           ...(unit.tier ? { tier: unit.tier, why: unit.why } : {}),
           ...(unit.part ? { part: `${unit.part.index}/${unit.part.count}` } : {}),
+          ...(unit.context ? { context: unit.context.map((entry) => entry.name) } : {}),
         };
       }),
     };
@@ -263,6 +197,13 @@ export const INTRO: Record<SplitMode, string> = {
   callers: `Update these call sites of the symbol below. A line starting with "${MENTION_MARK.trim()}" names it; the first two characters of each line are not in the file. Change only what the scope below allows; the rest is context.`,
 };
 
+/** Told to a chunk whose scope limits the names it may add. */
+export const ADD_PATTERNS = "A new top-level name you add to a file must start as one of its add patterns does (total* allows totalOf).";
+
+function hasAddPatterns(scope: Record<string, ScopeRule>): boolean {
+  return Object.values(scope).some((rule) => rule !== "any" && Array.isArray(rule.add));
+}
+
 /** The line a callers chunk names its symbol on. */
 export function symbolLine(symbol: string): string {
   return `Symbol: ${symbol}`;
@@ -279,13 +220,26 @@ export function renderChunk(chunk: Chunk, options: { result: SplitResult }): str
   if (result.symbol) out.push("", symbolLine(result.symbol));
   const scope = scopeOf(chunk, { result });
   if (scope) out.push("", "Scope:", "", "```yaml", scopeYaml(scope).trimEnd(), "```");
+  if (scope && hasAddPatterns(scope)) out.push("", ADD_PATTERNS);
   const language = result.mode === "review" ? "diff" : "";
+  // Each context declaration shows once a chunk, and not at all when the chunk holds it as work or shows all its lines (overload signatures).
+  const shown = new Set(chunk.units.flatMap((unit) => unit.entities.map((name) => `${unit.file}\0${name}`)));
+  const workLines = new Set(chunk.units.flatMap((unit) => unit.rows.map((row) => `${unit.file}\0${row.line}`)));
+  for (const unit of chunk.units) {
+    for (const entry of unit.context ?? []) {
+      const allShown = entry.rows.every((row) => workLines.has(`${unit.file}\0${row.line}`));
+      if (allShown) shown.add(`${unit.file}\0${entry.name}`);
+    }
+  }
   for (const unit of chunk.units) {
     const names = unit.entities.length > 0 ? `: ${unit.entities.join(", ")}` : "";
     const part = unit.part ? ` (${partLabel(unit)})` : "";
     const text = unit.rows.map((row) => row.text).join("\n");
     const fence = fenceFor(text);
     out.push("", `## ${where(unit)}${names}${part}`, "", `${fence}${language}`, text, fence);
+    const context = contextText(unit, { shown });
+    if (context) out.push("", context);
+    for (const entry of unit.context ?? []) shown.add(`${unit.file}\0${entry.name}`);
   }
   return `${out.join("\n")}\n`;
 }

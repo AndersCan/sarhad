@@ -1,8 +1,9 @@
 // `sarhad split`: cut a review, a merge's conflicts or an implementation into chunks that each fit a token budget.
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CHUNK_OVERHEAD, type Chunk, pack, type Unit } from "./pack.ts";
-import { chunkFileName, INTRO, renderChunk, renderJson, renderText, scopeOf, scopeYaml, splitEntityWarnings, type SplitMode, type SplitResult, symbolLine } from "./render.ts";
+import { ADD_PATTERNS, chunkFileName, INTRO, renderChunk, renderJson, renderText, scopeOf, scopeYaml, splitEntityWarnings, type SplitMode, type SplitResult, symbolLine } from "./render.ts";
 import { conflictUnits, implementUnits, reviewUnits } from "./sources.ts";
+import { contextText } from "../implement/context.ts";
 import { EMPTY_POLICY, parseTierPolicy, TIERS, type TierPolicy } from "./tiers.ts";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { callerUnits } from "../callers/find.ts";
@@ -28,6 +29,8 @@ export interface SplitCommand {
   name?: string;
   /** callers: the entity whose call sites are split. */
   symbol?: SymbolRef;
+  /** implement: only top-level entities whose text matches one of these are work. */
+  match?: RegExp[];
 }
 
 /** Exit code and what to print; a usage problem is a message for stderr and exit 2. */
@@ -63,12 +66,32 @@ function symbolText(symbol: SymbolRef): string {
 /** The units' share of the budget: what is left after the chunk's title and instructions (callers: and its symbol line), before any tier note. */
 function unitBudget(command: SplitCommand): number {
   const symbol = command.symbol ? estimateTokens(`\n${symbolLine(symbolText(command.symbol))}`) : 0;
-  return command.maxTokens - CHUNK_OVERHEAD - estimateTokens(INTRO[command.mode]) - symbol;
+  // An implement chunk with add patterns says how to name new entities, after its scope.
+  const addNote = command.mode === "implement" ? estimateTokens(`\n\n${ADD_PATTERNS}`) : 0;
+  return command.maxTokens - CHUNK_OVERHEAD - estimateTokens(INTRO[command.mode]) - symbol - addNote;
 }
 
-/** An implement or callers unit also costs its line in the chunk's scope, quotes included. */
-function withScopeCost(units: Unit[]): Unit[] {
-  return units.map((unit) => ({ ...unit, tokens: unit.tokens + estimateTokens(scopeYaml({ [unit.file]: { edit: unit.entities } })) }));
+/** An implement or callers unit also costs its line in the chunk's scope, quotes included, and (implement) its context block. */
+interface ScopeCostOptions {
+  /** implement: the scope may name add patterns, one per entity. */
+  patterns: boolean;
+  /** The units' share of a chunk: a context over half of it is dropped, since every part of the unit would repeat it. */
+  budget: number;
+}
+
+function withScopeCost(units: Unit[], options: ScopeCostOptions): Unit[] {
+  return units.map((unit) => {
+    const add = options.patterns && unit.entities.length > 0 ? { add: unit.entities.map((name) => `${name}*`) } : {};
+    const scope = estimateTokens(scopeYaml({ [unit.file]: { edit: unit.entities, ...add } }));
+    const context = unit.context ? estimateTokens(`\n${contextText(unit, { shown: new Set() })}\n`) : 0;
+    const withContext = unit.tokens + scope + context;
+    if (unit.context && context > options.budget / 2) {
+      const bare: Unit = { ...unit, tokens: unit.tokens + scope };
+      delete bare.context;
+      return bare;
+    }
+    return { ...unit, tokens: withContext };
+  });
 }
 
 /** A mode's units, or why it cannot find them (callers: a `--symbol` that names nothing). */
@@ -86,7 +109,10 @@ async function unitsFor(command: SplitCommand, options: UnitsForOptions): Promis
   switch (command.mode) {
     case "review": return { ok: true, units: await reviewUnits(repo, { patterns, policy, base: base ?? "HEAD" }) };
     case "conflict": return { ok: true, units: await conflictUnits(repo, { patterns }) };
-    case "implement": return { ok: true, units: withScopeCost(await implementUnits(repo, { patterns })) };
+    case "implement": {
+      const found = await implementUnits(repo, { patterns, match: command.match });
+      return { ok: true, units: withScopeCost(found.units, { patterns: true, budget: unitBudget(command) }), warnings: found.warnings };
+    }
     case "callers": return callersFound(command, { repo, patterns });
     default: return isNever(command.mode);
   }
@@ -105,7 +131,7 @@ function connectServer(top: string): Promise<Session | undefined> {
 async function callersFound(command: SplitCommand, options: CallersFoundOptions): Promise<Found> {
   if (command.symbol === undefined) return { ok: false, message: "split callers needs --symbol <file>::<name>" };
   const found = await callerUnits(options.repo, { symbol: command.symbol, patterns: options.patterns, connect: connectServer });
-  return found.ok ? { ok: true, units: withScopeCost(found.units), ...(found.warnings ? { warnings: found.warnings } : {}) } : found;
+  return found.ok ? { ok: true, units: withScopeCost(found.units, { patterns: false, budget: unitBudget(command) }), ...(found.warnings ? { warnings: found.warnings } : {}) } : found;
 }
 
 function isNever(value: never): never {
@@ -232,6 +258,7 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const notes = Object.fromEntries(TIERS.flatMap((tier) => (policy[tier].note ? [[tier, policy[tier].note]] : [])));
   const draft: SplitResult = { mode: command.mode, maxTokens: command.maxTokens, ...(base ? { base } : {}), notes, chunks, warnings: [] };
   if (command.symbol) draft.symbol = symbolText(command.symbol);
+  if (command.match) draft.match = true;
   if (pathMatchedNone) draft.pathMatchedNone = pathMatchedNone;
   const measured = chunks.map((chunk) => measure(chunk, { result: draft }));
   const result: SplitResult = { ...draft, chunks: measured, warnings: [...foundWarnings, ...warningsOf(measured, { maxTokens: command.maxTokens })] };
