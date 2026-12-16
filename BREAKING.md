@@ -80,6 +80,10 @@
   and names each refused agent, as `sarhad: scopes would widen base <sha>: <agent> (<reason>); ...`.
   It used to print the `WARN`, keep the first record and exit 0. Restore each recorded
   scope file as it was recorded, then run `sarhad start` again.
+- `start` on a clean tree whose recorded base is a snapshot on HEAD (for example after
+  `git stash`) now keeps that base and its plan: new scope files are added as layers, a
+  widening exits 2, and `--replan` replaces the plan with the count carried over. It used
+  to record HEAD as a fresh base and drop the plan.
 
 ## 0.5.0
 

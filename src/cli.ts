@@ -376,6 +376,61 @@ function scopesAsWritten(repo: string): { scopes: Scope[] } | { unreadable: stri
   }
 }
 
+interface StashedFilesOptions {
+  base: string;
+}
+
+/**
+ * Files that the stash entries on HEAD change against `base`, sorted and de-duplicated. Only entries whose first parent is HEAD
+ * count, as `git stash` makes them; untracked files sit in a third parent. Scope files are left out. Undefined when no entry
+ * has HEAD as first parent: the edits were discarded, so the base is no stash.
+ */
+function stashedFiles(repo: string, options: StashedFilesOptions): string[] | undefined {
+  const { base } = options;
+  const head = git(repo, ["rev-parse", "HEAD"]);
+  const listed = git(repo, ["stash", "list", "--format=%H %P"]);
+  const lines = listed.split("\n").filter((line) => line !== "");
+  const entries = lines.map((line) => line.split(" "));
+  const own = entries.filter(([, ...parents]) => parents[0] === head);
+  if (own.length === 0) return undefined;
+  const files = new Set<string>();
+  for (const [sha, ...parents] of own) {
+    const changed = gitFields(repo, { args: ["diff", "--name-only", "--no-renames", "--no-relative", "-z", base, sha], input: "" });
+    if (parents.length > 2) changed.push(...gitFields(repo, { args: ["ls-tree", "-r", "--name-only", "-z", "--full-tree", `${sha}^3`], input: "" }));
+    for (const file of changed) if (file !== "" && !file.startsWith(".scopes/")) files.add(file);
+  }
+  return [...files].sort();
+}
+
+interface StashedOptions {
+  repo: string;
+  base: string;
+  scopesFile: string;
+  replan: boolean;
+  changed: string[];
+}
+
+/** Scope files against a stashed snapshot base: as for pending edits, but none are in the tree. The base is kept, never rewritten. */
+function stashedScopes(options: StashedOptions): number {
+  const { repo, base, scopesFile, replan, changed } = options;
+  const shortBase = base.slice(0, 12);
+  if (replan) {
+    applyReplan(replanStep({ repo, base, scopesFile, changed, pending: [] }), { shortBase });
+    return 0;
+  }
+  const layered = addScopeLayers({ repo, base, scopesFile, changed, pending: [] });
+  switch (layered.step) {
+    case "refused": return 2;
+    case "added":
+      layered.write();
+      return 0;
+    case "unchanged":
+      console.log(`scopes unchanged since recorded on base ${shortBase}; base kept, though the working tree no longer holds its uncommitted edits`);
+      return 0;
+    default: return isNever(layered);
+  }
+}
+
 interface StartOptions {
   replan: boolean;
 }
@@ -424,12 +479,15 @@ async function start(input: string, options: StartOptions): Promise<number> {
     const headUnmoved = previousHead === head;
     // Same tree as the record means no edits since it: a snapshot re-taken under another identity is not an edit.
     const editsPending = base !== head && git(repo, ["rev-parse", `${base}^{tree}`]) !== git(repo, ["rev-parse", `${previous}^{tree}`]);
+    const previousScopesFile = join(baseCacheDir(state, previous), "scopes.json");
+    // A stashed snapshot base keeps its plan: its scopes are layered or replanned on it, and it is never re-baselined.
+    const stashed = headUnmoved && base === head && previous !== head && Object.keys(readRecord(previousScopesFile).files).length > 0 ? stashedFiles(repo, { base: previous }) : undefined;
+    if (stashed !== undefined) return stashedScopes({ repo, base: previous, scopesFile: previousScopesFile, replan, changed: stashed });
     if (headUnmoved && editsPending) {
       const changes = fileChanges(repo, previous);
       const changedFiles = [...new Set(changes.flatMap((change) => change.oldFile === undefined ? [change.file] : [change.file, change.oldFile]))].sort();
       // Edits pending on the recorded base may add scope layers to its record; they never need a clean tree.
       const pending = (await diffChanges(changes)).filter((change) => change.type !== "cosmetic");
-      const previousScopesFile = join(baseCacheDir(state, previous), "scopes.json");
       if (replan) {
         applyReplan(replanStep({ repo, base: previous, scopesFile: previousScopesFile, changed: changedFiles, pending }), { shortBase: previousShort });
         return 0;
