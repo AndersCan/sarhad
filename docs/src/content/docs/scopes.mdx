@@ -218,7 +218,7 @@ src/cart.ts: { edit: [lineTotal], add: ["lineTotal*"] }
 
 With `split implement --match`, chunk scopes use add patterns and never `any` or `add: true`, so chunks from one split check clean together. On a recorded base, a chunk scope that overlaps an existing scope makes `start` exit 2: pick files no scope covers, or narrow the split with `--path`. On a first start with no record, the overlap only prints the ERROR and `start` exits 0 ([split](/sarhad/split/)).
 
-If a layer would widen the record, `start` exits 2 and records nothing, naming each refused agent and the reason. Each reason is one of `removed since recorded`, `changed since recorded`, `matches changed file <file>`, `leaves <file> unclaimed`, `overlaps <agent> on <glob>`, `parent <agent> has no scope file`, `parent <agent> refused`, `reaches outside <parent>: <glob>`, `has an empty name part`, `nests deeper than 10 levels`, or `scopes do not read`.
+If the scope files differ from the record in a way a layer may not (a widening, or a recorded file changed or removed), `start` exits 2 and records nothing, naming each refused agent and the reason. Each reason is one of `removed since recorded`, `changed since recorded`, `matches changed file <file>`, `leaves <file> unclaimed`, `overlaps <agent> on <glob>`, `parent <agent> has no scope file`, `parent <agent> refused`, `reaches outside <parent>: <glob>`, `has an empty name part`, `nests deeper than 10 levels`, or `scopes do not read`.
 
 ### Replacing the plan
 
@@ -254,7 +254,7 @@ A layer a plain start accepts is added as a plain layer, with the plain output a
 - Edits are pending, HEAD has not moved since the last `start`, and the tree differs from the recorded base: `working tree changed since base <sha>; ...`
 - The scope files do not read, whether or not edits are pending: `sarhad: scopes do not read: <reason>; fix .scopes, then run 'sarhad start <repo>' again`. Nothing is recorded.
 - Uncommitted edits touch files no scope covers: `uncommitted edits outside every scope: <files>; ...`
-- A later start on the same base would widen the recorded scopes: `sarhad: scopes would widen base <sha>: <agent> (<reason>); undo or narrow those scope files, then run 'sarhad start <repo>' again, or replace the plan with 'sarhad start --replan <repo>'`. The reasons are listed under [Adding scopes mid-run](#adding-scopes-mid-run). Nothing is recorded.
+- A later start on the same base would change the recorded scopes in a way a layer may not: `sarhad: scopes differ from the plan recorded on base <sha>: <agent> (<reason>); undo or narrow those scope changes, then run 'sarhad start <repo>' again, or replace the plan with 'sarhad start --replan <repo>'`. The reasons are listed under [Adding scopes mid-run](#adding-scopes-mid-run). Nothing is recorded.
 
 ```sh
 sarhad start /home/you/shop

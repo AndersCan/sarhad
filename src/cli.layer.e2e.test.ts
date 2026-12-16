@@ -94,7 +94,7 @@ test("a start after edits that widens a recorded scope file is refused, exit 2, 
   write(dir, { ".scopes/a.yaml": "src/**: any\ndocs/**: any\n" });
   const restarted = cli(["start", dir]);
   assert.equal(restarted.status, 2);
-  assert.match(restarted.stderr, /sarhad: scopes would widen base [0-9a-f]{12}: a \(changed since recorded\); /);
+  assert.match(restarted.stderr, /sarhad: scopes differ from the plan recorded on base [0-9a-f]{12}: a \(changed since recorded\); /);
   const checked = check(dir);
   assert.deepEqual(agentsOf(checked.report, { file: "src/a.ts" }), ["a"]);
 });
