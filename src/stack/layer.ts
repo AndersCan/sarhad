@@ -230,7 +230,7 @@ export function addLayer(recorded: Record<string, string>, options: LayerOptions
 export function refusalLine(refused: Refusal[], options: RefusalLineOptions): string {
   const refusalItems = refused.map((entry) => `${entry.agent} (${entry.why})`);
   const refusalList = refusalItems.join("; ");
-  return `sarhad: scopes would widen base ${options.base}: ${refusalList}; undo or narrow those scope files, then run 'sarhad start ${options.repo}' again`;
+  return `sarhad: scopes would widen base ${options.base}: ${refusalList}; undo or narrow those scope files, then run 'sarhad start ${options.repo}' again, or replace the plan with 'sarhad start --replan ${options.repo}'`;
 }
 
 export function addedLine(added: string[], options: AddedLineOptions): string {

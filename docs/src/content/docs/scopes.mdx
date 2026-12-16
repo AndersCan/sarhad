@@ -160,6 +160,28 @@ For example, start on a base whose `a.yaml` is `src/**: any`. Then an orchestrat
 
 If a layer would widen the record, `start` exits 2 and records nothing, naming each refused agent and the reason. Each reason is one of `removed since recorded`, `changed since recorded`, `matches changed file <file>`, `leaves <file> unclaimed`, `overlaps <agent> on <glob>`, `parent <agent> has no scope file`, `parent <agent> refused`, `reaches outside <parent>: <glob>`, `has an empty name part`, `nests deeper than 10 levels`, or `scopes do not read`.
 
+### Replacing the plan
+
+Use `--replan` when a planner re-plans before the edits are committed. A plain `start` refuses a widen; `start --replan` replaces the recorded scope files with the current ones:
+
+```sh
+sarhad start --replan /home/you/shop
+```
+
+```
+scopes replaced on base bdc04e45b257 (replan 1): dropped fill-cart; added checkout; changed none
+  src/cart.ts::addItem: fill-cart -> CREEP
+  src/cart.ts::total: CREEP -> checkout
+```
+
+The command exits 0. The first line gives the base, the replan count (how many times this base has been replanned), and the agents dropped, added and changed (same name, new file text). Each shift line gives an entity's claim before and after the replan: `<file>::<entity>: <before> -> <after>`, where `CREEP` means no agent claims it. When no pending change changes its claim, the line `no pending change changes its claim` is printed instead.
+
+A layer a plain start accepts is added as a plain layer, with the plain output and no replan count. When the scope files equal the record, nothing is written and the output is `scopes unchanged since recorded on base <sha>; nothing replaced`.
+
+`--replan` with no scope files exits 2 with `sarhad: --replan needs scope files in .scopes/; nothing replaced`. Edits still pending are judged by the new plan.
+
+`check` then prints a `WARN` line, and the `replans` count in its JSON stays above 0 on that base, through later layers and `rebase`. Treat it as a stop for a human look: a replan can turn `CREEP` into claimed changes.
+
 ### Overlap after the fact
 
 `check` runs after the work. A change that two agents' scopes both allow is flagged `OVERLAP`, with the agents named, except a `<top-level>` change, which is never flagged `OVERLAP`. A change no scope allows is flagged `CREEP`.
@@ -172,7 +194,7 @@ If a layer would widen the record, `start` exits 2 and records nothing, naming e
 - Edits are pending, HEAD has not moved since the last `start`, and the tree differs from the recorded base: `working tree changed since base <sha>; ...`
 - The scope files do not read, whether or not edits are pending: `sarhad: scopes do not read: <reason>; fix .scopes, then run 'sarhad start <repo>' again`. Nothing is recorded.
 - Uncommitted edits touch files no scope covers: `uncommitted edits outside every scope: <files>; ...`
-- A later start on the same base would widen the recorded scopes: `sarhad: scopes would widen base <sha>: <agent> (<reason>); undo or narrow those scope files, then run 'sarhad start <repo>' again`. The reasons are listed under [Adding scopes mid-run](#adding-scopes-mid-run). Nothing is recorded.
+- A later start on the same base would widen the recorded scopes: `sarhad: scopes would widen base <sha>: <agent> (<reason>); undo or narrow those scope files, then run 'sarhad start <repo>' again, or replace the plan with 'sarhad start --replan <repo>'`. The reasons are listed under [Adding scopes mid-run](#adding-scopes-mid-run). Nothing is recorded.
 
 ```sh
 sarhad start /home/you/shop
