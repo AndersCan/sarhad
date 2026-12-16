@@ -23,7 +23,7 @@ src/a.ts
   ! a                  sig                
 src/b.ts
   ! b                  sig                CREEP (no scope claims it)
-WARN 1 commits since base 7be1e3e85380 are also on main; if you rebased or merged it in, run 'sarhad rebase main'
+WARN 1 commit since base 7be1e3e85380 is also on main; if you rebased or merged it in, run 'sarhad rebase main'
 result: 1 CREEP, 0 new errors
 ```
 
@@ -35,7 +35,7 @@ Move the base onto `main` and check again.
 
 ```sh
 $ sarhad rebase main .
-base moved 7be1e3e85380 -> cd169f47faf2 (1 commits brought in), scopes kept from 7be1e3e85380; run 'sarhad check /home/you/shop'
+base moved 7be1e3e85380 -> cd169f47faf2 (1 commit brought in), scopes kept from 7be1e3e85380; run 'sarhad check /home/you/shop'
 $ sarhad check .
 src/a.ts
   ! a                  sig                

@@ -1454,7 +1454,7 @@ test("sarhad#59: a tsconfig with no rootDir still reports a new compiler error",
   edit(dir, { file: "src/a.ts", before: "return n + x;", after: "return \"s\";" });
   const checked = cli(["check", dir]);
   assert.equal(checked.status, 1, checked.stdout);
-  assert.match(checked.stdout, /^tsc: \+1 errors/m);
+  assert.match(checked.stdout, /^tsc: \+1 error\b/m);
 });
 
 test("sarhad#59: a tsc error with no file, such as a missing files entry, is counted by start", () => {
@@ -1463,7 +1463,7 @@ test("sarhad#59: a tsc error with no file, such as a missing files entry, is cou
   for (const args of [["add", "-A"], ["commit", "-qm", "missing files entry"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
   const started = cli(["start", dir]);
   assert.equal(started.status, 0, started.stderr);
-  assert.match(started.stdout, /^tsc: base has 1 errors/m);
+  assert.match(started.stdout, /^tsc: base has 1 error\b/m);
 });
 
 test("a changed signature names the same files outside every scope from a subfolder as from the root", () => {

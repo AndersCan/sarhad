@@ -46,6 +46,6 @@ test("check after start in a subfolder without a tsconfig still runs tsc from th
   git({ cwd: dir, args: ["commit", "-qm", "break the type"] });
 
   const checked = run(["check", dir], { cwd: dir });
-  assert.match(checked.stdout, /tsc: \+1 errors\s+src\/a\.ts:1 TS2322/);
+  assert.match(checked.stdout, /tsc: \+1 error\s+src\/a\.ts:1 TS2322/);
   assert.doesNotMatch(checked.stdout + checked.stderr, /no type check/);
 });
