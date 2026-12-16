@@ -8,6 +8,9 @@
   neither, so such edits are now CREEP. The `<top-level>` line reads `imports +a/-r` or
   `statements +a/-r` (was `imports/statements +a/-r`); its JSON row gains `imports` and
   `statements`, each `{ changed, linesAdded, linesRemoved }`.
+- A `<<` key in a scope file is refused. YAML 1.2 reads it as a plain key, not a merge, so
+  the fields it was meant to merge in (`add`, `edit`, whole globs) were dropped with no
+  error. Write the fields out.
 - A scope's `add` must be `true`, `false` or name patterns such as `"total*"`. Any other
   value used to read as true when truthy (`add: 1`, `add: yes`); now it is refused, and a
   string is read as a pattern.
