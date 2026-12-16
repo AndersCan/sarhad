@@ -98,7 +98,7 @@ base 8a5083944e63 recorded for /home/you/shop; run 'sarhad check /home/you/shop'
 
 `start` writes the base to `.git/sarhad/`. It also compiles the tree and stores the TypeScript result there, so `check` compiles only the current tree. A public declaration is an exported name; the base has two here.
 
-`start` does not need a clean tree. It commits the working tree as a `sarhad base snapshot` commit on top of HEAD, without moving HEAD, the index or the stash. It refuses when an uncommitted edit lies outside every scope, or when a scope file does not read.
+`start` does not need a clean tree. It commits the working tree as a `sarhad base snapshot` commit on top of HEAD, without moving HEAD, the index or the stash. It refuses when an uncommitted edit lies outside every scope, or when a scope file does not read. A later `start` with no uncommitted edits (after `git stash`, say) keeps that snapshot base and its plan, and prints `scopes unchanged since recorded on base <sha>; base kept, ...` when the scope files did not change.
 
 ### Let the agents work
 
