@@ -104,7 +104,13 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
     /** A !!omap parses to a Map, not an array: refuse it as a list too */
     if (Array.isArray(doc) || doc instanceof Map) return { ok: false, message: `.scopes/${fileName}: a list is not a mapping of globs` };
     for (const [glob, value] of Object.entries(doc)) {
-      const options = (value && typeof value === "object" ? value : {}) as { edit?: string[] | string; add?: boolean };
+      // A merge key parses as a plain "<<" key, so its fields were dropped with no error.
+      const hasMergeKeyField = value !== null && typeof value === "object" && Object.hasOwn(value, "<<");
+      const isMergeKey = glob === "<<" || hasMergeKeyField;
+      if (isMergeKey) {
+        return { ok: false, message: `scope "${glob}" in .scopes/${fileName}: a merge key (<<) is not read; write its fields out` };
+      }
+      const options =(value && typeof value === "object" ? value : {}) as { edit?: string[] | string; add?: boolean };
       const compiled = globRe({ glob, fileName });
       if (!compiled.ok) return compiled;
       const isScalar = value !== null && typeof value !== "object";
