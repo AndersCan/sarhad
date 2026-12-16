@@ -235,7 +235,7 @@ scopes replaced on base bdc04e45b257 (replan 1): dropped fill-cart; added checko
   src/cart.ts::total: CREEP -> checkout
 ```
 
-The command exits 0. The first line gives the base, the replan count (how many times this base has been replanned), and the agents dropped, added and changed (same name, new file text). Each shift line gives an entity's claim before and after the replan: `<file>::<entity>: <before> -> <after>`, where `CREEP` means no agent claims it. When no pending change changes its claim, the line `no pending change changes its claim` is printed instead.
+The command exits 0. The first line gives the base, the replan count (how many times `--replan` replaced this base's recorded scopes; on a base that recorded none, a first plan counts as one when edits are pending or with `--keep-base`), and the agents dropped, added and changed (same name, new file text). Each shift line gives an entity's claim before and after the replan: `<file>::<entity>: <before> -> <after>`, where `CREEP` means no agent claims it. When no pending change changes its claim, the line `no pending change changes its claim` is printed instead.
 
 A layer a plain start accepts is added as a plain layer, with the plain output and no replan count. When the scope files equal the record, nothing is written and the output is `scopes unchanged since recorded on base <sha>; nothing replaced`. A scope file renamed between `.yaml` and `.yml` (same agent, same text) is not a replan: the record takes the new name, the count stays, and the output is `scope files renamed on base <sha>: a.yaml -> a.yml; nothing replaced`.
 
