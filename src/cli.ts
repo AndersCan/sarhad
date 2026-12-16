@@ -5,7 +5,7 @@
 // sarhad split <mode> [repo] --max-tokens <n>  cut a review, conflicts or an implementation into chunks
 // sarhad --help | --version
 import { claims, grantsSomething, inAnyScope, parseScopes, readScopeFiles, type Scope } from "./scopes.ts";
-import { type Command, HELP, parseArgs } from "./args.ts";
+import { type Command, helpText, parseArgs } from "./args.ts";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -1050,7 +1050,7 @@ async function splitCommand(cmd: Extract<Command, { kind: "split" }>): Promise<n
 }
 
 function run(cmd: Command): Promise<number> {
-  if (cmd.kind === "help") { process.stdout.write(HELP); return Promise.resolve(0); }
+  if (cmd.kind === "help") { process.stdout.write(helpText(cmd.topic)); return Promise.resolve(0); }
   if (cmd.kind === "version") { console.log(`sarhad ${version()}`); return Promise.resolve(0); }
   if (cmd.kind === "start") return start(cmd.repo, { replan: cmd.replan });
   if (cmd.kind === "rebase") return rebase(cmd);

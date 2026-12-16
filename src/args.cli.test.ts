@@ -13,7 +13,7 @@ function usageError(message: string, options: UsageErrorOptions) {
 test("parseArgs: help and version win over everything else", () => {
   assert.deepEqual(parseArgs(["--help"]), { ok: true, cmd: { kind: "help" } });
   assert.deepEqual(parseArgs(["-h"]), { ok: true, cmd: { kind: "help" } });
-  assert.deepEqual(parseArgs(["check", "--help"]), { ok: true, cmd: { kind: "help" } });
+  assert.deepEqual(parseArgs(["check", "--help"]), { ok: true, cmd: { kind: "help", topic: "check" } });
   assert.deepEqual(parseArgs(["--version"]), { ok: true, cmd: { kind: "version" } });
   assert.deepEqual(parseArgs(["bogus", "--version"]), { ok: true, cmd: { kind: "version" } });
 });
