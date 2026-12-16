@@ -46,9 +46,9 @@ function isEmptyList(field: unknown): boolean {
   return Array.isArray(field) && field.length === 0;
 }
 
-/** tsconfig.json text without comments or trailing commas; string contents are left alone. */
+/** tsconfig.json text without comments, byte order marks or trailing commas; string contents are left alone. */
 function stripJsonc(text: string): string {
-  const withoutComments = text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (token) => (token.startsWith('"') ? token : ""));
+  const withoutComments = text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\/|\uFEFF/g, (token) => (token.startsWith('"') ? token : ""));
   return withoutComments.replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g, (token) => (token.startsWith('"') ? token : ""));
 }
 
