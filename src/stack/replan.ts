@@ -85,15 +85,15 @@ export function replanLines(replan: Replan, options: ReplanLinesOptions): string
   return lines;
 }
 
-/** Agent name to a key of its scope files (names and texts, sorted by name); two agents share a key only when identical. */
+/** Agent name to a key of its scope file texts (sorted by file name); a rename with the same text keeps the key. */
 function keysByAgent(files: Record<string, string>): Map<string, string> {
-  const byAgent = new Map<string, Array<[string, string]>>();
+  const byAgent = new Map<string, string[]>();
   const sorted = Object.entries(files).sort(([left], [right]) => compareText(left, { right }));
   for (const [fileName, text] of sorted) {
     const [agent] = agentsOf({ [fileName]: text });
     if (agent === undefined) continue;
     const list = byAgent.get(agent) ?? [];
-    list.push([fileName, text]);
+    list.push(text);
     byAgent.set(agent, list);
   }
   const keys = new Map<string, string>();
