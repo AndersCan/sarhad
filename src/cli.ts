@@ -31,6 +31,7 @@ import { colourLine } from "./colour/colour.ts";
 import { addedLine, addLayer, refusalLine } from "./stack/layer.ts";
 import { replanLines, replanOf } from "./stack/replan.ts";
 import { apiDelta } from "./report/api-delta.ts";
+import { onlyOptionalAdded } from "./hints/optional-members.ts";
 
 const PLUGINS: Plugin[] = [typescript];
 
@@ -741,7 +742,7 @@ const LSP_REQUEST_MS = 10_000;
 /** Files the TypeScript language server reads: TypeScript and JavaScript, with their module variants. */
 const SCRIPT = /\.[cm]?[jt]sx?$/;
 
-type HintRow = Pick<Change, "file" | "top" | "type"> & { sig: boolean };
+type HintRow = Pick<Change, "file" | "top" | "type"> & { sig: boolean; api?: { before?: string; after?: string } };
 
 interface SignatureHintsOptions {
   repo: string;
@@ -766,7 +767,11 @@ interface HintCandidate {
 async function signatureHints(options: SignatureHintsOptions): Promise<string[]> {
   const { repo, scopes } = options;
   const top = git(repo, ["rev-parse", "--show-toplevel"]);
-  const changedSignatures = options.rows.filter((row) => row.sig);
+  // An added optional member breaks no user, so a modified row that only added one gets no hint.
+  const changedSignatures = (await Promise.all(options.rows.map(async (row) => {
+    const onlyOptional = row.sig && row.type === "modified" && row.api !== undefined && await onlyOptionalAdded(row.api.before, { after: row.api.after });
+    return row.sig && !onlyOptional ? row : undefined;
+  }))).filter((row): row is HintRow => row !== undefined);
   const candidates = changedSignatures.map((row): HintCandidate => {
     let hits: string[] = [];
     // Run from the root, so every file is searched and every path is root-relative, whatever folder sarhad was given.
