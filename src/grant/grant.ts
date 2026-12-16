@@ -1,8 +1,9 @@
 // A child agent's scopes must stay inside its parent's: a child can only be granted what the parent's scopes cover.
+import { addGranted, addPrefixes } from "./add.ts";
 import type { Finding } from "../overlap.ts";
 import { grantsSomething, type Scope } from "../scopes.ts";
 type Rule = Scope["rule"];
-import { nameFindings, parentOf } from "../nest/names.ts";
+import { isAncestorAgent, nameFindings, parentOf } from "../nest/names.ts";
 
 interface GrantOptions {
   agents: string[];
@@ -27,13 +28,54 @@ export function ruleGranted(child: Rule, options: RuleOptions): boolean {
   const { parent } = options;
   if (parent.any) return true;
   if (child.any) return false;
-  if (child.append) return parent.append || parent.add;
-  if (child.add && !parent.add) return false;
+  if (!addGranted(child, { parent })) return false;
   return child.edit.every((name) => parent.edit.includes(name));
 }
 
 interface IsGrantedOptions {
   containing: Scope[];
+  scopes: Scope[];
+}
+
+interface LongestPrefixOptions {
+  prefixes: string[];
+}
+
+/** The longest prefix in `options.prefixes` that `name` starts with; `""` when none does. */
+function longestPrefix(name: string, options: LongestPrefixOptions): string {
+  let best = "";
+  for (const prefix of options.prefixes) {
+    if (name.startsWith(prefix) && prefix.length > best.length) best = prefix;
+  }
+  return best;
+}
+
+interface OwnsAddPrefixesOptions {
+  parent: Scope;
+  scopes: Scope[];
+}
+
+/**
+ * Whether a covering parent scope keeps the child's add prefixes to itself. A name start `namePrefix` belongs to the
+ * parent scope whose add prefix `ownerPrefix` is its longest. A scope outside the parent's line (not an ancestor,
+ * descendant, or the parent) whose glob overlaps the child's, and which owns a longer prefix of `namePrefix`, takes
+ * names the parent never owned.
+ */
+function ownsAddPrefixes(child: Scope, options: OwnsAddPrefixesOptions): boolean {
+  const { parent, scopes } = options;
+  const parentPrefixes = addPrefixes(parent.rule);
+  for (const namePrefix of child.rule.addPrefixes ?? []) {
+    const ownerPrefix = longestPrefix(namePrefix, { prefixes: parentPrefixes });
+    const rival = scopes.some((scope) => {
+      if (scope.agent === parent.agent) return false;
+      if (isAncestorAgent(scope.agent, { of: parent.agent })) return false;
+      if (isAncestorAgent(parent.agent, { of: scope.agent })) return false;
+      if (!scope.re.test(child.glob) && !child.re.test(scope.glob)) return false;
+      return addPrefixes(scope.rule).some((prefix) => namePrefix.startsWith(prefix) && prefix.length > ownerPrefix.length);
+    });
+    if (rival) return false;
+  }
+  return true;
 }
 
 /**
@@ -41,9 +83,11 @@ interface IsGrantedOptions {
  * covering parent scope grants its whole rule.
  */
 function isGranted(child: Scope, options: IsGrantedOptions): boolean {
-  const { containing } = options;
+  const { containing, scopes } = options;
   if (!grantsSomething(child)) return containing.length > 0;
-  return containing.some((parent) => ruleGranted(child.rule, { parent: parent.rule }));
+  return containing.some(
+    (parent) => ruleGranted(child.rule, { parent: parent.rule }) && ownsAddPrefixes(child, { parent, scopes }),
+  );
 }
 
 /** The child's globs, in scope order, that reach outside its parent. Empty for a top-level agent or one whose parent has no scope file. */
@@ -55,7 +99,7 @@ export function outsideGlobs(child: string, options: GrantOptions): string[] {
   for (const childScope of options.scopes) {
     if (childScope.agent !== child) continue;
     const containing = parentScopes.filter((parentScope) => globInside(childScope.glob, parentScope));
-    if (!isGranted(childScope, { containing })) outside.push(childScope.glob);
+    if (!isGranted(childScope, { containing, scopes: options.scopes })) outside.push(childScope.glob);
   }
   return outside;
 }

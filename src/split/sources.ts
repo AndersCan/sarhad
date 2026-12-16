@@ -3,6 +3,8 @@ import { type Change, diffChanges } from "../diff.ts";
 import { type ConflictRegion, conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
 import { type Entity, extract, supported } from "../entities.ts";
 import { fileChanges, git, gitFields, ignored, workingPatch } from "../git.ts";
+import { headerSpan } from "../implement/header.ts";
+import { matchedUnits } from "../implement/match.ts";
 import { lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { type Row, type Unit, unitOf } from "./pack.ts";
 import { policyTierOf, tierOf, type TierPolicy } from "./tiers.ts";
@@ -51,15 +53,6 @@ function hits(span: { startLine: number; endLine: number; lines?: number[] } | u
   const { lines } = span;
   if (lines) return options.lines.some((line) => lines.includes(line));
   return options.lines.some((line) => span.startLine <= line && line <= span.endLine);
-}
-
-/** The lines of an entity's declaration: its text up to the body, which `header` holds with whitespace collapsed. */
-function headerSpan(entity: Entity): { startLine: number; endLine: number } {
-  const wanted = entity.header.replace(/\s/g, "").length;
-  let seen = 0;
-  let end = 0;
-  for (; seen < wanted; end += 1) if (!/\s/.test(entity.text[end])) seen += 1;
-  return { startLine: entity.startLine, endLine: entity.startLine + entity.text.slice(0, end).split("\n").length - 1 };
 }
 
 interface HoldingOptions {
@@ -351,27 +344,58 @@ function noteUnit(file: string, note: string): Unit {
   return unitOf({ file, rows: [{ text: note }], entities: [] });
 }
 
+interface ImplementSelection extends Selection {
+  /** --match: only top-level entities whose text matches one of these are units. */
+  match?: RegExp[];
+}
+
+/** An implement split's units, and what the reader should know about them. */
+export interface ImplementFound {
+  units: Unit[];
+  warnings: string[];
+}
+
 /**
  * Tracked and untracked, not ignored, files (with no --path, only those in a language sarhad parses), each tiled into one unit per top-level
  * entity: the lines before an entity (imports, comments) go with it, the lines after the last one with the last.
+ * With --match, only the matching entities are units (implement/match.ts), and a file with units that is not as HEAD
+ * has it is warned about: `check` would see its other entities as new code, outside every edit list.
  */
-export async function implementUnits(repo: string, options: Selection): Promise<Unit[]> {
+export async function implementUnits(repo: string, options: ImplementSelection): Promise<ImplementFound> {
   const top = topOf(repo);
   const listed = gitFields(repo, { args: ["ls-files", "-z", "--full-name", "--cached", "--others", "--exclude-standard", "--", ":/"], input: "" });
   const tracked = uniqueNames(listed.filter(Boolean)).sort();
   const files = tracked.filter((file) => !ignored(file) && (options.patterns.length > 0 ? selected(file, options) : supported.some((extension) => file.endsWith(extension))));
-  const renamedFrom = new Map(fileChanges(repo, "HEAD").flatMap((change) => (change.oldFile ? [[change.file, change.oldFile] as const] : [])));
-  const units: Unit[] = [];
+  const changes = fileChanges(repo, "HEAD");
+  const renamedFrom = new Map(changes.flatMap((change) => (change.oldFile ? [[change.file, change.oldFile] as const] : [])));
+  const texts: { file: string; text: string }[] = [];
   for (const file of files) {
     const absolute = join(top, file);
     // Only regular files: a submodule or a link to a folder cannot be read, and a link to a file would show its code twice.
     if (!lstatSync(absolute, { throwIfNoEntry: false })?.isFile()) continue;
     const text = readFileSync(absolute, "utf8");
-    if (text.includes("\0")) continue;
-    const from = renamedFrom.get(file);
-    units.push(...(await fileUnits(file, text)).map((unit) => (from ? { ...unit, renamedFrom: from } : unit)));
+    if (!text.includes("\0")) texts.push({ file, text });
   }
-  return units;
+  const { match } = options;
+  if (!match) {
+    const tiled = await Promise.all(texts.map(({ file, text }) => fileUnits(file, text)));
+    const units = tiled.flatMap((fileUnitList, index) => {
+      const from = renamedFrom.get(texts[index].file);
+      return fileUnitList.map((unit) => (from ? { ...unit, renamedFrom: from } : unit));
+    });
+    return { units, warnings: [] };
+  }
+  const matched = await Promise.all(texts.map(({ file, text }) => matchedUnits(file, { text, match })));
+  const committed = new Set(gitFields(repo, { args: ["ls-files", "-z", "--full-name", "--cached", "--", ":/"], input: "" }));
+  const changed = new Set(changes.map((change) => change.file));
+  const warnings: string[] = [];
+  for (const [index, found] of matched.entries()) {
+    const { file } = texts[index];
+    warnings.push(...found.warnings);
+    const notAsHead = found.units.length > 0 && (changed.has(file) || !committed.has(file));
+    if (notAsHead) warnings.push(`${file} is not as HEAD has it; commit it before sarhad start, or check sees its other entities as new code`);
+  }
+  return { units: matched.flatMap((found) => found.units), warnings };
 }
 
 async function fileUnits(file: string, text: string): Promise<Unit[]> {

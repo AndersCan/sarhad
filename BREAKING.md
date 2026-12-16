@@ -8,6 +8,13 @@
   neither, so such edits are now CREEP. The `<top-level>` line reads `imports +a/-r` or
   `statements +a/-r` (was `imports/statements +a/-r`); its JSON row gains `imports` and
   `statements`, each `{ changed, linesAdded, linesRemoved }`.
+- A scope's `add` must be `true`, `false` or name patterns such as `"total*"`. Any other
+  value used to read as true when truthy (`add: 1`, `add: yes`); now it is refused, and a
+  string is read as a pattern.
+- `split implement`: a file spread over chunks now gives every chunk but the first an add
+  pattern per entity it edits (`{ edit: [total], add: ["total*"] }`), where it used to give
+  them `edit` alone. The first chunk keeps `add: true`, but a new name another chunk's
+  pattern starts is that chunk's in `check`.
 - `start` refuses uncommitted edits to a file whose only matching scopes grant nothing
   (a glob with no value, `{}` or `{edit: []}`), as it refuses a file no glob names. It used
   to fold such edits into the base unchecked.

@@ -33,6 +33,20 @@ Files an agent creates under an `add` or `any` scope belong to that agent.
 
 Files sarhad does not parse, such as `.md` and `.json`, are one `<file>` entity. Scope them with `any`: `add` and `append` allow only a new file, and an `edit` list cannot name the parts of one.
 
+### Add patterns
+
+`add` also takes name patterns: a name start followed by one `*`, alone or in a list.
+
+```yaml
+src/cart.ts:
+  edit: [total]
+  add: ["total*"]       # may add new names that start with total, such as totalOf
+```
+
+Matching is case-sensitive. A new top-level name belongs to the scope whose pattern is its longest start, counting `add: true` and `append` as the empty start. If `chunk-01` holds `total*` and `chunk-02` holds `totalTax*`, a new `totalTaxRate` is `chunk-02`'s and a new `totalOf` is `chunk-01`'s. A new name that no pattern starts, where no scope on the file has `add: true` or `append`, is CREEP. A pattern with `?`, whitespace or a `*` anywhere but at the end is refused, and so is an `add` value that is not `true`, `false` or patterns.
+
+A child's pattern needs a parent glob with `add: true`, `append`, or a pattern the child's pattern starts with.
+
 ### Renames and moves
 
 A rename needs the old and new names in `edit`. A move needs an `edit` entry naming the moved entity in the old file, and `add` or `append` on the new one, both held by the same agent. A move between two files that one scope of one agent covers, such as `src/**` with `edit: [run]` for `run` moved from `src/b.ts` to `src/c.ts`, is that agent's own rename: that scope's `edit` list, or `any`, is enough.
@@ -91,7 +105,7 @@ The command exits 1. It exits 1 on any ERROR, and 0 on WARN only. `--json` print
 |---|---|---|
 | ERROR | Two agents' `edit` lists share a name | `ERROR src/parse.ts: alpha and beta both edit Options` |
 | ERROR | An `any` scope overlaps another agent's scope | `ERROR src/parse.ts: beta's any scope overlaps alpha's` |
-| WARN | Two agents may both `add` or `append` to a file | `WARN src/parse.ts: alpha and beta may both add here; new names may collide` |
+| WARN | Two agents may both `add` or `append` to a file, or hold one add pattern | `WARN src/parse.ts: alpha and beta may both add here; new names may collide` |
 | WARN | A glob matches no tracked file | `WARN src/missing/*.ts: beta's glob src/missing/*.ts matches no tracked file` |
 | WARN | Two agents may both add to a planned file | `WARN src/new.ts: alpha and beta may both add here; new names may collide` |
 

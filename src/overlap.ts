@@ -1,4 +1,5 @@
 // Static scope check, before any agent runs: two agents who may change the same thing is a planning bug.
+import { addPrefixes } from "./grant/add.ts";
 import type { Scope } from "./scopes.ts";
 import { isAncestorAgent } from "./nest/names.ts";
 
@@ -7,7 +8,8 @@ export type Finding = { level: "ERROR" | "WARN"; file?: string; glob?: string; a
 interface Allowed {
   agent: string;
   any: boolean;
-  adds: boolean; // `add: true` or `append`: may create new names here
+  /** Starts of the new names it may add here: `""` for `add: true` or `append`, else each add pattern's prefix. */
+  adds: Set<string>;
   edit: Set<string>;
 }
 
@@ -22,9 +24,9 @@ function allowedOn(file: string, options: Pick<ScopeCheck, "scopes">): Allowed[]
   const byAgent = new Map<string, Allowed>();
   for (const scope of scopes) {
     if (!scope.re.test(file)) continue;
-    const allowed = byAgent.get(scope.agent) ?? { agent: scope.agent, any: false, adds: false, edit: new Set<string>() };
+    const allowed = byAgent.get(scope.agent) ?? { agent: scope.agent, any: false, adds: new Set<string>(), edit: new Set<string>() };
     allowed.any ||= scope.rule.any;
-    allowed.adds ||= scope.rule.add || scope.rule.append;
+    for (const prefix of addPrefixes(scope.rule)) allowed.adds.add(prefix);
     for (const name of scope.rule.edit) allowed.edit.add(name);
     byAgent.set(scope.agent, allowed);
   }
@@ -47,7 +49,8 @@ function pairFinding(file: string, pair: Pair): Finding | undefined {
   for (const name of first.edit) if (second.edit.has(name)) shared.push(name);
   const names = shared.join(", ");
   if (shared.length > 0) return { level: "ERROR", file, agents, message: `${first.agent} and ${second.agent} both edit ${names}` };
-  if (first.adds && second.adds) return { level: "WARN", file, agents, message: `${first.agent} and ${second.agent} may both add here; new names may collide` };
+  // A new name belongs to the longest add pattern it starts with, so only an equal start can give two agents one name.
+  if ([...first.adds].some((prefix) => second.adds.has(prefix))) return { level: "WARN", file, agents, message: `${first.agent} and ${second.agent} may both add here; new names may collide` };
   return undefined;
 }
 

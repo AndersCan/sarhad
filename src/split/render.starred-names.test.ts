@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { type Chunk, type Unit } from "./pack.ts";
-import { chunkScope } from "./render.ts";
+import { chunkScope } from "../implement/scope.ts";
 
 interface ChunkOptions {
   id: number;
@@ -34,5 +34,5 @@ test("chunkScope: a starred file spread over chunks keeps each chunk's entity ed
   const second = chunk({ id: 2, units: [unit("src/big*.ts", { entities: ["f2"], line: 50 })] });
   const chunks = [first, second];
   assert.deepEqual(chunkScope(first, { chunks }), { "src/big*.ts": { edit: ["f0", "f1"], add: true } });
-  assert.deepEqual(chunkScope(second, { chunks }), { "src/big*.ts": { edit: ["f2"] } });
+  assert.deepEqual(chunkScope(second, { chunks }), { "src/big*.ts": { edit: ["f2"], add: ["f2*"] } });
 });

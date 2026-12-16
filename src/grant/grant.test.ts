@@ -103,3 +103,29 @@ test("a parent ** glob grants any child glob, wildcard included, through the ** 
 test("a wildcard child glob equal to a parent glob is granted by equality", () => {
   assert.deepEqual(outside("a.b", { "a.yaml": "src/b*.ts: any\n", "a.b.yaml": "src/b*.ts: any\n" }), []);
 });
+
+test("add patterns: a child pattern needs a parent add, append or a pattern it starts with", () => {
+  assert.deepEqual(outside("a.b", { "a.yaml": "src/a.ts: {add: true}\n", "a.b.yaml": "src/a.ts: {add: [\"total*\"]}\n" }), []);
+  assert.deepEqual(outside("a.b", { "a.yaml": "src/a.ts: {add: [\"tot*\"]}\n", "a.b.yaml": "src/a.ts: {add: [\"total*\"]}\n" }), []);
+  assert.deepEqual(outside("a.b", { "a.yaml": "src/a.ts: {add: [\"total*\"]}\n", "a.b.yaml": "src/a.ts: {add: [\"tot*\"]}\n" }), ["src/a.ts"]);
+  assert.deepEqual(outside("a.b", { "a.yaml": "src/a.ts: {add: [\"total*\"]}\n", "a.b.yaml": "src/a.ts: {add: true}\n" }), ["src/a.ts"]);
+});
+
+const NEW_NAME: Change = {
+  type: "added", file: "src/a.ts", path: "fooBarX", name: "fooBarX", top: "fooBarX", kind: "variable",
+  exported: true, headerChanged: false, line: 4, fileCreated: false, newSuppressions: [], linesAdded: 1, linesRemoved: 0,
+};
+
+test("a child add pattern that takes names a sibling of its parent owns reaches outside the parent", () => {
+  const files = {
+    "p.yaml": "src/a.ts: { edit: [], add: true }\n",
+    "s.yaml": 'src/a.ts: { edit: [foo], add: ["foo*"] }\n',
+    "p.c.yaml": 'src/a.ts: { add: ["fooBar*"] }\n',
+  };
+  const scopes = scopesOf(files);
+  // Before nesting, fooBarX is s's (foo* is longer than add: true): p may not add it.
+  assert.deepEqual(claims(NEW_NAME, scopes.filter((scope) => scope.agent !== "p.c")).agents, ["s"]);
+  // So a child of p must not be granted fooBar*, which takes fooBarX from s.
+  const errors = nestFindings({ agents: ["p", "s", "p.c"], scopes }).filter((finding) => finding.level === "ERROR");
+  assert.equal(errors.length, 1, `child p.c claims ${JSON.stringify(claims(NEW_NAME, scopes.filter((scope) => scope.agent !== "p")).agents)} yet no ERROR`);
+});

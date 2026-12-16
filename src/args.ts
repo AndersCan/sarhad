@@ -21,7 +21,7 @@ export const USAGE = {
   check: "usage: sarhad check [<repo>] [--json]",
   rebase: "usage: sarhad rebase <onto> [<repo>]",
   scopes: "usage: sarhad scopes [<repo>] [--json]",
-  split: "usage: sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--symbol <file>::<name>] [--path <glob>]... [--out <dir>] [--name <prefix>] [--json]",
+  split: "usage: sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--symbol <file>::<name>] [--path <glob>]... [--match <regex>]... [--out <dir>] [--name <prefix>] [--json]",
 };
 
 export const HELP = `usage: sarhad <command> [<repo>] [options]
@@ -55,7 +55,9 @@ commands:
                         tiered high/mid/low; a chunk holds one tier
              conflict   each conflict block of the unmerged files
              implement  tracked and untracked files, by top-level
-                        entity; each chunk gets a .scopes rule
+                        entity; each chunk gets a .scopes rule (with
+                        --match, only the matching entities, each with
+                        the declarations of its file it names)
              callers    the top-level code that calls or references
                         --symbol, as TypeScript's language server
                         resolves it, in file and line order; each chunk
@@ -73,6 +75,10 @@ options:
   --symbol <file>::<name>  split callers: the top-level entity whose call
                     sites to cut; <file> is a path from the repository's top
   --path <glob>     split: only files matching; repeat for more
+  --match <regex>   split implement: only top-level entities whose text
+                    matches (a JavaScript regex, ^ and $ at line ends,
+                    such as skeleton-notimplemented); the rest of their
+                    files is context; repeat for more
   --out <dir>       split: write chunk-NN.md per chunk (implement and
                     callers: and chunk-NN.yaml, a scope to copy into
                     .scopes/), first removing the chunk files a run before
@@ -96,7 +102,7 @@ exit status:
 const COMMANDS = ["start", "check", "rebase", "scopes", "split"];
 const SPLIT_MODES = ["review", "conflict", "implement", "callers"] as const;
 // Every split option takes a value.
-const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out", "symbol", "name"];
+const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out", "symbol", "name", "match"];
 
 type Values = ReturnType<typeof nodeParseArgs>["values"];
 type Flags = { json: boolean; replan: boolean; positionals: string[]; values: Values };
@@ -105,7 +111,7 @@ type Broken = { word: string | undefined; unknownOption: string | undefined; mes
 
 const NODE_OPTIONS = {
   json: { type: "boolean" }, replan: { type: "boolean" }, "max-tokens": { type: "string" }, base: { type: "string" },
-  tiers: { type: "string" }, path: { type: "string", multiple: true }, out: { type: "string" }, symbol: { type: "string" }, name: { type: "string" },
+  tiers: { type: "string" }, path: { type: "string", multiple: true }, match: { type: "string", multiple: true }, out: { type: "string" }, symbol: { type: "string" }, name: { type: "string" },
 } as const;
 
 // The one unsafe call: node:util throws on an unknown option, and that comes back as a value.
@@ -221,7 +227,7 @@ function splitOf(flags: Flags): Parsed {
   if (typeof raw !== "string") return splitError("split needs --max-tokens <n>");
   if (!/^[1-9]\d*$/.test(raw)) return splitError(`--max-tokens must be a positive whole number, not "${raw}"`);
   if (!Number.isSafeInteger(Number(raw))) return splitError(`--max-tokens must be at most ${Number.MAX_SAFE_INTEGER}`);
-  const { base, tiers, out, path, symbol, name } = flags.values;
+  const { base, tiers, out, path, symbol, name, match } = flags.values;
   const emptyOptions = [
     { name: "base", empty: base === "" },
     { name: "tiers", empty: tiers === "" },
@@ -229,6 +235,7 @@ function splitOf(flags: Flags): Parsed {
     { name: "symbol", empty: symbol === "" },
     { name: "path", empty: Array.isArray(path) && path.some((glob) => glob === "") },
     { name: "name", empty: name === "" },
+    { name: "match", empty: Array.isArray(match) && match.some((source) => source === "") },
   ];
   const emptyOption = emptyOptions.find((option) => option.empty);
   if (emptyOption !== undefined) return splitError(`--${emptyOption.name} needs a value`);
@@ -237,6 +244,9 @@ function splitOf(flags: Flags): Parsed {
   if (mode !== "review" && tiers !== undefined) return splitError(`--tiers is for split review, not ${mode}`);
   if (mode !== "callers" && symbol !== undefined) return splitError(`--symbol is for split callers, not ${mode}`);
   if (mode === "callers" && typeof symbol !== "string") return splitError("split callers needs --symbol <file>::<name>");
+  if (mode !== "implement" && match !== undefined) return splitError(`--match is for split implement, not ${mode}`);
+  const patterns = Array.isArray(match) ? compileMatch(match.filter((source) => typeof source === "string")) : { ok: true as const, patterns: [] };
+  if (!patterns.ok) return splitError(patterns.message);
   const parsed = typeof symbol === "string" ? parseSymbol(symbol) : undefined;
   if (parsed && !parsed.ok) return splitError(parsed.message);
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -250,7 +260,22 @@ function splitOf(flags: Flags): Parsed {
   const optional = { base: text(base), tiers: text(tiers), out: text(out), name: prefix };
   for (const [key, value] of Object.entries(optional)) if (value !== undefined) Object.assign(command, { [key]: value });
   if (parsed) command.symbol = parsed.symbol;
+  if (patterns.patterns.length > 0) command.match = patterns.patterns;
   return { ok: true, cmd: { kind: "split", ...command } };
+}
+
+/** `--match` values as regular expressions, multiline so ^ and $ match at line ends; the first that does not compile is refused. */
+function compileMatch(sources: string[]): { ok: true; patterns: RegExp[] } | { ok: false; message: string } {
+  const patterns: RegExp[] = [];
+  for (const source of sources) {
+    try {
+      patterns.push(new RegExp(source, "m"));
+    } catch (error: unknown) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return { ok: false, message: `--match "${source}" is not a regular expression: ${reason}` };
+    }
+  }
+  return { ok: true, patterns };
 }
 
 /** argv = process.argv.slice(2). Help and version win over every other argument. */
