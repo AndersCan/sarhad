@@ -37,7 +37,7 @@ async function shapeOf(text: string): Promise<Shape | undefined> {
   } else {
     return undefined;
   }
-  const header = declaration.text.slice(0, body.startIndex - declaration.startIndex);
+  const header = top[0].text.slice(0, body.startIndex - top[0].startIndex).replace(/\s+/g, " ").trim();
   const nodes: Node[] = [];
   // JSDoc comments that tsc keeps in the declaration text are not members.
   for (const child of body.namedChildren) if (child && child.type !== "comment") nodes.push(child);
