@@ -87,7 +87,7 @@ $ sarhad check --json | head -17
 
 If the changed middle of an entity passes 4 million line pairs, the entity counts as replaced whole. The count is then an upper bound, not an exact diff. `sarhad` does not flag changes by size. The `split --max-tokens` option sizes review chunks only.
 
-Step 6. `check` prints warnings. It warns about new compiler errors in files outside every scope. It also warns about files outside every scope that mention a changed signature's name. The second is a text match, so it is a hint. The `WARN` line in step 3 is one of these.
+Step 6. `check` prints warnings. It warns about new compiler errors in files outside every scope. It also warns about files outside every scope that mention a changed signature's name. The second is a text match, so it is a hint. It warns, too, when the recorded base is not an ancestor of HEAD. The `WARN` line in step 3 is one of these.
 
 Step 7. The base record and its cache live in `.git/sarhad/` inside the repository's git directory. The scopes are recorded once per base, so editing `.scopes/` after `start` does not widen a claim. A later `start` on the same base may add scope files that widen nothing; it refuses any that would, with exit 2. See [scopes](/sarhad/scopes/#adding-scopes-mid-run).
 

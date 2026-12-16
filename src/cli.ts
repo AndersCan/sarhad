@@ -11,7 +11,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fileChanges, git, gitFields, SNAPSHOT_MESSAGE, snapshotCommit, stateDir } from "./git.ts";
+import { fileChanges, git, gitFields, isAncestor, SNAPSHOT_MESSAGE, snapshotCommit, stateDir, upstreamOf } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
 import { sameApi } from "./api-order.ts";
@@ -555,15 +555,6 @@ async function snapshotOfCommit(at: CommitSnapshot): Promise<Snapshot[]> {
   } finally { rmSync(worktree, { recursive: true, force: true }); }
 }
 
-interface IsAncestorOptions {
-  older: string;
-  newer: string;
-}
-
-function isAncestor(repo: string, options: IsAncestorOptions): boolean {
-  return spawnSync("git", ["-C", repo, "merge-base", "--is-ancestor", options.older, options.newer]).status === 0;
-}
-
 interface Rebase {
   onto: string;
   repo: string;
@@ -885,6 +876,15 @@ async function check(input: string, asJson: boolean): Promise<number> {
   // Hints: files mentioning a changed signature that no scope covers. Textual, so a hint only;
   // the compiler errors below are the evidence.
   const warns = await signatureHints({ repo, rows, scopes, narrow: plugins.some((plugin) => plugin.id === "tsc") });
+  /** A snapshot base is one commit on top of the HEAD start ran at, so the test is on that HEAD. */
+  const onHead = git(repo, ["log", "-1", "--format=%s", base]) === SNAPSHOT_MESSAGE ? `${base}^` : base;
+  if (!isAncestor(repo, { older: onHead, newer: "HEAD" })) {
+    warns.unshift(`base ${shortBase} is not an ancestor of HEAD (rewritten by a rebase or amend?), so check reports every difference from it as an edit; 'sarhad rebase' cannot move a base HEAD does not hold`);
+  } else if (onHead === base) {
+    // A snapshot base is skipped: 'rebase' refuses it, so the hint would name a command that cannot run.
+    const upstream = upstreamOf(repo, { base });
+    if (upstream) warns.unshift(`${upstream.count} commits since base ${shortBase} are also on ${upstream.ref}; if you rebased or merged it in, run 'sarhad rebase ${upstream.onto}'`);
+  }
   for (const row of rows) {
     // A suppression inside a member also shows in its container: the container names only the copies its members do not account for.
     const inside = rows.filter((other) => other.file === row.file && other.path.startsWith(`${row.path}::`));

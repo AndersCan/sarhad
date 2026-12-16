@@ -23,12 +23,13 @@ src/a.ts
   ! a                  sig                
 src/b.ts
   ! b                  sig                CREEP (no scope claims it)
+WARN 1 commits since base 7be1e3e85380 are also on main; if you rebased or merged it in, run 'sarhad rebase main'
 result: 1 CREEP, 0 new errors
 ```
 
 `!` marks a changed signature; `0 new errors` counts compiler errors the agents added ([report](/sarhad/report/)). The sample repo has no tsconfig.json, so no `tsc:` line prints.
 
-`src/a.ts` has no flag because the agent's scope covers it. `src/b.ts` is the upstream change, so `check` exits 1.
+`src/a.ts` has no flag because the agent's scope covers it. `src/b.ts` is the upstream change, so `check` exits 1. The `WARN` line shows that `main` holds commits the base lacks, so the upstream change is the rebase's, not the agent's. `check` looks at the branch's upstream, then origin's default branch, then `main` or `master`, skipping any of the current branch's own name.
 
 Move the base onto `main` and check again.
 
@@ -47,6 +48,8 @@ Refusals exit 2. `sarhad rebase` refuses when:
 - `<onto>` does not contain the recorded base. The base only moves forward.
 - HEAD does not contain `<onto>`. Run `git rebase <onto>` first.
 - `start` took the base with uncommitted edits. Run `sarhad check`, commit the edits, then run `sarhad start` again before rebasing.
+
+When the recorded base is no longer an ancestor of HEAD, as after a rebase that rewrote the commits `start` ran on, `check` prints a `WARN` naming the base. `sarhad rebase` cannot move such a base.
 
 ```sh
 $ sarhad rebase nosuch .
