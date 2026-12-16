@@ -18,6 +18,8 @@ interface LayerOptions {
 interface RefusalLineOptions {
   base: string;
   repo: string;
+  /** Options of the start command the message suggests, such as "--keep-base "; none by default. */
+  flags?: string;
 }
 
 interface AddedLineOptions {
@@ -230,7 +232,8 @@ export function addLayer(recorded: Record<string, string>, options: LayerOptions
 export function refusalLine(refused: Refusal[], options: RefusalLineOptions): string {
   const refusalItems = refused.map((entry) => `${entry.agent} (${entry.why})`);
   const refusalList = refusalItems.join("; ");
-  return `sarhad: scopes differ from the plan recorded on base ${options.base}: ${refusalList}; undo or narrow those scope changes, then run 'sarhad start ${options.repo}' again, or replace the plan with 'sarhad start --replan ${options.repo}'`;
+  const flags = options.flags ?? "";
+  return `sarhad: scopes differ from the plan recorded on base ${options.base}: ${refusalList}; undo or narrow those scope changes, then run 'sarhad start ${flags}${options.repo}' again, or replace the plan with 'sarhad start ${flags}--replan ${options.repo}'`;
 }
 
 export function addedLine(added: string[], options: AddedLineOptions): string {

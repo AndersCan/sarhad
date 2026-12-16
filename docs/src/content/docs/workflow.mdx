@@ -226,6 +226,8 @@ WARN scopes of base d02a4e084250 were replaced by 'sarhad start --replan' once; 
 result: clean; 4 changes since base d02a4e084250
 ```
 
+Once edits are committed, a plain `start` records a new base; to add a scope and keep checking against the old one, run `sarhad start --keep-base` ([scopes](/sarhad/scopes/#keeping-a-base-after-a-commit)).
+
 ### 7. Commit and review the diff
 ```sh
 $ git add -A

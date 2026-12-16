@@ -195,6 +195,7 @@ The nesting errors are these ERROR lines, and `scopes` exits 1 on each:
 - A new agent's globs could share no file with a recorded agent that is not its ancestor or descendant. Globs are compared with each other, so files not created yet count.
 - A new child's parent has a scope file that is not refused, and the child stays inside it.
 - No pending change is left unclaimed. A new child makes its parent a container, which claims nothing, so each change `check` gave the parent must be claimed by a leaf after the layer. A move must still have one leaf at both ends.
+- No change the record leaves CREEP becomes claimed: a new child under a container parent may not take a change no leaf claimed.
 
 Edits pending are allowed here: a tree with uncommitted edits still adds its layers. An accepted start prints the added agents, sorted, parents before children:
 
@@ -218,7 +219,7 @@ src/cart.ts: { edit: [lineTotal], add: ["lineTotal*"] }
 
 With `split implement --match`, chunk scopes use add patterns and never `any` or `add: true`, so chunks from one split check clean together. On a recorded base, a chunk scope that overlaps an existing scope makes `start` exit 2: pick files no scope covers, or narrow the split with `--path`. On a first start with no record, the overlap only prints the ERROR and `start` exits 0 ([split](/sarhad/split/)).
 
-If the scope files differ from the record in a way a layer may not (a widening, or a recorded file changed or removed), `start` exits 2 and records nothing, naming each refused agent and the reason. Each reason is one of `removed since recorded`, `changed since recorded`, `matches changed file <file>`, `leaves <file> unclaimed`, `overlaps <agent> on <glob>`, `parent <agent> has no scope file`, `parent <agent> refused`, `reaches outside <parent>: <glob>`, `has an empty name part`, `nests deeper than 10 levels`, or `scopes do not read`.
+If the scope files differ from the record in a way a layer may not (a widening, or a recorded file changed or removed), `start` exits 2 and records nothing, naming each refused agent and the reason. Each reason is one of `removed since recorded`, `changed since recorded`, `matches changed file <file>`, `leaves <file> unclaimed`, `overlaps <agent> on <glob>`, `parent <agent> has no scope file`, `parent <agent> refused`, `reaches outside <parent>: <glob>`, `has an empty name part`, `nests deeper than 10 levels`, `claims <file>::<entity>, which the recorded scopes leave CREEP`, or `scopes do not read`.
 
 ### Replacing the plan
 
@@ -241,6 +242,35 @@ A layer a plain start accepts is added as a plain layer, with the plain output a
 `--replan` with no scope files exits 2 with `sarhad: --replan needs scope files in .scopes/; nothing replaced`. Edits still pending are judged by the new plan.
 
 `check` then prints a `WARN` line, and the `replans` count in its JSON stays above 0 on that base, through later layers and `rebase`. Treat it as a stop for a human look: a replan can turn `CREEP` into claimed changes.
+
+### Keeping a base after a commit
+
+HEAD moves past the recorded base when you commit. A plain `start` then records a new base. If some changes the old base reported as `CREEP` are no longer reported, it prints a `WARN`:
+
+```
+WARN base 223eb13d87df replaced: check no longer reports the 2 changes since it, 1 of them CREEP; 'sarhad start --keep-base /home/you/shop' keeps the recorded base instead
+```
+
+`sarhad start --keep-base <repo>` keeps the recorded base. It adds new scope files as layers against every change since that base, committed or not. The layer refusals apply. A new child can also be refused with `claims <file>::<entity>, which the recorded scopes leave CREEP`, when its parent left that change `CREEP`.
+
+On a moved HEAD every file changed since the base counts. So a new top-level scope on such a file is refused with `matches changed file`. A scope on files not changed since the base still works. A child is refused when its parent has changes since the base, because the committed work turns the parent into a container and leaves its changes unclaimed (`leaves <file> unclaimed`).
+
+```sh
+sarhad start --keep-base /home/you/shop
+```
+
+```
+scopes added to base d2fa72c4edba: fill-02
+base d2fa72c4edba kept for /home/you/shop (HEAD is 1 commit past it); run 'sarhad check /home/you/shop' after the agents' edits
+```
+
+`--keep-base --replan` replaces the plan on the kept base. It counts as a replan, as `--replan` does.
+
+`start --keep-base` exits 2 and records nothing when:
+
+- no base is recorded: run `sarhad start <repo>` first
+- the base is not an ancestor of HEAD
+- the base cannot be read, or has no usable record
 
 ### Overlap after the fact
 

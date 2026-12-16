@@ -28,7 +28,8 @@ import { QUERY_REVISION } from "./lang.ts";
 import { split } from "./split/command.ts";
 import { styleText } from "node:util";
 import { colourLine } from "./colour/colour.ts";
-import { addedLine, addLayer, refusalLine } from "./stack/layer.ts";
+import { creepClaims, unreportedOf } from "./stack/kept-base.ts";
+import { addedLine, addLayer, type LayerOutcome, refusalLine } from "./stack/layer.ts";
 import { replanLines, replanOf } from "./stack/replan.ts";
 import { apiDelta } from "./report/api-delta.ts";
 import { onlyOptionalAdded } from "./hints/optional-members.ts";
@@ -290,8 +291,30 @@ function unchangedLine(shortBase: string): string {
   return `scopes unchanged since recorded on base ${shortBase}; nothing replaced`;
 }
 
+interface GuardedLayerOptions {
+  current: Record<string, string>;
+  changed: string[];
+  pending: Change[];
+}
+
 /**
- * Adds the current scope files to a base's record as layers (addLayer), or refuses them and names why.
+ * addLayer, then one more refusal: an agent that would claim a change the record leaves CREEP (creepClaims), since a
+ * layer must not turn CREEP into claimed work. Refusals are sorted by agent, one per agent, addLayer's reason first.
+ */
+function guardedLayer(recorded: Record<string, string>, options: GuardedLayerOptions): LayerOutcome {
+  const outcome = addLayer(recorded, options);
+  const claimed = creepClaims(options.pending, { recorded, current: options.current });
+  const refused = outcome.ok ? [] : outcome.refused;
+  const named = new Set(refused.map((entry) => entry.agent));
+  const extra = claimed.filter((entry) => !named.has(entry.agent));
+  if (refused.length === 0 && extra.length === 0) return outcome;
+  const all = [...refused, ...extra];
+  all.sort((left, right) => left.agent < right.agent ? -1 : left.agent > right.agent ? 1 : 0);
+  return { ok: false, refused: all };
+}
+
+/**
+ * Adds the current scope files to a base's record as layers (guardedLayer), or refuses them and names why.
  * "unchanged" means nothing was added, so the caller decides what follows.
  */
 function addScopeLayers(options: LayerRecordOptions): LayerStep {
@@ -304,7 +327,7 @@ function addScopeLayers(options: LayerRecordOptions): LayerStep {
   } catch {
     // Unreadable scope files count as removed, so every recorded agent is refused.
   }
-  const outcome = addLayer(recorded.files, { current, changed, pending });
+  const outcome = guardedLayer(recorded.files, { current, changed, pending });
   const shortBase = base.slice(0, 12);
   if (!outcome.ok) {
     console.error(refusalLine(outcome.refused, { base: shortBase, repo }));
@@ -328,7 +351,8 @@ function replanStep(options: ReplanStepOptions): ReplanStep {
   const recorded = readRecord(scopesFile);
   const current = currentScopeFiles(repo);
   if (Object.keys(recorded.files).length > 0) {
-    const outcome = addLayer(recorded.files, { current, changed, pending });
+    // A layer that would claim CREEP is no plain layer here either: it replaces the plan, counted and reported.
+    const outcome = guardedLayer(recorded.files, { current, changed, pending });
     if (outcome.ok && outcome.added.length > 0) {
       const { files, added } = outcome;
       const shortBase = base.slice(0, 12);
@@ -444,12 +468,94 @@ function stashedScopes(options: StashedOptions): number {
   }
 }
 
-interface StartOptions {
+interface KeepBaseOptions {
+  repo: string;
+  previous: string;
+  /** The HEAD the recorded base was taken on: the base itself, or the parent of a snapshot base. */
+  previousHead: string;
+  state: string;
   replan: boolean;
 }
 
+/**
+ * `start --keep-base`: the recorded base stays although HEAD may have moved past it. The scope files are layered on
+ * it (or, with --replan, replace its plan) against every change since it, committed or not; no snapshot is retaken.
+ */
+async function keepRecordedBase(options: KeepBaseOptions): Promise<number> {
+  const { repo, previous, previousHead, state, replan } = options;
+  const shortBase = previous.slice(0, 12);
+  const recordNew = `run 'sarhad start ${repo}' to record a new base`;
+  if (!isAncestor(repo, { older: previousHead, newer: "HEAD" })) {
+    console.error(`sarhad: recorded base ${shortBase} is not an ancestor of HEAD, so --keep-base cannot keep it; ${recordNew}`);
+    return 2;
+  }
+  const cacheDir = baseCacheDir(state, previous);
+  const scopesFile = join(cacheDir, "scopes.json");
+  // check refuses a base without these, so keeping one would leave a base nothing can check against.
+  if (!existsSync(scopesFile) || !parseProject(unsafeReadProject(cacheDir)).ok) {
+    console.error(`sarhad: base ${shortBase} has no usable record, so --keep-base cannot keep it; ${recordNew}`);
+    return 2;
+  }
+  const changes = fileChanges(repo, previous);
+  const changed = [...new Set(changes.flatMap((change) => change.oldFile === undefined ? [change.file] : [change.file, change.oldFile]))].sort();
+  const pending = (await diffChanges(changes)).filter((change) => change.type !== "cosmetic");
+  if (replan) {
+    applyReplan(replanStep({ repo, base: previous, scopesFile, changed, pending }), { shortBase });
+  } else {
+    // An empty record is layered like any other: addScopeLayers' "scopes written after a first start" rule is for a new base.
+    const recorded = readRecord(scopesFile);
+    const outcome = guardedLayer(recorded.files, { current: currentScopeFiles(repo), changed, pending });
+    if (!outcome.ok) {
+      console.error(refusalLine(outcome.refused, { base: shortBase, repo, flags: "--keep-base " }));
+      return 2;
+    }
+    if (outcome.added.length === 0) console.log(`scopes unchanged since recorded on base ${shortBase}; nothing added`);
+    else {
+      writeRecord(scopesFile, { files: outcome.files, replans: recorded.replans });
+      console.log(addedLine(outcome.added, { base: shortBase }));
+    }
+  }
+  const ahead = Number(git(repo, ["rev-list", "--count", `${previousHead}..HEAD`]));
+  const past = ahead === 0 ? "" : ` (HEAD is ${counted(ahead, { noun: "commit" })} past it)`;
+  console.log(`base ${shortBase} kept for ${repo}${past}; run 'sarhad check ${repo}' after the agents' edits`);
+  return 0;
+}
+
+interface ReplacedBase {
+  base: string;
+  scopesFile: string;
+}
+
+interface UnreportedLineOptions {
+  repo: string;
+  replaced: ReplacedBase;
+}
+
+/**
+ * The WARN for a base HEAD moved past, about to be replaced: what check would still count against it, from the diff and
+ * its recorded scopes only (no compiler plugin). Undefined when none of it is CREEP.
+ */
+async function unreportedLine(options: UnreportedLineOptions): Promise<string | undefined> {
+  const { repo, replaced } = options;
+  // check refuses a base without a usable record, so there is nothing it could have judged against to warn about.
+  const cacheDir = dirname(replaced.scopesFile);
+  if (!existsSync(replaced.scopesFile) || !parseProject(unsafeReadProject(cacheDir)).ok) return undefined;
+  const changes = await diffChanges(fileChanges(repo, replaced.base));
+  const unreported = unreportedOf(changes, { recorded: readRecord(replaced.scopesFile).files });
+  if (unreported.changes === 0 || unreported.creep === 0) return undefined;
+  const creep = unreported.creep === undefined ? "CREEP unknown (its scopes do not read)" : `${unreported.creep} of them CREEP`;
+  const since = counted(unreported.changes, { noun: "change" });
+  const shortBase = replaced.base.slice(0, 12);
+  return `WARN base ${shortBase} replaced: check no longer reports the ${since} since it, ${creep}; 'sarhad start --keep-base ${repo}' keeps the recorded base instead`;
+}
+
+interface StartOptions {
+  replan: boolean;
+  keepBase: boolean;
+}
+
 async function start(input: string, options: StartOptions): Promise<number> {
-  const { replan } = options;
+  const { replan, keepBase } = options;
   const repo = preflight(input);
   /**
    * A planning bug is cheapest to fix now: start prints the findings and still records the base. Scope files that do not
@@ -469,11 +575,17 @@ async function start(input: string, options: StartOptions): Promise<number> {
     console.error(`sarhad: --replan needs scope files in .scopes/; nothing replaced`);
     return 2;
   }
+  if (keepBase && !existsSync(join(stateDir(repo), "base"))) {
+    console.error(`sarhad: --keep-base needs a recorded base; run 'sarhad start ${repo}' first`);
+    return 2;
+  }
   printFindings(outcome.findings);
   const state = stateDir(repo);
   const base = snapshotCommit(repo);
   // A base taken with edits pending is a snapshot on top of its HEAD; refuse to re-baseline over them while HEAD has not moved.
   const baseFile = join(state, "base");
+  /** A recorded base HEAD has moved past, which this start replaces: check's report against it is lost, so it is warned about. */
+  let replaced: ReplacedBase | undefined;
   if (existsSync(baseFile)) {
     const previous = readFileSync(baseFile, "utf8").trim();
     const previousShort = previous.slice(0, 12);
@@ -481,6 +593,10 @@ async function start(input: string, options: StartOptions): Promise<number> {
     try {
       previousHead = git(repo, ["log", "-1", "--format=%s", previous]) === SNAPSHOT_MESSAGE ? git(repo, ["rev-parse", `${previous}^`]) : previous;
     } catch {
+      if (keepBase) {
+        console.error(`sarhad: recorded base ${previousShort} cannot be read, so --keep-base cannot keep it; run 'sarhad start ${repo}' to record a new base`);
+        return 2;
+      }
       // Pruned or missing: HEAD cannot be compared, so refuse only while edits are pending; a clean tree hides none.
       if (base !== git(repo, ["rev-parse", "HEAD"])) {
         console.error(`sarhad: recorded base ${previousShort} cannot be read; commit or discard the changes, then delete ${baseFile} and run 'sarhad start ${repo}' again`);
@@ -496,6 +612,9 @@ async function start(input: string, options: StartOptions): Promise<number> {
     // A stashed snapshot base keeps its plan: its scopes are layered or replanned on it, and it is never re-baselined.
     const stashed = headUnmoved && base === head && previous !== head && Object.keys(readRecord(previousScopesFile).files).length > 0 ? stashedFiles(repo, { base: previous }) : undefined;
     if (stashed !== undefined) return stashedScopes({ repo, base: previous, scopesFile: previousScopesFile, replan, changed: stashed });
+    if (keepBase) return keepRecordedBase({ repo, previous, previousHead, state, replan });
+    const movedPast = !headUnmoved && previousHead !== "" && isAncestor(repo, { older: previousHead, newer: "HEAD" });
+    if (movedPast) replaced = { base: previous, scopesFile: previousScopesFile };
     if (headUnmoved && editsPending) {
       const changes = fileChanges(repo, previous);
       const changedFiles = [...new Set(changes.flatMap((change) => change.oldFile === undefined ? [change.file] : [change.file, change.oldFile]))].sort();
@@ -557,6 +676,8 @@ async function start(input: string, options: StartOptions): Promise<number> {
     case "unchanged": break;
     default: return isNever(layers);
   }
+  // Counted before the snapshots, which may change nothing it reads; printed once the new base is written.
+  const unreported = replaced !== undefined && replaced.base !== base ? await unreportedLine({ repo, replaced }) : undefined;
   const cacheDir = baseCacheDir(state, base);
   mkdirSync(cacheDir, { recursive: true });
   // The working tree is the base right now, so check it in place: no worktree, warm caches.
@@ -584,6 +705,7 @@ async function start(input: string, options: StartOptions): Promise<number> {
   if (replanned !== undefined) applyReplan(replanned, { shortBase: base.slice(0, 12) });
   // The base moves only once every snapshot and the scopes exist: a failed start keeps the previous base.
   writeFileSync(baseFile, base + "\n");
+  if (unreported !== undefined) say(unreported);
   const short = base.slice(0, 12);
   console.log(`base ${short} recorded for ${repo}; run 'sarhad check ${repo}' after the agents' edits`);
   return 0;
@@ -959,6 +1081,9 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const warns = await signatureHints({ repo, rows, scopes, narrow: plugins.some((plugin) => plugin.id === "tsc") });
   /** A snapshot base is one commit on top of the HEAD start ran at, so the test is on that HEAD. */
   const onHead = git(repo, ["log", "-1", "--format=%s", base]) === SNAPSHOT_MESSAGE ? `${base}^` : base;
+  // A base HEAD moved past was kept with --keep-base; a plain --replan there would record a new base instead.
+  const headMoved = git(repo, ["rev-parse", onHead]) !== git(repo, ["rev-parse", "HEAD"]);
+  const keptPastHead = headMoved && isAncestor(repo, { older: onHead, newer: "HEAD" });
   if (!isAncestor(repo, { older: onHead, newer: "HEAD" })) {
     warns.unshift(`base ${shortBase} is not an ancestor of HEAD (rewritten by a rebase or amend?), so check reports every difference from it as an edit; 'sarhad rebase' cannot move a base HEAD does not hold`);
   } else if (onHead === base) {
@@ -1027,7 +1152,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
       if (r.api && r.type !== "added") say(`      api: ${apiDelta(r.api.before, { after: r.api.after })}`);
     }
     const hint = hints.find((h) => h.file === file);
-    if (hint) say(planHintLine(hint, { repo: input }));
+    if (hint) say(planHintLine(hint, { repo: input, keepBase: keptPastHead }));
   }
   for (const a of orphanApi) console.log(`API changed with no edit to it: ${a.file} ${a.path}: ${apiDelta(a.before, { after: a.after })}`);
   if (cosmetic.length) console.log(`cosmetic only, ignored: ${cosmetic.join(", ")}`);
@@ -1065,7 +1190,7 @@ async function splitCommand(cmd: Extract<Command, { kind: "split" }>): Promise<n
 function run(cmd: Command): Promise<number> {
   if (cmd.kind === "help") { process.stdout.write(helpText(cmd.topic)); return Promise.resolve(0); }
   if (cmd.kind === "version") { console.log(`sarhad ${version()}`); return Promise.resolve(0); }
-  if (cmd.kind === "start") return start(cmd.repo, { replan: cmd.replan });
+  if (cmd.kind === "start") return start(cmd.repo, { replan: cmd.replan, keepBase: cmd.keepBase });
   if (cmd.kind === "rebase") return rebase(cmd);
   if (cmd.kind === "scopes") return Promise.resolve(scopesCommand(cmd));
   if (cmd.kind === "split") return splitCommand(cmd);
