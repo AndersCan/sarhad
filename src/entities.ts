@@ -22,6 +22,8 @@ export type Entity = {
   suppressions: string[]; // suppression comments inside it (`// @ts-ignore`), trimmed
   shape: string;      // hash of tokens with this entity's own name blanked: finds renames/moves
   header: string;     // text before the body, whitespace-collapsed: a syntactic signature
+  /** For a const whose value is a function, the text before that function's body, whitespace-collapsed like `header`. */
+  initializerHeader?: string;
 };
 
 await Parser.init();
@@ -36,6 +38,9 @@ async function load(spec: LangSpec) {
   }
   return l;
 }
+
+// Function node types a const initializer may hold; `function` is the older grammar name, `generator_function` is `function*`.
+const FUNCTION_VALUE_TYPES = new Set(["arrow_function", "function_expression", "function", "generator_function"]);
 
 const h = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 16);
 function isComment(node: Node): boolean {
@@ -137,6 +142,8 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
     if (n > 1) path += `#${n}`; // overloads, duplicate tests
     const toks = leaves(d.outer, { keep: spec.suppression });
     const body = d.def.childForFieldName("body");
+    const initializer = d.def.childForFieldName("value");
+    const fnBody = initializer && FUNCTION_VALUE_TYPES.has(initializer.type) ? initializer.childForFieldName("body") : undefined;
     const e: Entity = {
       path, name, kind: d.kind, parent: parent?.path ?? null,
       exported: spec.exported(d.outer, { name, parent: parent ? parent.exported : undefined }),
@@ -147,6 +154,7 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
       shape: h(toks.map((t) => (t.startIndex === d.name.startIndex ? "<name>" : t.text)).join("\u0001")),
       header: (body ? text.slice(d.outer.startIndex, body.startIndex) : d.outer.text).replace(/\s+/g, " ").trim(),
     };
+    if (fnBody) e.initializerHeader = text.slice(d.outer.startIndex, fnBody.startIndex).replace(/\s+/g, " ").trim();
     out.push(e);
     stack.push({ end: d.outer.endIndex, e });
   }
