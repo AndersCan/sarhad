@@ -1,0 +1,386 @@
+---
+title: "The swarm workflow"
+description: "One full run of coding agents in a shared git tree: a committed skeleton, planned scopes, check, replan, review, conflict and rebase."
+---
+
+## What
+One run of two coding agents from the split, plus a third added by a replan, in a small TypeScript repo, in the order the commands happen. Each step shows the command and its real output.
+
+## Why
+Agents that share one checkout can edit the same function without knowing it. The commands give each agent a boundary before it starts, record where the work starts, and report any change that left its boundary.
+
+## How
+```
+skeleton -> split implement -> scopes -> start -> agents -> check -> start --replan -> commit -> split review -> git rebase main -> split conflict -> sarhad rebase
+```
+
+`git rebase main` is git's rebase onto `main`; `sarhad rebase` is the last step. The commands need a sarhad with `split --match` and `start --replan`. Output is from sarhad 0.7.0. Commit hashes differ in your run; the commands that name them (`--base`, the refused `rebase`) take your own hashes. Timings and paths differ too.
+
+### 1. Commit the skeleton
+```sh
+git init -b main && git add -A && git commit -m "add shop skeleton"
+git switch -c agents
+```
+
+`split` and `start` both need a commit. The repo has no `tsconfig.json`, so `check` prints no `tsc:` line. Each stub throws `skeleton-notimplemented`. The three files, written with `cat > <path> <<'EOF'`:
+
+`src/money.ts`
+```ts
+export function cents(amount: number): number {
+  return Math.round(amount * 100);
+}
+
+export function dollars(c: number): string {
+  throw new Error("skeleton-notimplemented");
+}
+```
+
+`src/cart.ts`
+```ts
+export interface Item {
+  name: string;
+  qty: number;
+  cents: number;
+}
+
+export function total(items: Item[]): number {
+  return items.reduce((sum, i) => sum + i.cents * i.qty, 0);
+}
+
+export function addItem(items: Item[], item: Item): Item[] {
+  throw new Error("skeleton-notimplemented");
+}
+```
+
+`src/report.ts`
+```ts
+import { dollars } from "./money";
+import { Item, total } from "./cart";
+
+export function render(items: Item[]): string {
+  throw new Error("skeleton-notimplemented");
+}
+```
+
+### 2. Split the stubs into agent units
+```sh
+$ sarhad split implement . --match skeleton-notimplemented --name fill --max-tokens 400 --out ../plan
+chunk 1 ~307 tokens
+  src/cart.ts:11-13  addItem  ~150
+  src/money.ts:5-7  dollars  ~94
+chunk 2 ~167 tokens
+  src/report.ts:4-6  render  ~96
+result: 2 chunks, ~474 tokens in 3 units, at most 400 per chunk
+wrote ../plan/fill-01.md
+wrote ../plan/fill-02.md
+$ cat ../plan/fill-01.yaml
+src/cart.ts: { edit: [addItem], add: ["addItem*"] }
+src/money.ts: { edit: [dollars], add: ["dollars*"] }
+$ cat ../plan/fill-02.yaml
+src/report.ts: { edit: [render], add: ["render*"] }
+```
+
+Two chunks mean two agents. `edit` names the stubs an agent may edit; `add` names the name prefixes it may add. See [split](/sarhad/split/).
+
+### 3. Copy the scopes, check them, start
+```sh
+$ mkdir .scopes && cp ../plan/fill-*.yaml .scopes/
+$ sarhad scopes .
+result: clean
+$ sarhad start .
+base d02a4e084250 recorded for .../repo; run 'sarhad check .../repo' after the agents' edits
+```
+
+`scopes` exits 1 on a scope ERROR in `.scopes/`, and 2 when a `.scopes/` file does not read. `start` records the base commit and scope files; every later `check` judges against them. See [scopes](/sarhad/scopes/).
+
+### 4. Agents fill the stubs
+`fill-01` fills `addItem` and `dollars`; `fill-02` fills `render`. The `fill-01` agent also adds `tax` to `src/money.ts`, which its scope does not name. Each agent rewrites its file. The edits stay uncommitted, so `check` judges them. Their `git diff` against the skeleton:
+
+```sh
+$ git diff -- src/money.ts
+diff --git a/src/money.ts b/src/money.ts
+index dfd90d8..b934e61 100644
+--- a/src/money.ts
++++ b/src/money.ts
+@@ -3,5 +3,9 @@ export function cents(amount: number): number {
+ }
+ 
+ export function dollars(c: number): string {
+-  throw new Error("skeleton-notimplemented");
++  return (c / 100).toFixed(2);
++}
++
++export function tax(c: number, rate: number): number {
++  return Math.round(c * rate);
+ }
+$ git diff -- src/cart.ts
+diff --git a/src/cart.ts b/src/cart.ts
+index 646c54d..5a855e0 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -9,5 +9,6 @@ export function total(items: Item[]): number {
+ }
+ 
+ export function addItem(items: Item[], item: Item): Item[] {
+-  throw new Error("skeleton-notimplemented");
++  if (item.qty < 1) throw new Error("qty must be positive");
++  return [...items, item];
+ }
+$ git diff -- src/report.ts
+diff --git a/src/report.ts b/src/report.ts
+index 287e2bc..2d28db2 100644
+--- a/src/report.ts
++++ b/src/report.ts
+@@ -2,5 +2,6 @@ import { dollars } from "./money";
+ import { Item, total } from "./cart";
+ 
+ export function render(items: Item[]): string {
+-  throw new Error("skeleton-notimplemented");
++  const lines = items.map((i) => `${i.name} x${i.qty}`);
++  return [...lines, `total ${dollars(total(items))}`].join("\n");
+ }
+```
+
+### 5. Check for creep
+```sh
+$ sarhad check .
+src/cart.ts
+  ~ addItem            body +2/-1
+src/money.ts
+  ~ dollars            body +1/-1
+  + tax                new                CREEP (tax matches none of fill-01's add patterns) suspect: fill-01
+src/report.ts
+  ~ render             body +2/-1
+result: 1 CREEP, 0 new errors
+```
+
+`check` exits 1 on a CREEP. The fix deletes `tax` from `src/money.ts`; this diff shows the removal:
+
+```diff
+--- a/src/money.ts
++++ b/src/money.ts
+@@ -5,7 +5,3 @@
+ export function dollars(c: number): string {
+   return (c / 100).toFixed(2);
+ }
+-
+-export function tax(c: number, rate: number): number {
+-  return Math.round(c * rate);
+-}
+```
+
+```sh
+$ sarhad check .
+src/cart.ts
+  ~ addItem            body +2/-1
+src/money.ts
+  ~ dollars            body +1/-1
+src/report.ts
+  ~ render             body +2/-1
+result: clean; 3 changes since base d02a4e084250
+```
+
+The full row format and exit codes are in [report](/sarhad/report/).
+
+### 6. Replan when the plan changes
+Tax is now planned. `.scopes/tax.yaml` gives it an add pattern; `tax*` covers `tax` and any name starting with it. See [replacing the plan](/sarhad/scopes/#replacing-the-plan).
+
+```sh
+$ cat .scopes/tax.yaml
+src/money.ts:
+  add: ["tax*"]
+$ sarhad scopes .
+result: clean
+$ sarhad start --replan .
+scopes replaced on base d02a4e084250 (replan 1): dropped none; added tax; changed none
+no pending change changes its claim
+```
+
+A third agent adds `tax` back (the `+` lines below), and the check passes:
+
+```diff
+--- a/src/money.ts
++++ b/src/money.ts
+@@ -5,3 +5,7 @@
+ export function dollars(c: number): string {
+   return (c / 100).toFixed(2);
+ }
++
++export function tax(c: number, rate: number): number {
++  return Math.round(c * rate);
++}
+```
+
+```sh
+$ sarhad check .
+src/cart.ts
+  ~ addItem            body +2/-1
+src/money.ts
+  ~ dollars            body +1/-1
+  + tax                new
+src/report.ts
+  ~ render             body +2/-1
+WARN scopes of base d02a4e084250 were replaced by 'sarhad start --replan' once; changes are judged by the last plan
+result: clean; 4 changes since base d02a4e084250
+```
+
+### 7. Commit and review the diff
+```sh
+$ git add -A
+$ git commit -m "agent edits"
+$ C0=$(git rev-parse --short HEAD~1)
+$ sarhad split review . --base "$C0" --max-tokens 300
+chunk 1 high ~206 tokens
+  src/money.ts:3-11  dollars, tax  ~163  (tax: exported, new)
+chunk 2 mid ~193 tokens
+  src/cart.ts:9-14  addItem  ~150  (code changed)
+chunk 3 mid ~232 tokens
+  src/report.ts:2-7  render  ~189  (code changed)
+result: 3 chunks, ~631 tokens in 3 units, at most 300 per chunk
+```
+
+`C0` is the skeleton commit. `git add -A` also commits `.scopes/`. The exported `tax` lands in the `high` tier. See [split](/sarhad/split/#review).
+
+### 8. Main moves, and the rebase conflicts
+Another commit on `main` touches a stub an agent also changed. Make that edit on `main`, then switch back:
+
+```sh
+$ git switch main
+Switched to branch 'main'
+$ cat > src/report.ts <<'EOF'
+import { dollars } from "./money";
+import { Item, total } from "./cart";
+
+export function render(items: Item[]): string {
+  throw new Error("skeleton-notimplemented"); // TODO: tracked in the shop issue list
+}
+EOF
+$ git add -A
+$ git commit -m "report: note the tracking issue on the stub"
+[main a479122] report: note the tracking issue on the stub
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git switch agents
+Switched to branch 'agents'
+```
+
+The commit's diff on `main`:
+
+```sh
+$ git show --format= main -- src/report.ts
+diff --git a/src/report.ts b/src/report.ts
+index 287e2bc..c17f4be 100644
+--- a/src/report.ts
++++ b/src/report.ts
+@@ -2,5 +2,5 @@ import { dollars } from "./money";
+ import { Item, total } from "./cart";
+ 
+ export function render(items: Item[]): string {
+-  throw new Error("skeleton-notimplemented");
++  throw new Error("skeleton-notimplemented"); // TODO: tracked in the shop issue list
+ }
+```
+
+The agents' branch rebases onto it, and the rebase stops on the conflict:
+
+```sh
+$ git rebase main
+Rebasing (1/1)
+Auto-merging src/report.ts
+CONFLICT (content): Merge conflict in src/report.ts
+error: could not apply 86a45c3... agent edits
+...
+$ git status --short
+A  .scopes/fill-01.yaml
+A  .scopes/fill-02.yaml
+A  .scopes/tax.yaml
+M  src/cart.ts
+M  src/money.ts
+UU src/report.ts
+```
+
+`split conflict` cuts the conflict into chunks. The budget is 1000 here: at 400 the block was split into three chunks and its base was left out.
+
+```sh
+$ sarhad split conflict . --max-tokens 1000 --out ../conflict
+chunk 1 ~401 tokens
+  src/report.ts:2-11  render  ~234
+result: 1 chunk, ~401 tokens in 1 unit, at most 1000 per chunk
+wrote ../conflict/chunk-01.md
+$ cat ../conflict/chunk-01.md
+```
+
+````markdown
+# Chunk 1 of 1, ~401 tokens
+
+Resolve these merge conflicts in the working tree: keep what both sides meant, then remove every marker.
+
+Git is rebasing agents onto main (a479122).
+Upper side (after `<<<<<<<`): main (a479122), the branch being rebased onto, at HEAD a479122 "report: note the tracking issue on the stub".
+Lower side (before `>>>>>>>`): your commit 86a45c3 "agent edits" from agents, being replayed onto it.
+Base (under each block): the text both sides started from.
+
+## src/report.ts:2-11: render
+
+```
+import { Item, total } from "./cart";
+
+export function render(items: Item[]): string {
+<<<<<<< HEAD
+  throw new Error("skeleton-notimplemented"); // TODO: tracked in the shop issue list
+=======
+  const lines = items.map((i) => `${i.name} x${i.qty}`);
+  return [...lines, `total ${dollars(total(items))}`].join("\n");
+>>>>>>> 86a45c3 (agent edits)
+}
+```
+
+Base:
+
+```
+  throw new Error("skeleton-notimplemented");
+```
+````
+
+```sh
+$ cat ../conflict/chunk-01.yaml
+src/report.ts: { edit: [render] }
+```
+
+In the chunk, the upper side (after `<<<<<<<`) is `main`, the branch being rebased onto; the lower side (before `>>>>>>>`) is your commit `86a45c3`, being replayed. The `Base:` block is the text both sides started from. `chunk-01.yaml` is the scope for the chunk: it lets the agent edit `render`. See [split](/sarhad/split/#conflict) for copying the chunk scope into `.scopes/` to check the resolution.
+
+The agent writes the resolved file from that chunk: it keeps the agent's body and drops `main`'s TODO comment. It then stages the file and continues:
+
+```sh
+$ cat src/report.ts
+import { dollars } from "./money";
+import { Item, total } from "./cart";
+
+export function render(items: Item[]): string {
+  const lines = items.map((i) => `${i.name} x${i.qty}`);
+  return [...lines, `total ${dollars(total(items))}`].join("\n");
+}
+$ git add src/report.ts
+$ env GIT_EDITOR=true git rebase --continue
+[detached HEAD 8fefdcf] agent edits
+ ...
+Successfully rebased and updated refs/heads/agents.
+```
+
+### 9. Rebase the base and check again
+`sarhad rebase` moves the recorded base to `main` once the branch holds it:
+
+```sh
+$ sarhad rebase main .
+base moved d02a4e084250 -> a4791225042c (1 commit brought in), scopes kept from d02a4e084250; run 'sarhad check .../repo'
+$ sarhad check .
+...
+WARN scopes of base a4791225042c were replaced by 'sarhad start --replan' once; changes are judged by the last plan
+result: clean; 4 changes since base a4791225042c
+```
+
+The base only moves forward; an older base is refused with exit 2 (see [rebase](/sarhad/rebase/)):
+
+```
+$ sarhad rebase d02a4e0 .
+sarhad: d02a4e0 (d02a4e084250) does not hold base a4791225042c; the base only moves forward, onto the commit the branch was rebased onto
+```

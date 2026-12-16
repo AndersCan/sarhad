@@ -1,49 +1,59 @@
 ---
 title: "What sarhad is"
-description: "A change report for after parallel coding agents worked in one git tree: what changed, entity by entity, and every change no agent was scoped to make."
+description: "Scope the work of parallel coding agents in one git tree: sarhad checks the scopes against each other, cuts the work into chunk briefs, then reports what changed, entity by entity, and every change no scope allowed."
 ---
 
 ## What
 
-sarhad reports what parallel coding agents changed in one git working tree, entity by entity. It flags every change that no agent's scope allowed. It uses no LLM and does nothing on each edit.
+sarhad is a command-line tool for a git working tree that several coding agents share. It checks the scopes a person writes against each other, cuts the work into chunk briefs with ready scopes (`split`), and reports afterwards what changed, entity by entity, and every change no scope allowed.
 
 ## Why
 
-Agents that share one tree edit files outside their task, and nobody sees it until review. A diff shows what changed, not which agent was meant to change it. Before the agents start, `sarhad start` records the base: the commit the agents work from. After they finish, `sarhad check` compares the tree with that base and with each agent's scope.
+Agents that share one tree edit files outside their task, and nobody sees it until review. A diff shows what changed, not which agent was meant to change it. The person, or the agent that plans the work, writes one scope file per agent before the work starts. sarhad checks those scopes against each other and records the base commit. After the agents finish, `sarhad check .` compares the tree with that base and with each scope.
 
 ## How
 
 ```sh
-sarhad scopes .        # before the swarm: check the agents' scopes against each other
-sarhad start .         # before the swarm: record the base and check it once
-# ... agents work ...
-sarhad check .         # after: report what changed
-sarhad rebase main .   # after a git rebase onto main: move the base there
-sarhad split implement . --max-tokens 8000 --out /tmp/plan   # cut work into chunks an agent can hold; --max-tokens caps a chunk, --out sets the folder
+git add -A && git commit -m "skeleton with stubs"             # stubs that throw skeleton-notimplemented
+sarhad split implement . --match skeleton-notimplemented --name agent --max-tokens 8000 --out ../plan
+mkdir -p .scopes && cp ../plan/agent-*.yaml .scopes/          # one scope file per chunk, named for its agent
+sarhad scopes .                                               # check the scopes against each other
+sarhad start .                                                # record the base commit
+# ... agents fill in their stubs, each from its agent-NN.md ...
+sarhad check .                                                # report what changed since the base
+sarhad start --replan .                                       # only when the plan changes
+sarhad split review . --base main --max-tokens 8000 --out ../review   # hand the commits to reviewers by tier
+sarhad split conflict . --max-tokens 8000 --out ../conflict   # hand each merge conflict to a reviewer
+sarhad rebase main .                                          # after the agents' commits are rebased onto main
 ```
 
-Each agent's allowed edits live in `.scopes/<agent>.yaml`, one file per agent. [Scopes](/sarhad/scopes/) gives the format, and [Split](/sarhad/split/) covers the `split` command.
+`split implement --match` keeps only the top-level entities whose text matches the regex, here the stubs that still throw `skeleton-notimplemented`. The rest of each file is context. Each chunk's scope lists its entities under `edit` and allows `add: ["name*"]`, so a chunk can add helpers that start with a stub's name.
 
-`sarhad check .` prints one line per changed entity, then the warnings and a result line. This run used a repo with a `tsconfig.json`. The agent `alpha` may edit `parseHeader` and `Options` in `src/parse.ts`, and no scope claims `src/app.ts`:
+Each agent's allowed edits live in `.scopes/<agent>.yaml`, one file per agent. [Scopes](/sarhad/scopes/) gives the format, and [Split](/sarhad/split/) covers the `split` command. The [swarm workflow](/sarhad/workflow/) walks through a full run.
+
+`sarhad check .` prints one line per changed entity, then the `tsc:` line, the warnings, and a result line. This run used a repo where only `alpha` has a scope (`parseHeader` and `Options` in `src/parse.ts`). No chunk scope was copied, so no scope claims `src/app.ts`:
 
 ```
 src/app.ts
-  ~ main               body +2/-1         CREEP (no scope claims it)
+  ~ main               body +2/-2         CREEP (no scope claims it)
 src/parse.ts
   ! Options            sig                
       api: …ns { depth: number; … → …ns { depth: number; strict?: boolean; …
   + Options::strict    new                
   ~ parseHeader        body +1/-1         
-tsc: +0 errors  (60 ms)
+tsc: +0 errors  (365 ms)
 result: 1 CREEP, 0 new errors
 ```
 
 - `~` means the entity's body changed, with its line delta.
 - `+` means the entity is new.
 - `!` means an exported entity whose signature or inferred API changed. The `api:` line shows the old and new declaration.
-- `CREEP` means an edit outside the agent's scope. `main` is CREEP here because no scope claims `src/app.ts`.
+- `CREEP` means an edit outside the agent's scope.
+- `WARN` names a changed signature that a file outside every scope mentions. Adding only optional members does not warn. It does not change the exit code.
 - `tsc:` is the compiler run, compared with the base.
 
-`check` exits 0 when there is no CREEP and no new compiler error. OVERLAP and WARN do not change the exit code. This run exited 1 because of the CREEP. `scopes` exits 1 on an ERROR. Both exit 2 on a usage error or a run that could not finish.
+`check` exits 1 on a CREEP, a new compiler error, or a scope ERROR on a file the base does not hold yet (the result line then ends `1 scope ERROR`), and 0 otherwise. OVERLAP and WARN do not change the exit code. `scopes` exits 1 on an ERROR. Both exit 2 on a usage error or a run that could not finish.
+
+Text output from `check` and `scopes` is coloured at a terminal and plain in a pipe or with `NO_COLOR` set. `--json` is available for `check`, `scopes` and `split`. sarhad makes no LLM calls and runs nothing on each edit.
 
 The full report format is on [Report](/sarhad/report/). To install and try it on a small repo, see [Getting started](/sarhad/getting-started/).

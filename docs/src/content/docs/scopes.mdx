@@ -99,7 +99,9 @@ ERROR src/parse.ts: alpha and beta both edit Options
 result: 1 ERROR, 0 WARN
 ```
 
-The command exits 1. It exits 1 on any ERROR, and 0 on WARN only. `--json` prints the findings with the exit code. Each row below is its own scope set, checked on the same repo:
+The command exits 1. It exits 1 on any ERROR, and 0 on WARN only. `--json` prints `{"findings":[{"level","file"?,"glob"?,"agents","message"}],"exit":N}`, sampled below.
+
+Each row below is its own scope set, checked on the same repo:
 
 | Level | Case | Output |
 |---|---|---|
@@ -111,7 +113,41 @@ The command exits 1. It exits 1 on any ERROR, and 0 on WARN only. `--json` print
 
 An exact path, with no `*` or `?`, is a planned file. Its agents' pairs are checked as above. It gets no "matches no tracked file" WARN when its folder holds tracked files. A path in a folder with no tracked files gets that WARN; its pairs are still checked when another agent's scope also names or matches it. A path at the repo root is not planned, so it gets that WARN when no tracked file matches it.
 
-`sarhad start` prints the same findings, but it does not fail on them.
+`sarhad start` prints the same findings, but it does not fail on them. The text report is coloured at a terminal (ERROR red, WARN yellow) and plain in a pipe or with `NO_COLOR`; `FORCE_COLOR` forces colour on.
+
+A third agent, `gamma`, adds the glob behind the WARN below:
+
+```yaml
+# .scopes/gamma.yaml
+src/missing/*.ts: any
+```
+
+`scopes --json` for one ERROR and one glob WARN:
+
+```json
+{
+  "findings": [
+    {
+      "level": "ERROR",
+      "file": "src/parse.ts",
+      "agents": [
+        "alpha",
+        "beta"
+      ],
+      "message": "alpha and beta both edit Options"
+    },
+    {
+      "level": "WARN",
+      "glob": "src/missing/*.ts",
+      "agents": [
+        "gamma"
+      ],
+      "message": "gamma's glob src/missing/*.ts matches no tracked file"
+    }
+  ],
+  "exit": 1
+}
+```
 
 ### Nested scopes
 
@@ -167,10 +203,20 @@ sarhad start <repo>
 ```
 
 ```
-scopes added to base 1a2b3c4d5e6f: a.b
+scopes added to base be86f94ad93f: a.b
+base be86f94ad93f recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
 ```
 
-For example, start on a base whose `a.yaml` is `src/**: any`. Then an orchestrator adds `a.b.yaml` with `src/a.ts: any`, and `sarhad start <repo>` prints the line above and exits 0. The new agent widens nothing, since `src/**` already grants `src/a.ts`.
+For example, start on a base whose `a.yaml` is `src/**: any`. Then an orchestrator adds `a.b.yaml` with `src/a.ts: any`, and `sarhad start <repo>` prints both lines above and exits 0. The new agent widens nothing, since `src/**` already grants `src/a.ts`.
+
+In the [workflow](/sarhad/workflow/), `sarhad split implement <repo> --match <regex> --name impl --max-tokens N --out DIR` writes an `impl-NN.yaml` scope per chunk. Copy them into `.scopes/`. The agent name is the file name, so `impl-01.yaml` is agent `impl-01`:
+
+```yaml
+# .scopes/impl-01.yaml
+src/cart.ts: { edit: [lineTotal], add: ["lineTotal*"] }
+```
+
+With `split implement --match`, chunk scopes use add patterns and never `any` or `add: true`, so chunks from one split check clean together. On a recorded base, a chunk scope that overlaps an existing scope makes `start` exit 2: pick files no scope covers, or narrow the split with `--path`. On a first start with no record, the overlap only prints the ERROR and `start` exits 0 ([split](/sarhad/split/)).
 
 If a layer would widen the record, `start` exits 2 and records nothing, naming each refused agent and the reason. Each reason is one of `removed since recorded`, `changed since recorded`, `matches changed file <file>`, `leaves <file> unclaimed`, `overlaps <agent> on <glob>`, `parent <agent> has no scope file`, `parent <agent> refused`, `reaches outside <parent>: <glob>`, `has an empty name part`, `nests deeper than 10 levels`, or `scopes do not read`.
 
@@ -198,7 +244,7 @@ A layer a plain start accepts is added as a plain layer, with the plain output a
 
 ### Overlap after the fact
 
-`check` runs after the work. A change that two agents' scopes both allow is flagged `OVERLAP`, with the agents named, except a `<top-level>` change, which is never flagged `OVERLAP`. A change no scope allows is flagged `CREEP`.
+`check` runs after the work and judges each edit against the scope files as `start` recorded them, layers included; a `.scopes` file edited or added after `start` counts only once `start` runs again. A change that two agents' scopes both allow is flagged `OVERLAP`, with the agents named, except a `<top-level>` change, which is never flagged `OVERLAP`. A change no scope allows is flagged `CREEP`.
 
 ### Refused starts
 

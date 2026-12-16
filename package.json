@@ -1,7 +1,7 @@
 {
   "name": "sarhad",
   "version": "0.7.0",
-  "description": "Post-swarm change report: entity-level diff of what parallel coding agents changed, checked against each agent's scope",
+  "description": "Scope, split and check the work of parallel coding agents in one git tree: collision checks before, entity-level change report and out-of-scope edits after",
   "private": true,
   "type": "module",
   "bin": {

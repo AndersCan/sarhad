@@ -29,7 +29,7 @@ function scopeBody(agent: string): string {
     <title>sarhad: see every edit no agent was scoped to make</title>
     <meta
       name="description"
-      content="Run coding agents in parallel in one git tree. sarhad reports what changed, entity by entity, and flags every edit no agent's scope allowed."
+      content="Run coding agents in parallel in one git tree. sarhad reports what changed, entity by entity, and flags every code change no agent's scope allowed."
     />
     <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
   </head>
@@ -40,10 +40,10 @@ function scopeBody(agent: string): string {
       </svg>
       <h1>Agents wander.<br /><span>sarhad notices.</span></h1>
       <p class="lede">
-        Run {agentCount} coding agents in one git tree. Afterwards, sarhad lists what changed, function by function, and flags every
-        edit that no agent's scope allowed.
+        Run {agentCount} coding agents in one git tree. Afterwards, sarhad lists what changed, entity by entity, and flags every
+        code change that no agent's scope allowed.
       </p>
-      <p class="fine">No LLM. Nothing runs on each edit. One command before the agents start, one after.</p>
+      <p class="fine">No LLM. Nothing runs on each edit. A few commands before the agents start, a few after.</p>
       <nav class="actions">
         <a class="button primary" href={`${base}getting-started/`}>Get started</a>
         <a class="button" href={`${base}what/`}>Read the docs</a>
@@ -57,8 +57,9 @@ function scopeBody(agent: string): string {
           <p class="num">1</p>
           <h2>{agentCount} agents, one tree</h2>
           <p>
-            The agent that splits the work writes one scope per agent in <code>.scopes/</code>: the files and functions that agent
-            may change. <code>sarhad scopes</code> checks that no two scopes collide before anyone starts.
+            Each agent's scope in <code>.scopes/</code> lists the files and entities it may change. Write them by hand, or take them from
+            <code>sarhad split implement --match</code>, which writes chunks sized to <code>--max-tokens</code>, each one agent's brief and scope. <code>sarhad scopes</code> checks that no two scopes
+            collide before anyone starts.
           </p>
         </section>
         <section class="step" id="s2">
@@ -69,7 +70,7 @@ function scopeBody(agent: string): string {
         <section class="step" id="s3">
           <p class="num">3</p>
           <h2>They work in parallel</h2>
-          <p>Each agent edits the functions in its own scope. So far, everything stays inside the fences.</p>
+          <p>Each agent edits only what its scope allows: files, or named entities. So far, everything stays inside the fences.</p>
         </section>
         <section class="step" id="s4">
           <p class="num">4</p>
@@ -83,7 +84,7 @@ function scopeBody(agent: string): string {
           <p class="num">5</p>
           <h2><code>sarhad check</code> names it</h2>
           <p>
-            One line per changed function. The edit no scope allows is marked <strong class="red">CREEP</strong>, and the exit code is {demo.exit},
+            One line per changed entity. The edit no scope allows is marked <strong class="red">CREEP</strong>, and the exit code is {demo.exit},
             so your script or CI stops there.
           </p>
         </section>
@@ -139,12 +140,17 @@ function scopeBody(agent: string): string {
       <p>Node.js 22.18 or later. Works with any agents that share one git working tree.</p>
       <pre class="install"><span class="dollar">$</span> {install}</pre>
       <ol>
-        <li><span>When your orchestrator splits the work, it writes one <code>.scopes/&lt;agent&gt;.yaml</code> per agent and runs</span> <code>sarhad scopes .</code></li>
+        <li><span>Commit a skeleton: each entity still to write throws <code>skeleton-notimplemented</code>.</span></li>
+        <li><span>Hand out the work: each chunk is one agent's brief, and its scope lets the agent edit only its stubs. Copy the YAMLs into <code>.scopes/</code>:</span> <code>sarhad split implement . --match skeleton-notimplemented --name agent --max-tokens 8000 --out ../plan</code></li>
+        <li><span>Check the scopes do not collide:</span> <code>sarhad scopes .</code></li>
         <li><span>Before the agents start:</span> <code>sarhad start .</code></li>
         <li><span>After they finish:</span> <code>sarhad check .</code></li>
+        <li><span>Commit the agents' work.</span></li>
+        <li><span>Split the diff against main for review:</span> <code>sarhad split review . --base main --max-tokens 8000</code></li>
       </ol>
       <nav class="actions">
         <a class="button primary" href={`${base}getting-started/`}>Getting started</a>
+        <a class="button" href={`${base}workflow/`}>Workflow</a>
         <a class="button" href={`${base}scopes/`}>Scope format</a>
         <a class="button" href="https://github.com/AndersCan/sarhad">GitHub</a>
       </nav>

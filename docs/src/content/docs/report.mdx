@@ -5,11 +5,11 @@ description: "Reading sarhad check: marks, CREEP and OVERLAP, warnings, cosmetic
 
 ## What
 
-`sarhad check` lists each entity that changed since the base from `sarhad start`. It flags the changes no scope allowed, and exits 1 when it finds one or a new compiler error.
+`sarhad check` lists each entity that changed since the base from `sarhad start`. It flags the changes no scope allowed, and exits 1 on a CREEP, a new compiler error or a scope ERROR on a file the base does not hold yet.
 
 ## Why
 
-Agents that share one working tree can edit what they were not given. The diff does not say which agent made an edit, or whether it broke a scope. The report answers both per entity, without a model call.
+Agents that share one working tree can edit what they were not given. The diff does not say which agent made an edit, or whether it broke a scope. The report answers both per entity, without a model call. In the swarm workflow, `check` runs after each batch of agents' edits and before `sarhad split review` hands the diff to reviewers ([workflow](/sarhad/workflow/), [split](/sarhad/split/)).
 
 ## How
 
@@ -49,6 +49,8 @@ export function main(): string {
 }
 ```
 
+The base has `src/parse.ts` (`export interface Options { trim: boolean }` and `parseHeader`), `src/util.ts` (`pad`), `src/app.ts` (`main`, with `{ trim: true }`) and `tests/parse.test.ts` (`parsesEmptyCase`). The agents add `strict?: boolean` to `Options`, a `// @ts-ignore` line in `parseHeader`, a `" "` argument to `pad`, and in the test file a `raw?: boolean` parameter and a `parsesSpaces` export.
+
 `start` prints a scope collision and still records the base, exiting 0. Scope files that do not parse are refused instead: `start` exits 2 and records nothing until they read.
 
 ```
@@ -61,10 +63,10 @@ base fe99fb619a25 recorded for /home/you/shop; run 'sarhad check /home/you/shop'
 
 ```
 src/app.ts
-  ~ main               body +2/-1         CREEP (no scope claims it)
+  ~ main               body +1/-1         CREEP (no scope claims it)
 src/parse.ts
   ! Options            sig
-      api: … = { trim: boolean; … → … = { trim: boolean; strict?: boolean; …
+      api: …ns { trim: boolean; … → …ns { trim: boolean; strict?: boolean; …
   + Options::strict    new
   ~ parseHeader        body +1/-0
 src/util.ts
@@ -73,8 +75,7 @@ tests/parse.test.ts
   ! parsesEmptyCase    sig                CREEP (scope is append-only) suspect: beta
       api: …Case: (input: string… → …Case: (input: string, raw?: boolean…
   + parsesSpaces       new
-tsc: +1 error  src/app.ts:5 TS2322  (140 ms)
-WARN Options sig changed; mentioned outside every scope in src/app.ts
+tsc: +1 error  src/app.ts:5 TS2322  (118 ms)
 WARN new suppression in src/parse.ts::parseHeader: // @ts-ignore
 WARN new tsc error outside every scope: src/app.ts:5 TS2322
 result: 2 CREEP, 1 new error
@@ -92,11 +93,40 @@ The `ERROR` is a planning bug that `start` reports but does not block; fix the s
 | `!` | exported, and its signature or inferred API changed |
 | `>` | renamed or moved |
 
-A file in a language sarhad does not parse, such as `.md` or `.json`, is one entity, `<file>`, so any change to it is one row with that path.
+A file in a language sarhad does not parse, such as `.md` or `.json`, is one entity, `<file>`, so any change to it is one row with that path. A created or deleted file gets the same single `<file>` row:
+
+```
+docs.md
+  + <file>             new, unexported    CREEP (no scope claims it)
+old.txt
+  - <file>             deleted            CREEP (no scope claims it)
+```
+
+It is CREEP when created outside an `add`, `append` or `any` scope, or deleted outside an `any` scope. `append` does not allow a deletion.
+
+A changed top-level part gets a `<top-level>` row, with its import and statement line counts in the size column:
+
+```
+src/app.ts
+  ~ <top-level>        imports +1/-0, statements +1/-0 CREEP (no scope covers this file)
+```
+
+This sample is from the page's scopes: nothing claims `src/app.ts`, so a top-level change there has no scope to allow it.
 
 ### CREEP, OVERLAP and suspect
 
-- **CREEP**: the change is outside every scope that covers its file. The reason follows in brackets. `parsesEmptyCase` changed an existing entity, and beta may only append. `main` is in a file no scope covers.
+- **CREEP**: the change is outside every scope that covers its file. The reason follows in brackets. `parsesEmptyCase` changed an existing entity, and beta may only append. `main` is in a file no scope covers. The reasons are:
+  - `no scope claims it`: no scope covers the entity's file.
+  - `no scope covers this file`: a top-level change (an import or statement) in a file no scope covers.
+  - `top-level statements need add in <agent>'s scope`: a top-level statement changed in a file where that scope has only `edit`. Import lines alone need only some right on the file.
+  - `<agent>'s scope grants nothing on <file>`: a `<top-level>` row (an import or statement) in a file where that agent's scope grants no right, such as an empty `{}`. An entity in that file gets the next reason instead.
+  - `scope is append-only`: an existing entity changed under `append`.
+  - `<name> not in <agent>'s edit list`: the existing entity, or `<file>` for a whole-file row, is not named in that agent's `edit`. An agent with `add: true` may add new top-level entities without naming them.
+  - `<name> matches none of <agent>'s add patterns`: a new top-level entity whose name starts none of that agent's `add` patterns. With `add: ["total*"]`, a new `helper` gets `+ helper new CREEP (helper matches none of cart's add patterns)`.
+  - `cannot add to <file>`: only in a move, when the destination file refuses the added entity.
+  - `move needs one agent allowed at both ends`: a move where no one agent may both leave the old file and arrive in the new one.
+
+  An added CREEP class lists no member rows. Its methods are part of the class's one row.
 - **OVERLAP**: two or more agents' scopes allow the change, so the check flags it after the fact. Both agents are named. `pad` is allowed to both alpha and beta. Scopes that both allow an edit to the same name make `start` print `ERROR`, as above. `check` also reports OVERLAP for a new entity that two agents may both add. `sarhad scopes` reports either case before any edit: an ERROR, or a may-both-add WARN.
 - **container CREEP**: a member of a CREEP class or other container, such as a method. Its line reads `(container CREEP)`, and it is not counted again in the result.
 - **suspect**: when exactly one agent's scope covers a CREEP's file (or either end of a move), the report names it. This is a guess, not attribution. Any agent could have made the edit. With zero or several agents scoped to the file, no suspect is named.
@@ -115,6 +145,21 @@ The `tsc:` line counts new compiler errors, with each file, line and code. A new
 The `api:` line shows the old and new declaration as the compiler emits them. `…` stands for shared text cut from each side. A shared start longer than 24 characters keeps only its last 20 characters before the difference, and a shared end is always cut. The rest is the part that differs; each side shows at most 60 characters of it, and `…` marks where it was cut. `check --json` keeps the full text.
 `API changed with no edit to it: <file> <entity>: <old> → <new>` is an entity whose inferred API changed while its own text did not, for example a function whose inferred return type comes from a declaration changed in another file.
 
+### Colour
+
+The text report is coloured only when stdout is a terminal. A pipe or `NO_COLOR` gives plain text, `FORCE_COLOR` forces colour on, and `--json` is never coloured.
+
+| Part | Colour |
+|---|---|
+| `+`, `-`, `!`, `>` | green, red, yellow, cyan (`~` is plain) |
+| `CREEP (...)`, `(container CREEP)` | red, bold |
+| `OVERLAP (...)` | yellow |
+| `WARN` / `ERROR` | yellow / red, bold |
+| file name | bold |
+| `api:` line | dim |
+| `tsc:` line | red when it adds errors, dim when none |
+| `result:` | green when clean, red and bold otherwise |
+
 ### Result and exit codes
 
 The last line is the verdict:
@@ -127,7 +172,7 @@ result: clean; no changes since base 8e7d00a5899d
 
 Exit codes for `check`:
 
-- `0`: no CREEP and no new compiler error. Lines that print only OVERLAP or WARN still exit 0.
+- `0`: no CREEP, no new compiler error and no scope ERROR. Lines that print only OVERLAP or WARN still exit 0.
 - `1`: at least one CREEP, new compiler error, or scope ERROR on a planned file. The run above exits 1.
 - `2`: a usage error, or a run that could not finish.
 
@@ -152,6 +197,7 @@ Exit codes for `check`:
   "newSuppressions": [],
   "linesAdded": 1,
   "linesRemoved": 1,
+  "initializerBodyOnly": false,
   "agents": [],
   "why": "scope is append-only",
   "creep": true,
@@ -178,6 +224,9 @@ Fields:
 - `line`: the 1-based line where the entity starts in the new file, or in the base for a deletion.
 - `kind`: the declaration kind the language query reports.
 - `fileCreated`: true when the file did not exist at the base.
+- `initializerBodyOnly`: true when a `const` whose value is an arrow or function has the same text before its body on both sides (the header of that function), while its entity text changed. With the tsc plugin (a `tsconfig.json`) the row is `body` and `sig` is false, though `headerChanged` is true; without the plugin (no `tsconfig.json`) `sig` is true.
 - `linesAdded`, `linesRemoved`: a line diff of the entity's text. `oldPath`: the old entity path, on renames and moves. `oldFile`: on every entity of a file git reports as renamed, and on the source of a move.
 - `agents` (agents whose scope allows the change), `why`, `creep`, `overlap`, `sig` (exported, and its signature or inferred API changed).
-- `suspect`: only when one agent is named. `api` (`plugin`, `file`, `path`, `before`, `after`): only when the inferred API changed.
+- `suspect`: only when one agent is named. `api` (`plugin`, `file`, `path`, `before`, `after`): only when the inferred API changed. An added row has only `after`.
+
+Each `newErrors` item has `file`, `line`, `code`, `msg` and `plugin`, for example `{"file": "src/app.ts", "line": 8, "code": "TS2322", "msg": "Type 'string' is not assignable to type 'boolean | undefined'.", "plugin": "tsc"}`.
