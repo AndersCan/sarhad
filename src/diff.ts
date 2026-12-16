@@ -10,6 +10,8 @@ export type Change = {
   file: string; path: string; name: string; top: string; kind: string; type: ChangeType;
   oldFile?: string; oldPath?: string;
   exported: boolean; headerChanged: boolean; line: number;
+  /** The header differs only inside a function initializer's body (`const f = (a) => body`), so the signature is unchanged. */
+  initializerBodyOnly?: boolean;
   before?: Entity; after?: Entity;
   fileCreated: boolean;
   newSuppressions: string[]; // suppression comments in `after` that `before` did not have
@@ -118,6 +120,8 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
     const delta = lineDelta({ before: change.before?.text, after: change.after?.text });
     change.linesAdded = delta.added;
     change.linesRemoved = delta.removed;
+    const { before: was, after: now } = change;
+    change.initializerBodyOnly = !!(was?.initializerHeader && was.initializerHeader === now?.initializerHeader && was.header !== now.header);
     if (change.path === "<top-level>") {
       for (const part of ["imports", "statements"] as const) {
         const before = change.before?.parts?.[part];

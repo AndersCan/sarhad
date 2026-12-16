@@ -727,11 +727,21 @@ async function check(input: string, asJson: boolean): Promise<number> {
   }
 
   // ---- assemble ----
+  interface ApiKey { file: string; path: string }
+  /** Whether the tsc plugin's snapshot lists the entity's API. False when the plugin did not run. */
+  function apiListed(snaps: Snapshot[], entity: ApiKey): boolean {
+    return snaps.some((s) => s.plugin === "tsc" && s.api.some((e) => e.file === entity.file && e.path === entity.path));
+  }
   const structural = changes.filter((c) => c.type !== "cosmetic");
   const rows = structural.map((c) => {
     const verdict = claims(c, claimingScopes);
     const api = c.path.includes("::") ? undefined : apiChanges.find((a) => a.file === c.file && a.path === c.top);
-    const sig = c.exported && c.type !== "added" && (c.headerChanged || !!api || c.type !== "modified");
+    /** A body-only edit of a function initializer changes the header text, not the API the tsc plugin lists on both sides. */
+    // A member's API belongs to its container's declaration, so the container decides.
+    const top = { file: c.file, path: c.top };
+    const containerApi = apiChanges.some((a) => a.file === c.file && a.path === c.top);
+    const bodyOnly = !!c.initializerBodyOnly && !containerApi && apiListed(baseSnaps, top) && apiListed(nowSnaps, top);
+    const sig = c.exported && c.type !== "added" && ((c.headerChanged && !bodyOnly) || !!api || c.type !== "modified");
     return { ...c, before: undefined, after: undefined, agents: verdict.agents, why: verdict.why,
       creep: verdict.agents.length === 0, overlap: verdict.agents.length > 1 && c.path !== "<top-level>", sig, api };
   });
