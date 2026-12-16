@@ -88,6 +88,10 @@
   `git stash`) now keeps that base and its plan: new scope files are added as layers, a
   widening exits 2, and `--replan` replaces the plan with the count carried over. It used
   to record HEAD as a fresh base and drop the plan.
+- `check`: when several agents' scopes on a file refuse a change, its CREEP reason (and JSON
+  `why`) names them all, as `zero in no agent's edit list (fill-02, fill-03)` or `tax matches
+  no agent's add patterns (a, b)`, joined with `; ` when the reasons differ. It used to name
+  only one of the scopes.
 
 ## 0.5.0
 
