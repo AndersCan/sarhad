@@ -125,6 +125,7 @@ This sample is from the page's scopes: nothing claims `src/app.ts`, so a top-lev
   - `<name> matches none of <agent>'s add patterns`: a new top-level entity whose name starts none of that agent's `add` patterns. With `add: ["total*"]`, a new `helper` gets `+ helper new CREEP (helper matches none of cart's add patterns)`.
   - `cannot add to <file>`: only in a move, when the destination file refuses the added entity.
   - `move needs one agent allowed at both ends`: a move where no one agent may both leave the old file and arrive in the new one.
+  - When several agents' scopes on the file refuse a change for the same reason, the reason names them all: `<name> in no agent's edit list (<agents>)` or `<name> matches no agent's add patterns (<agents>)`, agents sorted, at most three then `+N more`. Reasons of different kinds are joined with `; `.
 
   An added CREEP class lists no member rows. Its methods are part of the class's one row.
 - **OVERLAP**: two or more agents' scopes allow the change, so the check flags it after the fact. Both agents are named. `pad` is allowed to both alpha and beta. Scopes that both allow an edit to the same name make `start` print `ERROR`, as above. `check` also reports OVERLAP for a new entity that two agents may both add. `sarhad scopes` reports either case before any edit: an ERROR, or a may-both-add WARN.

@@ -175,21 +175,65 @@ function allowsName(rule: Rule, options: NameCheck): boolean {
   return rule.any || options.top === "<file>" || rule.edit.includes(options.top);
 }
 
+interface AllowsOptions {
+  test: (rule: Rule) => boolean;
+  whyNot: (scope: Scope) => Refusal;
+}
+
+/** One scope's reason for refusing a change: `text` is its single-agent message, `name` the entity it names. */
+type Refusal = { kind: "edit" | "add" | "other"; agent: string; name: string; text: string };
+
+/** Several agents refusing one change read as one reason: a name is listed once, and an agent's own text is kept when it is alone. */
+function mergedWhy(refusals: Refusal[]): string {
+  const unique = new Map<string, Refusal>();
+  for (const refusal of refusals) unique.set(`${refusal.kind}\0${refusal.agent}\0${refusal.text}`, refusal);
+  const all = [...unique.values()];
+  const groups: string[] = [];
+  for (const kind of ["edit", "add", "other"] as const) {
+    const sameKind = all.filter((refusal) => refusal.kind === kind);
+    if (!sameKind.length) continue;
+    if (kind === "other") {
+      groups.push([...new Set(sameKind.map((refusal) => refusal.text))].join("; "));
+      continue;
+    }
+    const agents = [...new Set(sameKind.map((refusal) => refusal.agent))].sort();
+    if (agents.length === 1) {
+      groups.push(sameKind[0].text);
+      continue;
+    }
+    const listed = agents.slice(0, 3);
+    const more = agents.length - listed.length;
+    const names = listed.join(", ");
+    const shown = more > 0 ? `${names}, +${more} more` : names;
+    const name = sameKind[0].name;
+    groups.push(kind === "edit"
+      ? `${name} in no agent's edit list (${shown})`
+      : `${name} matches no agent's add patterns (${shown})`);
+  }
+  return groups.join("; ");
+}
+
 /** Which agents' scopes allow this change. Scopes name top-level entities; a member edit is an edit of its container. */
 export function claims(c: Change, scopes: Scope[]): Verdict {
   const agents = new Set<string>();
   let why = "no scope claims it";
-  const allows = (file: string, test: (r: Rule) => boolean, whyNot: (s: Scope) => string) => {
+  // The refusals of one call are merged into `why` once, so every refusing scope shows, not only the last.
+  function allows(file: string, options: AllowsOptions) {
     const ok = new Set<string>();
-    for (const s of scopes) {
-      if (!s.re.test(file)) continue;
-      if (s.rule.any || test(s.rule)) ok.add(s.agent);
-      else why = whyNot(s);
+    const refusals: Refusal[] = [];
+    for (const scope of scopes) {
+      if (!scope.re.test(file)) continue;
+      if (scope.rule.any || options.test(scope.rule)) ok.add(scope.agent);
+      else refusals.push(options.whyNot(scope));
     }
+    if (refusals.length) why = mergedWhy(refusals);
     return ok;
-  };
-  const notListed = (name: string) => (s: Scope) =>
-    s.rule.append ? "scope is append-only" : `${name} not in ${s.agent}'s edit list`;
+  }
+  function notListed(name: string) {
+    return (scope: Scope): Refusal => scope.rule.append
+      ? { kind: "other", agent: scope.agent, name, text: "scope is append-only" }
+      : { kind: "edit", agent: scope.agent, name, text: `${name} not in ${scope.agent}'s edit list` };
+  }
   if (c.path === "<top-level>") {
     // Import lines go to any scope on the file that grants something; other statements need add, append or any.
     const statementsTouched = !c.statements || c.statements.changed;
@@ -217,20 +261,31 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
     // Leaving the old file is an edit there; arriving is an add here. Both must be allowed.
     // Checked arriving first: when both ends refuse, the name the agent may not edit is the reason shown, not the add.
     const beforeTo = why;
-    const arriving = allows(c.file, (r) => addsNewName(r, { file: c.file, name: c.top, scopes }) || created(r), () => `cannot add to ${c.file}`);
+    const arriving = allows(c.file, {
+      test: (r) => addsNewName(r, { file: c.file, name: c.top, scopes }) || created(r),
+      whyNot: (s): Refusal => ({ kind: "other", agent: s.agent, name: c.file, text: `cannot add to ${c.file}` }),
+    });
     const destRefused = why !== beforeTo;
     const sourceWhy = notListed(c.oldPath ?? c.path);
     // When the destination refused, only a scope that also covers the destination may replace that reason with a source one.
-    const from = allows(oldFile, (r) => r.edit.includes(oldTop), (scope) => destRefused && !scope.re.test(c.file) ? why : sourceWhy(scope));
+    const from = allows(oldFile, {
+      test: (r) => r.edit.includes(oldTop),
+      whyNot: (scope): Refusal => destRefused && !scope.re.test(c.file)
+        ? { kind: "other", agent: scope.agent, name: c.file, text: why }
+        : sourceWhy(scope),
+    });
     for (const a of from) if (arriving.has(a)) agents.add(a);
     const noAgentAtBothEnds = from.size && arriving.size && !agents.size;
     if (noAgentAtBothEnds) why = "move needs one agent allowed at both ends";
   } else {
     const names = c.type === "renamed" ? [c.oldPath!.split("::")[0], c.top] : [c.top];
-    for (const a of allows(c.file,
-      // A new name in a created file still goes by the longest add pattern, so `add: true` does not share it with a pattern's owner.
-      (r) => (!newTop && created(r)) || (newTop && addsNewName(r, { file: c.file, name: c.top, scopes })) || (!newTop && names.every((n) => r.edit.includes(n)) ),
-      (s) => newTop && s.rule.addPrefixes ? `${c.top} matches none of ${s.agent}'s add patterns` : notListed(c.top)(s))) agents.add(a);
+    // A new name in a created file still goes by the longest add pattern, so `add: true` does not share it with a pattern's owner.
+    for (const a of allows(c.file, {
+      test: (r) => (!newTop && created(r)) || (newTop && addsNewName(r, { file: c.file, name: c.top, scopes })) || (!newTop && names.every((n) => r.edit.includes(n))),
+      whyNot: (s): Refusal => newTop && s.rule.addPrefixes
+        ? { kind: "add", agent: s.agent, name: c.top, text: `${c.top} matches none of ${s.agent}'s add patterns` }
+        : notListed(c.top)(s),
+    })) agents.add(a);
   }
   return { agents: [...agents], why: agents.size ? "" : why };
 }
