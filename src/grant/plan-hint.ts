@@ -26,7 +26,9 @@ export interface PlanHint {
 export interface PlanHintsOptions {
   /** The claiming scopes `check` judged the rows by (containers left out), as recorded at `start`. */
   scopes: Scope[];
-  /** The recorded scope file names (`<agent>.yaml` or `<agent>.yml`). */
+  /**
+   * The scope file names (`<agent>.yaml` or `<agent>.yml`), current ones first; the first one for an agent is named.
+   */
   scopeFiles: string[];
   /**
    * The recorded scopes of container agents, which claim nothing. A hint is dropped when, with it applied,
