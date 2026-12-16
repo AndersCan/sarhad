@@ -84,14 +84,37 @@ test("commits on main that the branch lacks after rebase produce the also-on hin
   assert.equal(status, 1);
   assert.equal(report.exit, 1);
   assert.ok(report.changes.some((change) => change.file === "b.ts" && change.creep), "b.ts upstream change should be CREEP");
-  const hint = /^1 commits since base [0-9a-f]{12} are also on main; if you rebased or merged it in, run 'sarhad rebase main'$/;
+  const hint = /^1 commit since base [0-9a-f]{12} is also on main; if you rebased or merged it in, run 'sarhad rebase main'$/;
   assert.ok(report.warnings.some((warning) => hint.test(warning)), `warnings: ${JSON.stringify(report.warnings)}`);
 
   const rebase = cli(["rebase", "main", dir]);
   assert.equal(rebase.status, 0, `rebase output: ${rebase.stdout}${rebase.stderr}`);
+  assert.match(rebase.stdout, /\(1 commit brought in\)/);
 
   const rechecked = checkJson(dir);
   assert.deepEqual(alsoOnWarnings(rechecked.report), []);
+});
+
+test("two commits on main that the branch lacks after rebase produce the plural also-on hint", () => {
+  const dir = initRepo();
+  git(dir, { args: ["checkout", "-q", "-b", "feat"] });
+  assert.equal(cli(["start", dir]).status, 0);
+  commitFile(dir, { file: "a.ts", text: "export const a = 2;\n" });
+  git(dir, { args: ["checkout", "-q", "main"] });
+  commitFile(dir, { file: "b.ts", text: "export const b = 2;\n" });
+  commitFile(dir, { file: "b.ts", text: "export const b = 3;\n" });
+  git(dir, { args: ["checkout", "-q", "feat"] });
+  git(dir, { args: ["rebase", "-q", "main"] });
+
+  const { report, status } = checkJson(dir);
+  assert.equal(status, 1);
+  assert.equal(report.exit, 1);
+  const hint = /^2 commits since base [0-9a-f]{12} are also on main; if you rebased or merged it in, run 'sarhad rebase main'$/;
+  assert.ok(report.warnings.some((warning) => hint.test(warning)), `warnings: ${JSON.stringify(report.warnings)}`);
+
+  const rebase = cli(["rebase", "main", dir]);
+  assert.equal(rebase.status, 0, `rebase output: ${rebase.stdout}${rebase.stderr}`);
+  assert.match(rebase.stdout, /\(2 commits brought in\)/);
 });
 
 test("with no upstream and no main or master, check adds no also-on hint", () => {
@@ -168,7 +191,7 @@ test("feat rebased onto origin/main after main was pushed: hint names origin/mai
   git(dir, { args: ["rebase", "-q", "main"] });
 
   const { report } = checkJson(dir);
-  const hint = /^1 commits since base [0-9a-f]{12} are also on origin\/main; if you rebased or merged it in, run 'sarhad rebase origin\/main'$/;
+  const hint = /^1 commit since base [0-9a-f]{12} is also on origin\/main; if you rebased or merged it in, run 'sarhad rebase origin\/main'$/;
   assert.ok(report.warnings.some((warning) => hint.test(warning)), `warnings: ${JSON.stringify(report.warnings)}`);
 });
 
@@ -197,6 +220,6 @@ test("feat tracking origin/main, main moved and rebased onto: hint names origin/
   git(dir, { args: ["rebase", "-q", "main"] });
 
   const { report } = checkJson(dir);
-  const hint = /^1 commits since base [0-9a-f]{12} are also on origin\/main; if you rebased or merged it in, run 'sarhad rebase origin\/main'$/;
+  const hint = /^1 commit since base [0-9a-f]{12} is also on origin\/main; if you rebased or merged it in, run 'sarhad rebase origin\/main'$/;
   assert.ok(report.warnings.some((warning) => hint.test(warning)), `warnings: ${JSON.stringify(report.warnings)}`);
 });

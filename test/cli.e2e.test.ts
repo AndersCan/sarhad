@@ -391,7 +391,7 @@ test("rebase moves the base onto the new upstream: its commits are not CREEP, th
   writeFileSync(join(repo, ".scopes/w.yaml"), "a.ts:\n  edit: [a]\nc.ts: any\n");
   const moved = sarhad(["rebase", "main", repo]);
   assert.equal(moved.status, 0, moved.stderr);
-  assert.match(moved.stdout.trimEnd().split("\n").at(-1) ?? "", /^base moved [0-9a-f]{12} -> [0-9a-f]{12} \(1 commits brought in\), scopes kept from [0-9a-f]{12}; run 'sarhad check .+'$/);
+  assert.match(moved.stdout.trimEnd().split("\n").at(-1) ?? "", /^base moved [0-9a-f]{12} -> [0-9a-f]{12} \(1 commit brought in\), scopes kept from [0-9a-f]{12}; run 'sarhad check .+'$/);
   const after = sarhad(["check", repo, "--json"]);
   assert.equal(after.status, 1);
   assert.deepEqual(creepPaths(after), ["c.ts"]);
@@ -465,7 +465,7 @@ test("after rebase, a compiler error the upstream commits brought in is the base
   assert.equal(JSON.parse(before.stdout).newErrors.length, 1, "before: upstream's error reads as new");
   const moved = sarhad(["rebase", "main", repo]);
   assert.equal(moved.status, 0, moved.stderr);
-  assert.match(moved.stdout, /^tsc: new base has 1 errors, \d+ public declarations/m);
+  assert.match(moved.stdout, /^tsc: new base has 1 error, \d+ public declarations?/m);
   const after = sarhad(["check", repo, "--json"]);
   assert.equal(after.status, 0, after.stdout);
   assert.deepEqual(JSON.parse(after.stdout).newErrors, []);

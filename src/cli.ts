@@ -164,6 +164,16 @@ function say(line: string): void {
   console.log(colourLine(line, { paint: styleText }));
 }
 
+interface CountedOptions {
+  noun: string;
+}
+
+/** `1 error`, `2 errors`: the noun gets an s unless the count is exactly one. */
+function counted(count: number, options: CountedOptions): string {
+  const suffix = count === 1 ? "" : "s";
+  return `${count} ${options.noun}${suffix}`;
+}
+
 function printFindings(findings: Finding[]): void {
   for (const finding of findings) {
     const where = finding.file ?? finding.glob;
@@ -499,7 +509,7 @@ async function start(input: string, options: StartOptions): Promise<number> {
   for (const [index, plugin] of plugins.entries()) {
     const snapshot = snapshots[index];
     writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(rootRelative(snapshot, { prefix })));
-    console.log(`${snapshot.plugin}: base has ${snapshot.diags.length} errors, ${snapshot.api.length} public declarations (${snapshot.ms} ms)`);
+    console.log(`${snapshot.plugin}: base has ${counted(snapshot.diags.length, { noun: "error" })}, ${counted(snapshot.api.length, { noun: "public declaration" })} (${snapshot.ms} ms)`);
   }
   // check and rebase run the plugins in this folder, so a check from another folder compares the same projects.
   const project: ProjectFile = { version: PROJECT_VERSION, prefix };
@@ -621,7 +631,7 @@ async function rebase(cmd: Rebase): Promise<number> {
   for (const [index, plugin] of plugins.entries()) {
     const snapshot = snapshots[index];
     writeFileSync(cacheFile(cacheDir, plugin), JSON.stringify(rootRelative(snapshot, { prefix })));
-    console.log(`${plugin.id}: new base has ${snapshot.diags.length} errors, ${snapshot.api.length} public declarations (${snapshot.ms} ms)`);
+    console.log(`${plugin.id}: new base has ${counted(snapshot.diags.length, { noun: "error" })}, ${counted(snapshot.api.length, { noun: "public declaration" })} (${snapshot.ms} ms)`);
   }
   const movedProject: ProjectFile = { version: PROJECT_VERSION, prefix };
   writeFileSync(join(cacheDir, "project.json"), JSON.stringify(movedProject));
@@ -636,7 +646,8 @@ async function rebase(cmd: Rebase): Promise<number> {
   }
   writeFileSync(baseFile, onto + "\n");
   const brought = git(repo, ["rev-list", "--count", `${base}..${onto}`]);
-  console.log(`base moved ${baseShort} -> ${ontoShort} (${brought} commits brought in), scopes kept from ${baseShort}; run 'sarhad check ${repo}'`);
+  const commitNoun = Number(brought) === 1 ? "commit" : "commits";
+  console.log(`base moved ${baseShort} -> ${ontoShort} (${brought} ${commitNoun} brought in), scopes kept from ${baseShort}; run 'sarhad check ${repo}'`);
   return 0;
 }
 
@@ -883,7 +894,10 @@ async function check(input: string, asJson: boolean): Promise<number> {
   } else if (onHead === base) {
     // A snapshot base is skipped: 'rebase' refuses it, so the hint would name a command that cannot run.
     const upstream = upstreamOf(repo, { base });
-    if (upstream) warns.unshift(`${upstream.count} commits since base ${shortBase} are also on ${upstream.ref}; if you rebased or merged it in, run 'sarhad rebase ${upstream.onto}'`);
+    const single = upstream?.count === 1;
+    const commits = single ? "commit" : "commits";
+    const verb = single ? "is" : "are";
+    if (upstream) warns.unshift(`${upstream.count} ${commits} since base ${shortBase} ${verb} also on ${upstream.ref}; if you rebased or merged it in, run 'sarhad rebase ${upstream.onto}'`);
   }
   for (const row of rows) {
     // A suppression inside a member also shows in its container: the container names only the copies its members do not account for.
@@ -957,7 +971,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
     const where = es.map((e) => `${e.file}:${e.line} ${e.code}`);
     const joined = where.join(", ");
     const listed = es.length ? `  ${joined}` : "";
-    say(`${s.plugin}: +${es.length} errors${listed}  (${s.ms} ms)`);
+    say(`${s.plugin}: +${counted(es.length, { noun: "error" })}${listed}  (${s.ms} ms)`);
   }
   for (const warning of warnings) say(`WARN ${warning}`);
   printFindings(planned);
