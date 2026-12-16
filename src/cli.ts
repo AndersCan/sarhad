@@ -649,6 +649,12 @@ async function start(input: string, options: StartOptions): Promise<number> {
     if (keepBase) return keepRecordedBase({ repo, previous, previousHead, state, replan });
     const movedPast = !headUnmoved && previousHead !== "" && isAncestor(repo, { older: previousHead, newer: "HEAD" });
     if (movedPast) replaced = { base: previous, scopesFile: previousScopesFile };
+    // A replan would record the pending edits in a new base without a check: refuse before anything is written.
+    const replanOverPending = movedPast && replan && base !== head;
+    if (replanOverPending) {
+      console.error(`sarhad: HEAD moved past base ${previousShort} and edits are pending, so --replan would record them in a new base unchecked; run 'sarhad start --keep-base --replan ${repo}' to replan on the recorded base, or commit or stash the edits first; nothing changed`);
+      return 2;
+    }
     if (headUnmoved && editsPending) {
       const changes = fileChanges(repo, previous);
       const changedFiles = [...new Set(changes.flatMap((change) => change.oldFile === undefined ? [change.file] : [change.file, change.oldFile]))].sort();
