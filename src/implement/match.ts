@@ -1,10 +1,13 @@
 // `split implement --match`: only the top-level entities still to be written are work; the rest of their file is context.
 import type { Context, Row, Unit } from "../split/pack.ts";
 import { unitOf } from "../split/pack.ts";
-import { extract } from "../entities.ts";
+import { extract, syntaxTree } from "../entities.ts";
 import type { Entity } from "../entities.ts";
+import { langFor } from "../lang.ts";
+import type { Node } from "web-tree-sitter";
 import { commentStart, floorOf } from "./header.ts";
-import { contextOf } from "./context.ts";
+import { contextOf, importContextOf } from "./context.ts";
+import type { ImportStatement } from "./context.ts";
 
 export interface MatchOptions {
   /** The file's text. */
@@ -24,6 +27,7 @@ const TOP_LEVEL = "<top-level>";
 interface Scan {
   entities: Entity[];
   lines: string[];
+  imports: ImportStatement[];
 }
 
 interface StrayOptions extends Scan {
@@ -39,14 +43,15 @@ interface Group {
 /**
  * Units for the top-level entities of `file` that `options.match` selects: one per run of them, in line order, plus a
  * warning per matched line outside every entity. Empty text, or text `extract` cannot parse, gives nothing. A unit's
- * `context` (declarations it names, not counted in `tokens`) is set only when non-empty. Resets each pattern's
- * `lastIndex` before testing it.
+ * `context` (declarations and imports it names, not counted in `tokens`) is set only when non-empty. Resets each
+ * pattern's `lastIndex` before testing it.
  */
 export async function matchedUnits(file: string, options: MatchOptions): Promise<Matched> {
   if (options.text === "") return { units: [], warnings: [] };
   const entities = await extract(file, options.text);
   if (entities === null) return { units: [], warnings: [] };
-  const scan: Scan = { entities, lines: linesOf(options.text) };
+  const imports = await importStatementsOf(file, { text: options.text });
+  const scan: Scan = { entities, lines: linesOf(options.text), imports };
   const named = entities.filter((entity) => entity.parent === null && entity.path !== TOP_LEVEL);
   const topLevel = named.sort((left, right) => left.startLine - right.startLine);
   const units: Unit[] = [];
@@ -111,9 +116,38 @@ function unitFor(file: string, options: UnitForOptions): Unit {
   const spans: Record<string, { start: number; end: number }> = {};
   for (const member of group.members) spans[member.path] = { start: member.startLine, end: member.endLine };
   const parts: Omit<Unit, "tokens"> = { file, rows, entities: group.members.map((member) => member.path), spans };
-  const context = contextFor(group.members, scan);
+  const declarations = contextFor(group.members, scan);
+  const texts = group.members.map((member) => member.text);
+  for (const entry of declarations) {
+    const rowTexts: string[] = [];
+    for (const row of entry.rows) rowTexts.push(row.text);
+    texts.push(rowTexts.join("\n"));
+  }
+  const context = [...importContextOf(texts, scan), ...declarations];
   if (context.length > 0) parts.context = context;
   return unitOf(parts);
+}
+
+interface ImportStatementsOptions {
+  text: string;
+}
+
+/** The top-level import statements of `file` that bind names, in line order; a re-export and a side-effect import bind none. */
+async function importStatementsOf(file: string, options: ImportStatementsOptions): Promise<ImportStatement[]> {
+  const spec = langFor(file);
+  const tree = await syntaxTree(file, { text: options.text });
+  if (spec === undefined || tree === undefined) return [];
+  const statements: ImportStatement[] = [];
+  for (const node of tree.rootNode.children) {
+    if (!spec.importStatement(node) || node.type.startsWith("export")) continue;
+    statements.push({ startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1, names: namesIn(node) });
+  }
+  return statements;
+}
+
+/** The text of every identifier and type identifier under `node`. */
+function namesIn(node: Node): string[] {
+  return node.descendantsOfType(["identifier", "type_identifier"]).map((named) => named.text);
 }
 
 /** The context entries of the members, one per name, minus names the unit holds, in line order. */

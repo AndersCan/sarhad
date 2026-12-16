@@ -108,6 +108,56 @@ function isIdentifierChar(char: string | undefined): boolean {
   return char !== undefined && /[\p{ID_Continue}$]/u.test(char);
 }
 
+/** A top-level import statement of a file: its lines, and the names it binds. */
+export interface ImportStatement {
+  startLine: number;
+  endLine: number;
+  names: string[];
+}
+
+export interface ImportContextOptions {
+  /** The file's import statements, in line order. */
+  imports: ImportStatement[];
+  /** The file's lines, `lines[0]` being line 1. */
+  lines: string[];
+}
+
+/**
+ * Groups the import statements (in line order) whose line ranges share a line: `import os; import sys` is one group, and so is
+ * `import { a } from "./a.ts"; import {` followed by its own lines. A group spans the union of its lines and binds the union of its names.
+ */
+function importGroupsOf(imports: ImportStatement[]): ImportStatement[] {
+  const groups: ImportStatement[] = [];
+  for (const statement of imports) {
+    const last = groups.at(-1);
+    if (last !== undefined && statement.startLine <= last.endLine) {
+      last.endLine = Math.max(last.endLine, statement.endLine);
+      last.names = [...last.names, ...statement.names];
+    } else {
+      groups.push({ startLine: statement.startLine, endLine: statement.endLine, names: [...statement.names] });
+    }
+  }
+  return groups;
+}
+
+/**
+ * One context entry per import group (see `importGroupsOf`) that binds a name one of `texts` uses, in line order, with every line of the group once.
+ * Named by the group's start line, so one `import:<line>` key always holds the same rows in every unit that shows it.
+ */
+export function importContextOf(texts: string[], options: ImportContextOptions): Context[] {
+  const found: Context[] = [];
+  for (const group of importGroupsOf(options.imports)) {
+    const used = group.names.some((name) => texts.some((text) => isNamedIn(text, { name })));
+    if (!used) continue;
+    const rows: Context["rows"] = [];
+    for (let line = group.startLine; line <= group.endLine; line += 1) {
+      rows.push({ text: options.lines[line - 1] ?? "", line });
+    }
+    found.push({ name: `import:${group.startLine}`, rows, import: true });
+  }
+  return found;
+}
+
 export interface ContextTextOptions {
   /** `<file>\0<name>` of every entity and context entry the chunk shows already. */
   shown: Set<string>;
@@ -120,16 +170,25 @@ export function contextText(unit: Unit, options: ContextTextOptions): string {
     if (!options.shown.has(`${unit.file}\0${entry.name}`)) kept.push(entry);
   }
   if (kept.length === 0) return "";
+  const importBodies: string[] = [];
   const bodies: string[] = [];
   const names: string[] = [];
   for (const entry of kept) {
     const rowTexts: string[] = [];
     for (const row of entry.rows) rowTexts.push(row.text);
+    if (entry.import === true) {
+      importBodies.push(rowTexts.join("\n"));
+      continue;
+    }
     bodies.push(rowTexts.join("\n"));
     names.push(entry.name);
   }
-  const body = bodies.join("\n\n");
+  const headings: string[] = importBodies.length > 0 ? ["imports"] : [];
+  const sections: string[] = [];
+  if (importBodies.length > 0) sections.push(importBodies.join("\n"));
+  if (bodies.length > 0) sections.push(bodies.join("\n\n"));
+  const body = sections.join("\n\n");
   const fence = fenceFor(body);
-  const heading = names.join(", ");
+  const heading = [...headings, ...names].join(", ");
   return [`## Context in ${unit.file}: ${heading}`, "", fence, body, fence].join("\n");
 }

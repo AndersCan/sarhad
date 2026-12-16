@@ -199,7 +199,7 @@ wrote ../impl/chunk-03.md
 
 - A unit holds the entity, the comment block above it, and overload signatures right before it.
 - Each chunk's scope allows exactly its entities, with one add pattern each: `src/money.ts: { edit: [add], add: ["add*"] }`. No chunk gets `any` or `add: true`, so the scopes check clean however a file is cut.
-- Under each unit, a `## Context in <file>` block shows the declarations of the same file that the entity names: interfaces, types and enums whole, other declarations by their signature, each with its comment. It counts in the budget, shows once per chunk, and is left out when it would take more than half a chunk. Names from other files are not followed.
+- Under each unit, a `## Context in <file>` block shows the declarations of the same file that the entity names: interfaces, types and enums whole, other declarations by their signature, each with its comment. It also shows the file's import statements that the entity or a shown declaration uses (listed as `imports` in the heading, `import:<line>` in `--json`). It counts in the budget, shows once per chunk, and is left out when it would take more than half a chunk. Names from other files are not followed.
 - A match in code outside any top-level entity, such as an anonymous default export, is a WARN, not a unit. So is a file with units that differs from HEAD: commit the skeleton before `sarhad start`, or `check` sees its other entities as new code.
 
 ### callers
