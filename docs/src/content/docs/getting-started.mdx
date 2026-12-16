@@ -126,7 +126,7 @@ expect(total([]) === 0, "total of nothing");
 ```sh
 $ sarhad check .
 src/cart.test.ts
-  ~ <top-level>        imports/statements +1/-0 
+  ~ <top-level>        statements +1/-0 
 src/cart.ts
   ~ addItem            body +1/-1         
   ~ total              body +1/-1         CREEP (total not in a's edit list) suspect: a
@@ -136,7 +136,7 @@ result: 1 CREEP, 0 new errors
 
 - `~` marks a changed entity whose signature is unchanged.
 - `<top-level>` is code outside any function: imports and statements.
-- `imports/statements +1/-0` and `body +1/-1` count the lines added and removed in that part.
+- `imports +a/-r` and `statements +a/-r` on `<top-level>`, and `body +1/-1`, count the lines added and removed in the parts that changed.
 - `CREEP` means an edit no scope allowed.
 
 `check` exits 1 on any CREEP or new compiler error. `suspect: a` names the one agent whose scope covers the file: a hint, since the report shows what changed, not who changed it. [The report](/sarhad/report/) explains each line of `check` output.
@@ -157,7 +157,7 @@ Run `check` again.
 ```sh
 $ sarhad check .
 src/cart.test.ts
-  ~ <top-level>        imports/statements +1/-0 
+  ~ <top-level>        statements +1/-0 
 src/cart.ts
   ~ addItem            body +1/-1         
 tsc: +0 errors  (736 ms)

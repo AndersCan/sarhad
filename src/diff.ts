@@ -5,6 +5,7 @@ import { lineDelta } from "./lines.ts";
 
 export type FileChange = { file: string; oldFile?: string; before: string | null; after: string | null };
 export type ChangeType = "added" | "modified" | "deleted" | "renamed" | "moved" | "cosmetic";
+export type TopLevelPart = { changed: boolean; linesAdded: number; linesRemoved: number };
 export type Change = {
   file: string; path: string; name: string; top: string; kind: string; type: ChangeType;
   oldFile?: string; oldPath?: string;
@@ -14,6 +15,8 @@ export type Change = {
   newSuppressions: string[]; // suppression comments in `after` that `before` did not have
   linesAdded: number;        // line diff of the entity's text, before to after
   linesRemoved: number;
+  imports?: TopLevelPart;    // `<top-level>` only: the import lines
+  statements?: TopLevelPart; // `<top-level>` only: every other top-level statement
 };
 
 function wholeFile(text: string): Entity {
@@ -115,6 +118,25 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
     const delta = lineDelta({ before: change.before?.text, after: change.after?.text });
     change.linesAdded = delta.added;
     change.linesRemoved = delta.removed;
+    if (change.path === "<top-level>") {
+      for (const part of ["imports", "statements"] as const) {
+        const before = change.before?.parts?.[part];
+        const after = change.after?.parts?.[part];
+        const partLines = lineDelta({ before: before?.text || undefined, after: after?.text || undefined });
+        const b = before?.tokens ?? "";
+        const a = after?.tokens ?? "";
+        // A moved part's code arrives in another file, so any code on either side counts as changed.
+        const changed = b !== a || (change.type === "moved" && (b !== "" || a !== ""));
+        change[part] = { changed, linesAdded: partLines.added, linesRemoved: partLines.removed };
+      }
+      // Order matters (Python, Zig): a reordering shows up in the whole entity even when each part reads the same.
+      const entityChanged = (change.before?.tokens ?? "") !== (change.after?.tokens ?? "");
+      const partsSayChanged = Boolean(change.imports?.changed || change.statements?.changed);
+      const reordered = entityChanged && !partsSayChanged;
+      if (reordered && change.statements) {
+        change.statements = { ...change.statements, changed: true };
+      }
+    }
   }
   // Members of an added, deleted or moved entity are reported once, by their container.
   const wholeChanges = out.filter((c) => c.type === "added" || c.type === "deleted" || c.type === "moved");

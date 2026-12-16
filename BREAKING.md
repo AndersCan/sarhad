@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `check` no longer lets every scope on a file change its `<top-level>` code. Import and
+  re-export lines need some right on the file; other top-level statements need `add`,
+  `append` or `any`; a scope that grants nothing (no value, `{}`, `edit: []`) allows
+  neither, so such edits are now CREEP. The `<top-level>` line reads `imports +a/-r` or
+  `statements +a/-r` (was `imports/statements +a/-r`); its JSON row gains `imports` and
+  `statements`, each `{ changed, linesAdded, linesRemoved }`.
 - `start` refuses uncommitted edits to a file whose only matching scopes grant nothing
   (a glob with no value, `{}` or `{edit: []}`), as it refuses a file no glob names. It used
   to fold such edits into the base unchecked.

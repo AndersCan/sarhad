@@ -39,7 +39,7 @@ A rename needs the old and new names in `edit`. A move needs an `edit` entry nam
 
 ### Imports and statements
 
-Imports and other top-level statements are one `<top-level>` entity per file. Any agent scoped to that file may change them.
+Imports and other top-level statements are one `<top-level>` entity per file. Import and re-export lines are claimed by any scope on that file that grants something; other top-level statements need `add`, `append` or `any`; a scope that grants nothing claims neither. In Zig an import is a declaration (`const std = @import("std");`), so adding one needs `add` like any new declaration.
 
 ### Globs
 
@@ -105,7 +105,7 @@ A dot in a scope file name nests the agent: `a.b.yaml` is a child of `a.yaml`, a
 
 - A child's parent must have a scope file. `a.b.yaml` with no `a.yaml` is an ERROR.
 - At most 10 levels. An agent nested deeper is an ERROR.
-- A child's globs must lie inside what its parent grants. Each child rule is granted by one parent glob alone, never a union across parent globs: a child `any` needs a covering parent glob that grants `any`, a child `add` needs that glob's `add`, and a child `append` needs that glob's `append` or `add`. A child glob with no rights still must lie inside a parent glob, since a matching glob claims a file's imports and top-level statements. A child glob outside its parent is an ERROR.
+- A child's globs must lie inside what its parent grants. Each child rule is granted by one parent glob alone, never a union across parent globs: a child `any` needs a covering parent glob that grants `any`, a child `add` needs that glob's `add`, and a child `append` needs that glob's `append` or `add`. A child glob with no rights still must lie inside a parent glob. A child glob outside its parent is an ERROR.
 - A container, an agent that has children, claims nothing in `check`. Each edit is claimed by its leaf agents alone, so an edit outside every leaf is `CREEP` with no suspect, even when the container's glob covers it.
 - An agent and its ancestor never overlap, even when both hold `any` on the same file. A sibling, `ab` beside `a`, is not an ancestor, and an overlap with it is still an ERROR.
 

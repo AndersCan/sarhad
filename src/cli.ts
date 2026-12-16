@@ -804,7 +804,13 @@ async function check(input: string, asJson: boolean): Promise<number> {
       const what = r.type === "added" ? `new${r.exported ? "" : ", unexported"}`
         : r.type === "renamed" || r.type === "moved" ? `${r.type} from ${r.type === "moved" ? r.oldFile + "::" : ""}${r.oldPath}`
         : r.type === "deleted" ? "deleted" : r.path === "<top-level>" ? "imports/statements" : r.sig ? "sig" : "body";
-      const size = mark === "~" ? `${what} +${r.linesAdded}/-${r.linesRemoved}` : what;
+      // A modified top-level row names the parts that changed, each with its own counts.
+      const changedParts = [
+        r.imports?.changed && `imports +${r.imports.linesAdded}/-${r.imports.linesRemoved}`,
+        r.statements?.changed && `statements +${r.statements.linesAdded}/-${r.statements.linesRemoved}`,
+      ].filter(Boolean);
+      const parts = changedParts.join(", ");
+      const size = mark === "~" && r.path === "<top-level>" && parts ? parts : mark === "~" ? `${what} +${r.linesAdded}/-${r.linesRemoved}` : what;
       const suspect = "suspect" in r ? ` suspect: ${r.suspect}` : "";
       const overlapping = r.agents.join(", ");
       const flag = r.creep ? `CREEP (${r.why})${suspect}` : r.why === "see container" ? "(container CREEP)" : r.overlap ? `OVERLAP (${overlapping})` : "";

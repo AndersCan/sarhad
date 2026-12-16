@@ -65,6 +65,8 @@ export type LangSpec = {
   // Is this top-level-or-member definition part of the public surface? `outer` is the
   // definition including its wrappers; `parent` is the containing entity's answer, undefined at top level.
   exported(outer: Node, options: ExportedOptions): boolean;
+  // A top-level statement that only brings names in from another module, or re-exports them.
+  importStatement(node: Node): boolean;
   // Comments that silence a checker. They count as code, so adding one is never a cosmetic edit.
   suppression?: RegExp;
 };
@@ -117,6 +119,11 @@ function isDefaultExportOf(statement: Node, options: IsDefaultExportOfOptions): 
   );
 }
 
+/** An `import` or an `export … from` re-export: a top-level statement that brings names in from another module. */
+function tsImport(node: Node): boolean {
+  return node.type === "import_statement" || (node.type === "export_statement" && node.childForFieldName("source") !== null);
+}
+
 export const LANGS: LangSpec[] = [
   {
     id: "typescript",
@@ -125,6 +132,7 @@ export const LANGS: LangSpec[] = [
     query: queryText("typescript"),
     wrappers: new Set(["export_statement", "ambient_declaration", "lexical_declaration", "variable_declaration"]),
     exported: (outer, options: ExportedOptions) => tsExported(outer, options),
+    importStatement: tsImport,
     suppression: TS_SUPPRESSION,
   },
   {
@@ -134,6 +142,7 @@ export const LANGS: LangSpec[] = [
     query: queryText("typescript"),
     wrappers: new Set(["export_statement", "ambient_declaration", "lexical_declaration", "variable_declaration"]),
     exported: (outer, options: ExportedOptions) => tsExported(outer, options),
+    importStatement: tsImport,
     suppression: TS_SUPPRESSION,
   },
   {
@@ -143,6 +152,7 @@ export const LANGS: LangSpec[] = [
     query: queryText("python"),
     wrappers: new Set(["decorated_definition", "expression_statement"]),
     exported: (_o, options: ExportedOptions) => (options.parent ?? true) && (!options.name.startsWith("_") || /^__\w+__$/.test(options.name)),
+    importStatement: (node) => ["import_statement", "import_from_statement", "future_import_statement"].includes(node.type),
     // flake8 reads `# NOQA` in any case, so the pattern does too.
     suppression: /\btype:\s*ignore\b|\bnoqa\b|\bpyright:\s*ignore\b|\bpylint:\s*disable\b/i,
   },
@@ -155,6 +165,8 @@ export const LANGS: LangSpec[] = [
     // Fields of a pub container are public; declarations need their own `pub`.
     exported: (outer, options: ExportedOptions) =>
       outer.type === "container_field" ? !!options.parent : outer.children.some((c) => c?.type === "pub"),
+    // A Zig import is a `const x = @import(...)` declaration, already an entity of its own.
+    importStatement: () => false,
     // No suppression comment syntax yet.
   },
 ];
