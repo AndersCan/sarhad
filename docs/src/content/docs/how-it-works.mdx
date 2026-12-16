@@ -9,7 +9,7 @@ description: "Entities from tree-sitter, matching by qualified name, compiler pl
 
 ## Why
 
-Several agents editing one tree can change a signature that another agent relies on. Git shows lines, not signatures. `sarhad check` shows which entities changed, and which change no agent's scope claims.
+Several agents editing one tree can change a signature that another agent relies on. Git shows lines, not signatures. `sarhad check` shows which entities changed, and which change no agent's scope claims. `split` cuts work by the same top-level entities.
 
 ## How
 
@@ -23,15 +23,15 @@ sarhad check   tree-sitter entities + tsc declarations + tsc errors, against the
 
 The row marks, CREEP and OVERLAP are explained in [the report](/sarhad/report/), and [scopes](/sarhad/scopes/) define each agent's allowed edits.
 
-Step 1. `sarhad start` records the base.
+Step 1. `sarhad start` records the base. The example repository has `src/header.ts` (`MARK`, `titleOf`, `header`) and `src/notes.ts` (`first`): four public declarations.
 
 ```text
 $ sarhad start
-tsc: base has 0 errors, 4 public declarations (186 ms)
-base 1e2dc2b7ef93 recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
+tsc: base has 0 errors, 4 public declarations (412 ms)
+base 774be95f9a61 recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
 ```
 
-Step 2. Entities come from tree-sitter (`web-tree-sitter`, WebAssembly grammars). Each language has one definitions query in `queries/`. TypeScript (`.ts`, `.mts`, `.cts`), TSX, Python and Zig are supported today. A new language is one entry in `src/lang.ts` plus a `.scm` file.
+Step 2. Entities come from tree-sitter (`web-tree-sitter`, WebAssembly grammars). Each language has one definitions query in `queries/`. TypeScript (`.ts`, `.mts`, `.cts`), TSX, Python (`.py`, `.pyi`) and Zig are supported today. A new language is one entry in `src/lang.ts` plus a `.scm` file.
 
 Step 3. Entities match by qualified name, such as `Options::strict`. A deleted entity and an added one with the same token shape, with the name blanked, become a rename in the same file or a move to another file. The edit below renames `titleOf` to `headingText` and changes the return type of `header`. `src/notes.ts` is not edited, but its `export const first = header("# Notes");` depends on `header`.
 
@@ -55,19 +55,20 @@ src/header.ts
   ! header             sig                CREEP (no scope claims it)
       api: …ine: string): string… → …ine: string): string | null…
 API changed with no edit to it: src/notes.ts first: … const first: string… → … const first: string | null…
-tsc: +0 errors  (164 ms)
+tsc: +0 errors  (346 ms)
 WARN header sig changed; mentioned outside every scope in src/notes.ts
 result: 2 CREEP, 0 new errors
 ```
 
-Step 4. The TypeScript plugin runs the bundled TypeScript 7.0.2, not the repo's `tsc` (`SWARM_TSC` overrides it), once per checkout with `--declaration --emitDeclarationOnly --declarationMap`. That gives two things. The `.d.ts` shows inferred types: `header` changed from `string` to `string | null` with no edit to its signature, and the check flags it as an API change. The `.d.ts.map` maps each declaration back to its source file. Compiler errors are matched by file, code and message, not by line, since edits shift lines.
+Step 4. The TypeScript plugin runs the bundled TypeScript 7.0.2, not the repo's `tsc` (`SWARM_TSC` overrides it), once per checkout with `--declaration --emitDeclarationOnly --declarationMap`. That gives two things. The `.d.ts` shows inferred types: `header` changed from `string` to `string | null` with no edit to its signature, and the check flags it as an API change. The `.d.ts.map` maps each declaration back to its source file. Compiler errors are matched by file, code and message, not by line, since edits shift lines. A root `tsconfig.json` with `files: []` and `references` is solution-style: tsc does not check the referenced projects, and `check` prints `WARN tsconfig.json is solution-style; the referenced projects were not type-checked: ./packages/x`.
 
 Step 5. Each `--json` change row has `linesAdded` and `linesRemoved`: a line diff of the entity's text. An added or deleted entity counts all its lines. Part of the `--json` output for the same run:
 
 ```text
-$ sarhad check --json | head -17
+$ sarhad check --json | head -18
 {
-  "base": "1e2dc2b7ef937d6c483daccabaceece2c0bb86a3",
+  "base": "774be95f9a6195bab975750830f1bdd158b32456",
+  "replans": 0,
   "changes": [
     {
       "file": "src/header.ts",
@@ -85,15 +86,15 @@ $ sarhad check --json | head -17
       "linesRemoved": 1,
 ```
 
-If the changed middle of an entity passes 4 million line pairs, the entity counts as replaced whole. The count is then an upper bound, not an exact diff. `sarhad` does not flag changes by size. The `split --max-tokens` option sizes review chunks only.
+If the changed middle of an entity (the lines left after trimming the common head and tail) has more than 4 million pairs of old and new lines that each have an equal on the other side, the whole middle counts as removed and added, not the whole entity. The count is then an upper bound, not an exact diff. `sarhad` does not flag changes by size. The `split --max-tokens` option sizes the chunks of every split mode.
 
-Step 6. `check` prints warnings. It warns about new compiler errors in files outside every scope. It also warns about files outside every scope that mention a changed signature's name. The second is a text match, so it is a hint. It warns, too, when the recorded base is not an ancestor of HEAD. The `WARN` line in step 3 is one of these.
+Step 6. `check` prints warnings. It warns about new compiler errors in files outside every scope. It also warns about files outside every scope that mention a changed signature's name. The second is a text match, so it is a hint. It also warns when the recorded base is not an ancestor of HEAD, and when commits since the base are already on the upstream branch or `main`. The `WARN` line in step 3 is one of these.
 
-Step 7. The base record and its cache live in `.git/sarhad/` inside the repository's git directory. The scopes are recorded once per base, so editing `.scopes/` after `start` does not widen a claim. A later `start` on the same base may add scope files that widen nothing; it refuses any that would, with exit 2. See [scopes](/sarhad/scopes/#adding-scopes-mid-run).
+Step 7. The base record and its cache live in `.git/sarhad/` inside the repository's git directory. The cache's `project.json` names the folder the plugins ran in: the folder given to `start`, or the nearest enclosing folder with a `tsconfig.json` when the given one has none. `check` and `rebase` run tsc there. `check` and `rebase` refuse a base recorded by a newer sarhad: `sarhad: base <sha> was recorded by a newer sarhad; commit or discard any uncommitted edits, then run 'sarhad start <path>' again`, exit 2. `start` on that base records it afresh. The scopes are recorded once per base, so editing `.scopes/` after `start` does not widen a claim. A later `start` on the same base may add scope files that widen nothing; it refuses any that would, with exit 2. `start --replan` replaces the recorded scopes, and the next `check` warns that they were replaced. See [scopes](/sarhad/scopes/#adding-scopes-mid-run) and [replacing the plan](/sarhad/scopes/#replacing-the-plan).
 
 ## Speed
 
-On the two largest repositories the swarm fences, `start` and each `check` take about 2 s, and almost all of that is the TypeScript plugin.
+Measured on sarhad 0.5.1 and not re-measured for 0.7.0. On the two largest repositories the swarm fences, `start` and each `check` take about 2 s, and almost all of that is the TypeScript plugin.
 
 | repository | tracked files / .ts | `start` | `check` (clean) | `check` (after a one-line edit) |
 |---|---|---|---|---|
@@ -106,11 +107,11 @@ justus c1c84faa still reports 3146 base errors with dependencies installed (most
 
 Four checks at once on justus: 5.9 s wall, 5.6–5.7 s each.
 
-No plugin is near 60 s. Each one-shot tsc run is stopped after 600 s by default; set SWARM_TSC_TIMEOUT_MS (milliseconds) to change it. The `tsc --lsp` session used for caller narrowing allows each request 10 s.
+Each one-shot tsc run is stopped after 600 s by default; set `SWARM_TSC_TIMEOUT_MS` (milliseconds) to change it. A stopped run makes the command exit 2. Two language-server requests have deadlines: `check`'s signature-hint narrowing allows each request 10 s, and `split callers` allows 60 s per request.
 
 Install dependencies first. Without them, `tsc` reports thousands of extra base errors and the times mean nothing.
 
-To re-measure, run `sarhad start <repo>` on a clean tree, then `time sarhad check <repo> --json | jq .timings`. `check` exits 2 when no base is recorded and prints nothing to stdout; the pipeline then reports `jq`'s exit status, so use `set -o pipefail` or run `check` alone to see the failure. The text output prints the same milliseconds after each plugin line. Re-measure when a plugin changes. A plugin over 60 s on either repo gets a sarhad issue that includes its timing.
+To re-measure, run `sarhad start <repo>` on a clean tree, then `time sarhad check <repo> --json | jq .timings`. `check` exits 2 when no base is recorded and prints nothing to stdout; the pipeline then reports `jq`'s exit status, so use `set -o pipefail` or run `check` alone to see the failure. The text output prints the same milliseconds after each plugin line. Re-measure when a plugin changes.
 
 ## Limits
 

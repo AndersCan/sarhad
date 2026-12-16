@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/AndersCan/sarhad?logo=github)](https://github.com/AndersCan/sarhad/releases/latest)
 [![Node >=22.18](https://img.shields.io/badge/node-%3E%3D22.18-blue?logo=nodedotjs&logoColor=white)](https://nodejs.org)
 
-sarhad reports what a swarm of coding agents changed in one shared working tree, and flags every change no agent was scoped to make.
+sarhad helps run a swarm of coding agents in one shared git tree: it checks their scopes against each other, cuts work into chunks an agent can hold, and reports what changed and every change no scope allows.
 
 **Docs**: [anderscan.github.io/sarhad](https://anderscan.github.io/sarhad/)
 
@@ -48,17 +48,22 @@ Run the same command again to update. The package is compiled JavaScript with it
 ## Quick start
 
 ```sh
-sarhad scopes [<repo>] [--json]     # after writing .scopes/<agent>.yaml: exit 1 if two agents' scopes collide
-sarhad start [<repo>]               # before the swarm: records the base, checks it once
-# ... agents work ...
-sarhad check [<repo>] [--json]      # after: report; exit 1 on any CREEP or new compiler error
-sarhad rebase <onto> [<repo>]       # after a git rebase onto <onto>: move the base there
-sarhad split <mode> [<repo>] --max-tokens <n>   # cut a review, conflicts, an implementation or call sites into chunks
+git add -A && git commit -m "skeleton with stubs"                                    # commit the stubs first: start records HEAD as the base
+sarhad split implement . --match skeleton-notimplemented --max-tokens 300 --name cart --out ../plan  # cut the stubs into chunks, a scope per chunk
+mkdir -p .scopes && cp ../plan/cart-*.yaml .scopes/                                        # copy the chunk scopes in
+sarhad scopes .                                                                              # ERROR if two scopes collide
+sarhad start .                                                                               # before the agents work: records the base, checks it once
+# ... agents edit the tree and commit their work ...
+sarhad check .                                                                               # after the edits: exit 1 on any CREEP, new compiler error, or scope ERROR on a file the base lacks
+sarhad start --replan .                                                                      # when the plan changes: replace the recorded scopes; run it before the agents commit, which moves the base
+sarhad split review . --max-tokens 300 --base main                                           # cut the commits on top of main into chunks for reviewers
+sarhad split conflict . --max-tokens 400                                                     # cut each merge conflict block into a chunk
+sarhad rebase main .                                                                         # after the agents' commits are rebased onto main
 ```
 
-Exit code 1 means a CREEP or a new compiler error (`check`) or an ERROR (`scopes`). Exit code 2 means a usage error or a run that could not finish. `sarhad --help` lists the options.
+`sarhad <command> --help` lists one command's options. Exit code 1 means a CREEP, a new compiler error or a scope ERROR on a file the base lacks (`check`), or an ERROR (`scopes`). Exit code 2 means a usage error or a run that could not finish. A dot in a scope file name nests it: `a.b.yaml` must stay inside `a.yaml`. Text output is coloured at a terminal and plain in a pipe or with `NO_COLOR`; `check`, `scopes` and `split` take `--json`. `sarhad --help` lists every command.
 
-[Getting started](https://anderscan.github.io/sarhad/getting-started/) walks through a five-minute run in any git repo.
+[Getting started](https://anderscan.github.io/sarhad/getting-started/) walks through a five-minute run in any git repo, and [The swarm workflow](https://anderscan.github.io/sarhad/workflow/) follows one run of three coding agents step by step.
 
 ## Status
 

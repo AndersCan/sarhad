@@ -19,7 +19,7 @@ Install the latest release with `npm install -g https://github.com/AndersCan/sar
 
 ```sh
 $ sarhad --version
-sarhad 0.3.0
+sarhad 0.7.0
 ```
 
 ```ts
@@ -44,7 +44,7 @@ function expect(ok: boolean, label: string): void {
 expect(addItem([], "pen").length === 1, "addItem adds one item");
 ```
 
-Put `tsconfig.json` and both files in a git repo. The files need not be committed; `start` handles that, below.
+Commit all three files, `src/cart.ts`, `src/cart.test.ts` and `tsconfig.json`, in a git repo. Uncommitted, `tsconfig.json` makes `start` exit 2 with `uncommitted edits outside every scope: tsconfig.json`, and the source files make `scopes` warn that their globs `match no tracked file`. A repo with no commit at all fails `scopes` with exit 2 and `has no commits; make the first commit, then run sarhad start`.
 
 The TypeScript check runs only when `tsconfig.json` exists. A `package.json` is not needed. Do not import `node:` modules in the test file: without `@types/node`, the check reports `TS2591` on each import. The test file uses a small `expect` helper instead.
 
@@ -77,7 +77,7 @@ src/cart.ts:
 src/cart.test.ts: append
 ```
 
-`append` lets an agent add new top-level code to the file but not change existing code.
+`append` lets an agent add new functions and change top-level statements, but not change an existing function. An edit to the body of `expect` would be CREEP with `scope is append-only`.
 
 Check that the scopes do not collide.
 
@@ -92,13 +92,15 @@ Run `start` before the agents begin.
 
 ```sh
 $ sarhad start .
-tsc: base has 0 errors, 2 public declarations (227 ms)
-base 8a5083944e63 recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
+tsc: base has 0 errors, 2 public declarations (757 ms)
+base 5db774678fab recorded for /home/you/shop; run 'sarhad check /home/you/shop' after the agents' edits
 ```
 
 `start` writes the base to `.git/sarhad/`. It also compiles the tree and stores the TypeScript result there, so `check` compiles only the current tree. A public declaration is an exported name; the base has two here.
 
 `start` does not need a clean tree. It commits the working tree as a `sarhad base snapshot` commit on top of HEAD, without moving HEAD, the index or the stash. It refuses when an uncommitted edit lies outside every scope, or when a scope file does not read. A later `start` with no uncommitted edits (after `git stash`, say) keeps that snapshot base and its plan, and prints `scopes unchanged since recorded on base <sha>; base kept, ...` when the scope files did not change.
+
+Running `start` again on the same base refuses with `working tree changed since base <sha>` (exit 2) while edits are pending. The exception is new scope files that widen nothing: those are added as a layer and reported as `scopes added to base <sha>`. [Scopes](/sarhad/scopes/) covers the forms.
 
 ### Let the agents work
 
@@ -126,11 +128,11 @@ expect(total([]) === 0, "total of nothing");
 ```sh
 $ sarhad check .
 src/cart.test.ts
-  ~ <top-level>        statements +1/-0 
+  ~ <top-level>        statements +1/-0
 src/cart.ts
-  ~ addItem            body +1/-1         
+  ~ addItem            body +1/-1
   ~ total              body +1/-1         CREEP (total not in a's edit list) suspect: a
-tsc: +0 errors  (336 ms)
+tsc: +0 errors  (221 ms)
 result: 1 CREEP, 0 new errors
 ```
 
@@ -157,11 +159,17 @@ Run `check` again.
 ```sh
 $ sarhad check .
 src/cart.test.ts
-  ~ <top-level>        statements +1/-0 
+  ~ <top-level>        statements +1/-0
 src/cart.ts
-  ~ addItem            body +1/-1         
-tsc: +0 errors  (736 ms)
-result: clean; 2 changes since base 8a5083944e63
+  ~ addItem            body +1/-1
+tsc: +0 errors  (285 ms)
+result: clean; 2 changes since base 5db774678fab
 ```
 
 `check` exits 0 here, which means nothing was flagged. The two remaining changes are inside their scopes. [Scopes](/sarhad/scopes/) covers the scope forms and globs.
+
+## Next
+
+For a real swarm, commit a skeleton of stubs before `start`. Then `sarhad split implement . --match skeleton-notimplemented --name plan --max-tokens N --out ../plan` writes chunks of at most `--max-tokens` each, each chunk being one agent's brief and scope with its stubs and a `plan-NN.yaml` scope. A stub larger than the budget is cut into parts spread over chunks. The budget must leave room for the largest stub plus its instructions; a smaller one exits 2 and names the minimum. Copy the yaml files into `.scopes/`, run `sarhad start .` again, and let the agents work.
+
+After the agents commit, `sarhad split review . --base <rev> --max-tokens N` cuts the diff for reviewers. `--base <rev>` makes review cover what HEAD added since its merge base with `<rev>` (e.g. the branch the agents started from). Without `--base`, review covers only uncommitted changes. See [Workflow](/sarhad/workflow/) and [Split](/sarhad/split/).

@@ -18,13 +18,15 @@ export default defineConfig({
         starlightLlmsTxt({
           projectName: "sarhad",
           description:
-            "sarhad is a change report for after parallel coding agents worked in one shared git working tree: it lists what changed, entity by entity, and flags every change no agent was scoped to make.",
+            "sarhad supports parallel coding agents in one shared git working tree: it checks their scopes against each other, cuts work and reviews into chunks an agent can hold, and afterwards lists what changed, entity by entity, flagging every change no agent was scoped to make.",
           details: [
             "Fence a parallel agent run with sarhad (Node.js 22.18 or later):",
             "",
             "1. `npm install -g https://github.com/AndersCan/sarhad/releases/latest/download/sarhad.tgz`",
             "2. Write one `.scopes/<agent>.yaml` per agent, then run `sarhad scopes .`: exit 1 means two agents' scopes collide.",
-            "3. `sarhad start .` before the agents run; `sarhad check .` after. Exit 1 means a CREEP (an edit no scope allows) or a new compiler error.",
+            "3. `sarhad start .` before the agents run. To hand out work, `sarhad split implement . --max-tokens <n> --out ../plan` writes a brief and a scope per chunk (add `--path <glob>` to keep it to files no scope covers yet): copy each scope to `.scopes/<agent>.yaml` and run `sarhad start .` again to record it.",
+            "4. `sarhad check .` after. Exit 1 means a CREEP (an edit no scope allows), a new compiler error, or a scope ERROR on a file still to be created.",
+            "5. `sarhad split review . --max-tokens <n>` cuts the diff into review chunks by tier; `sarhad split conflict` cuts merge conflicts; `sarhad rebase <onto> .` moves the base after a rebase.",
           ].join("\n"),
         }),
       ],
@@ -35,6 +37,7 @@ export default defineConfig({
           items: [
             { label: "What sarhad is", slug: "what" },
             { label: "Getting started", slug: "getting-started" },
+            { label: "The swarm workflow", slug: "workflow" },
           ],
         },
         {
