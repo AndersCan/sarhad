@@ -27,7 +27,7 @@ import { openSession, type Session } from "./lsp/session.ts";
 import { QUERY_REVISION } from "./lang.ts";
 import { split } from "./split/command.ts";
 import { styleText } from "node:util";
-import { colourLine } from "./colour/colour.ts";
+import { colourLine, type Paint } from "./colour/colour.ts";
 import { creepClaims, unreportedOf } from "./stack/kept-base.ts";
 import { addedLine, addLayer, type LayerOutcome, refusalLine } from "./stack/layer.ts";
 import { replanLines, replanOf } from "./stack/replan.ts";
@@ -163,9 +163,15 @@ function findingsOf(repo: string): FindingsOutcome {
   return { ok: true, findings: [...nest, ...scopeFindings({ scopes: parsed.scopes, files })] };
 }
 
+/** Ignores the format: plain text. */
+const plain: Paint = (_format, text) => text;
+
+/** Plain text when NO_COLOR is set and not empty (no-color.org), even if FORCE_COLOR is also set; node's styleText lets FORCE_COLOR win. */
+const paint: Paint = config.noColor ? plain : styleText;
+
 /** Prints one report line, coloured when stdout is a terminal; a pipe, NO_COLOR or an agent's shell gets plain text. */
 function say(line: string): void {
-  console.log(colourLine(line, { paint: styleText }));
+  console.log(colourLine(line, { paint }));
 }
 
 interface CountedOptions {
@@ -1158,7 +1164,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
     return exit;
   }
   for (const [file, fileRows] of Map.groupBy(reported, (r) => r.file)) {
-    say(styleText("bold", file));
+    say(paint("bold", file));
     for (const r of fileRows) {
       const mark = { added: "+", deleted: "-", renamed: ">", moved: ">", modified: r.sig ? "!" : "~", cosmetic: "" }[r.type];
       const what = r.type === "added" ? `new${r.exported ? "" : ", unexported"}`

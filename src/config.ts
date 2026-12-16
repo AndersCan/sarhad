@@ -16,4 +16,6 @@ export const config = {
   tscPath: process.env.SWARM_TSC ?? join(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), "bin/tsc"),
   // A tsc run still going after this many ms is stopped and counts as a crash.
   tscTimeoutMs: timeoutMs(process.env.SWARM_TSC_TIMEOUT_MS),
+  // no-color.org: a non-empty NO_COLOR turns colour off, even when FORCE_COLOR is also set.
+  noColor: Boolean(process.env.NO_COLOR),
 };
