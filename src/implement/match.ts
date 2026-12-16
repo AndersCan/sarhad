@@ -28,6 +28,8 @@ interface Scan {
   entities: Entity[];
   lines: string[];
   imports: ImportStatement[];
+  /** The names each 1-based line uses outside the import statements; empty when the file has no parse tree. */
+  usesByLine: Map<number, Set<string>>;
 }
 
 interface StrayOptions extends Scan {
@@ -50,8 +52,8 @@ export async function matchedUnits(file: string, options: MatchOptions): Promise
   if (options.text === "") return { units: [], warnings: [] };
   const entities = await extract(file, options.text);
   if (entities === null) return { units: [], warnings: [] };
-  const imports = await importStatementsOf(file, { text: options.text });
-  const scan: Scan = { entities, lines: linesOf(options.text), imports };
+  const facts = await treeFactsOf(file, { text: options.text });
+  const scan: Scan = { entities, lines: linesOf(options.text), imports: facts.imports, usesByLine: facts.usesByLine };
   const named = entities.filter((entity) => entity.parent === null && entity.path !== TOP_LEVEL);
   const topLevel = named.sort((left, right) => left.startLine - right.startLine);
   const units: Unit[] = [];
@@ -117,32 +119,105 @@ function unitFor(file: string, options: UnitForOptions): Unit {
   for (const member of group.members) spans[member.path] = { start: member.startLine, end: member.endLine };
   const parts: Omit<Unit, "tokens"> = { file, rows, entities: group.members.map((member) => member.path), spans };
   const declarations = contextFor(group.members, scan);
-  const texts = group.members.map((member) => member.text);
-  for (const entry of declarations) {
-    const rowTexts: string[] = [];
-    for (const row of entry.rows) rowTexts.push(row.text);
-    texts.push(rowTexts.join("\n"));
+  const lines: number[] = [];
+  for (const member of group.members) {
+    for (let line = member.startLine; line <= member.endLine; line += 1) lines.push(line);
   }
-  const context = [...importContextOf(texts, scan), ...declarations];
+  for (const entry of declarations) {
+    for (const row of entry.rows) if (row.line !== undefined) lines.push(row.line);
+  }
+  const used = usedOn(scan.usesByLine, { lines });
+  const context = [...importContextOf(used, scan), ...declarations];
   if (context.length > 0) parts.context = context;
   return unitOf(parts);
 }
 
-interface ImportStatementsOptions {
+/** The names used on any of `options.lines`, per `usesByLine`. */
+function usedOn(usesByLine: Map<number, Set<string>>, options: UsedOnOptions): Set<string> {
+  const used = new Set<string>();
+  for (const line of options.lines) {
+    for (const name of usesByLine.get(line) ?? []) used.add(name);
+  }
+  return used;
+}
+
+interface UsedOnOptions {
+  lines: number[];
+}
+
+interface TreeFactsOptions {
   text: string;
 }
 
-/** The top-level import statements of `file` that bind names, in line order; a re-export and a side-effect import bind none. */
-async function importStatementsOf(file: string, options: ImportStatementsOptions): Promise<ImportStatement[]> {
+interface TreeFacts {
+  /** The top-level import statements that bind names, in line order. */
+  imports: ImportStatement[];
+  /** The names each 1-based line uses, outside those import statements. */
+  usesByLine: Map<number, Set<string>>;
+}
+
+const USE_TYPES = ["identifier", "type_identifier", "shorthand_property_identifier"];
+
+/**
+ * The import statements of `file` that bind names (a re-export and a side-effect import bind none), and the names each line
+ * uses outside them. Both are empty when `file` has no parse tree.
+ */
+async function treeFactsOf(file: string, options: TreeFactsOptions): Promise<TreeFacts> {
   const spec = langFor(file);
   const tree = await syntaxTree(file, { text: options.text });
-  if (spec === undefined || tree === undefined) return [];
-  const statements: ImportStatement[] = [];
+  const facts: TreeFacts = { imports: [], usesByLine: new Map() };
+  if (spec === undefined || tree === undefined) return facts;
   for (const node of tree.rootNode.children) {
-    if (!spec.importStatement(node) || node.type.startsWith("export")) continue;
-    statements.push({ startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1, names: namesIn(node) });
+    if (spec.importStatement(node) && !node.type.startsWith("export")) {
+      const wildcard = node.children.some((child) => child.type === "wildcard_import");
+      facts.imports.push({ startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1, names: namesIn(node), wildcard });
+      continue;
+    }
+    for (const named of node.descendantsOfType([...USE_TYPES, "comment"])) {
+      if (named.type === "comment") {
+        addLinkUses(named, facts.usesByLine);
+        continue;
+      }
+      if (isNameOfMember(named)) continue;
+      addUse(facts.usesByLine, { name: named.text, line: named.startPosition.row + 1 });
+    }
   }
-  return statements;
+  return facts;
+}
+
+interface AddUseOptions {
+  name: string;
+  line: number;
+}
+
+/** Records `options.name` as used on `options.line`. */
+function addUse(usesByLine: Map<number, Set<string>>, options: AddUseOptions): void {
+  const names = usesByLine.get(options.line) ?? new Set<string>();
+  names.add(options.name);
+  usesByLine.set(options.line, names);
+}
+
+const LINK_TAG = /\{@link(?:code|plain)?\s+([A-Za-z_$][\w$]*)/g;
+
+/** Records the first identifier of each `{@link X}` in a comment as a use on the line where it appears. */
+function addLinkUses(comment: Node, usesByLine: Map<number, Set<string>>): void {
+  for (const match of comment.text.matchAll(LINK_TAG)) {
+    const newlines = comment.text.slice(0, match.index).split("\n").length - 1;
+    addUse(usesByLine, { name: match[1], line: comment.startPosition.row + 1 + newlines });
+  }
+}
+
+/**
+ * Whether `node` is the attribute of a Python `obj.attr`, the name of a Python keyword argument, or the name of a
+ * TypeScript qualified type `ns.Format`: not a use of a bare name.
+ */
+function isNameOfMember(node: Node): boolean {
+  const parent = node.parent;
+  if (parent === null) return false;
+  if (parent.type === "attribute") return parent.childForFieldName("attribute")?.id === node.id;
+  if (parent.type === "keyword_argument") return parent.childForFieldName("name")?.id === node.id;
+  if (parent.type === "nested_type_identifier") return parent.childForFieldName("name")?.id === node.id;
+  return false;
 }
 
 /** The text of every identifier and type identifier under `node`. */

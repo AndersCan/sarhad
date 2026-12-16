@@ -113,6 +113,8 @@ export interface ImportStatement {
   startLine: number;
   endLine: number;
   names: string[];
+  /** Whether it is a wildcard import (`from x import *`), which binds names we cannot list, so it counts as used by every unit. */
+  wildcard?: boolean;
 }
 
 export interface ImportContextOptions {
@@ -133,22 +135,23 @@ function importGroupsOf(imports: ImportStatement[]): ImportStatement[] {
     if (last !== undefined && statement.startLine <= last.endLine) {
       last.endLine = Math.max(last.endLine, statement.endLine);
       last.names = [...last.names, ...statement.names];
+      last.wildcard = last.wildcard === true || statement.wildcard === true;
     } else {
-      groups.push({ startLine: statement.startLine, endLine: statement.endLine, names: [...statement.names] });
+      groups.push({ startLine: statement.startLine, endLine: statement.endLine, names: [...statement.names], wildcard: statement.wildcard });
     }
   }
   return groups;
 }
 
 /**
- * One context entry per import group (see `importGroupsOf`) that binds a name one of `texts` uses, in line order, with every line of the group once.
+ * One context entry per import group (see `importGroupsOf`) that binds a name in `used` (the names a unit uses), in line order, with every line of the group once.
  * Named by the group's start line, so one `import:<line>` key always holds the same rows in every unit that shows it.
  */
-export function importContextOf(texts: string[], options: ImportContextOptions): Context[] {
+export function importContextOf(used: Set<string>, options: ImportContextOptions): Context[] {
   const found: Context[] = [];
   for (const group of importGroupsOf(options.imports)) {
-    const used = group.names.some((name) => texts.some((text) => isNamedIn(text, { name })));
-    if (!used) continue;
+    const isUsed = group.wildcard === true || group.names.some((name) => used.has(name));
+    if (!isUsed) continue;
     const rows: Context["rows"] = [];
     for (let line = group.startLine; line <= group.endLine; line += 1) {
       rows.push({ text: options.lines[line - 1] ?? "", line });
