@@ -22,6 +22,11 @@ function pairStart(text: string, options: PairStartOptions): number {
   return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff ? index - 1 : index;
 }
 
+/** True when a cut at the index would split a UTF-16 surrogate pair. */
+function splitsPair(text: string, options: PairStartOptions): boolean {
+  return pairStart(text, options) !== options.index;
+}
+
 /**
  * Shows where two declarations differ, not their common prefix or suffix. Each side is capped at
  * API_SIDE_WIDTH characters, because a long declaration changed in two places would otherwise print whole.
@@ -35,11 +40,9 @@ export function apiDelta(before: string | undefined, options: ApiDeltaOptions): 
   prefix = Math.min(pairStart(old, { index: prefix }), pairStart(after, { index: prefix }));
   let suffix = 0;
   while (suffix < old.length - prefix && suffix < after.length - prefix && old.at(-1 - suffix) === after.at(-1 - suffix)) suffix++;
-  suffix = Math.max(
-    suffix,
-    old.length - pairStart(old, { index: old.length - suffix }),
-    after.length - pairStart(after, { index: after.length - suffix }),
-  );
+  while (suffix > 0 && (splitsPair(old, { index: old.length - suffix }) || splitsPair(after, { index: after.length - suffix }))) {
+    suffix--;
+  }
   function side(text: string) {
     const start = prefix > 24 ? pairStart(text, { index: prefix - 20 }) : 0;
     const end = text.length - suffix;
