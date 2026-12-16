@@ -11,6 +11,10 @@
 - A `<<` key in a scope file is refused. YAML 1.2 reads it as a plain key, not a merge, so
   the fields it was meant to merge in (`add`, `edit`, whole globs) were dropped with no
   error. Write the fields out.
+- `add` and `append` now claim only new top-level statements. Changing, deleting or
+  reordering an existing one is CREEP unless the scope has `any`. A statement that holds
+  an entity, such as a `describe` holding tests, or that does not parse, may still change
+  under `add` or `append`.
 - A scope's `add` must be `true`, `false` or name patterns such as `"total*"`. Any other
   value used to read as true when truthy (`add: 1`, `add: yes`); now it is refused, and a
   string is read as a pattern.

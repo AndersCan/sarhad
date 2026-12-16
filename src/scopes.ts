@@ -219,6 +219,18 @@ function mergedWhy(refusals: Refusal[]): string {
   return groups.join("; ");
 }
 
+/** True when the old statement units are not an ordered subsequence of the new ones, so a statement changed, was deleted or was reordered; false when units only got added. */
+function statementsEdited(c: Change): boolean {
+  if (c.type === "moved") return false;
+  const old = c.before?.parts?.statements.units;
+  const now = c.after?.parts?.statements.units;
+  const before = old ?? [];
+  const after = now ?? [];
+  let matched = 0;
+  for (const unit of after) if (matched < before.length && unit === before[matched]) matched++;
+  return matched < before.length;
+}
+
 /** Which agents' scopes allow this change. Scopes name top-level entities; a member edit is an edit of its container. */
 export function claims(c: Change, scopes: Scope[]): Verdict {
   const agents = new Set<string>();
@@ -241,13 +253,18 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
       : { kind: "edit", agent: scope.agent, name, text: `${name} not in ${scope.agent}'s edit list` };
   }
   if (c.path === "<top-level>") {
-    // Import lines go to any scope on the file that grants something; other statements need add, append or any.
+    // Import lines go to any scope on the file that grants something; statements need add, append or any, and add/append only for new ones.
     const statementsTouched = !c.statements || c.statements.changed;
+    const edited = statementsTouched && statementsEdited(c);
     why = "no scope covers this file";
     for (const scope of scopes) {
       if (!scope.re.test(c.file)) continue;
+      const addsNew = scope.rule.add || scope.rule.append;
+      const lacksStatementRight = !(scope.rule.any || addsNew);
+      const changesExisting = edited && !scope.rule.any && addsNew;
       if (!grantsSomething(scope)) why = `${scope.agent}'s scope grants nothing on ${c.file}`;
-      else if (statementsTouched && !(scope.rule.any || scope.rule.add || scope.rule.append)) why = `top-level statements need add in ${scope.agent}'s scope`;
+      else if (changesExisting) why = `changing existing top-level statements needs any in ${scope.agent}'s scope`;
+      else if (statementsTouched && lacksStatementRight) why = `top-level statements need add in ${scope.agent}'s scope`;
       else agents.add(scope.agent);
     }
     return { agents: [...agents], why: agents.size ? "" : why };

@@ -77,7 +77,7 @@ src/cart.ts:
 src/cart.test.ts: append
 ```
 
-`append` lets an agent add new functions and change top-level statements, but not change an existing function. An edit to the body of `expect` would be CREEP with `scope is append-only`.
+`append` lets an agent add new functions and top-level statements, but not change existing ones. An edit to the body of `expect` would be CREEP with `scope is append-only`.
 
 Check that the scopes do not collide.
 
