@@ -3,7 +3,12 @@ import { Language, type Node, Parser, Query, type Tree } from "web-tree-sitter";
 import { createHash } from "node:crypto";
 import { LANGS, langFor, type LangSpec } from "./lang.ts";
 
-type EntityPart = { text: string; tokens: string };
+type EntityPart = {
+  text: string;
+  tokens: string;
+  /** Statements part only: one hash per top-level statement, in file order. */
+  units?: string[];
+};
 
 export type Entity = {
   path: string;       // qualified name inside the file: "Options::strict"
@@ -105,6 +110,31 @@ function partOf(tokens: Node[], options: PartOfOptions): EntityPart {
   return { text: rowTexts.join("\n"), tokens: h(tokenTexts.join("\u0001")) };
 }
 
+interface StatementUnitsOptions {
+  roots: Node[]; // the root node's children, in document order
+  tops: Node[]; // outer nodes of the top-level entities
+}
+
+/** One hash per root child that holds statement tokens and no top-level entity or syntax error; any other root child gives none. */
+function statementUnits(tokens: Node[], options: StatementUnitsOptions): string[] {
+  const groups = new Map<number, string[]>();
+  let root = 0;
+  for (const token of tokens) {
+    while (root < options.roots.length - 1 && options.roots[root].endIndex < token.endIndex) root++;
+    const texts = groups.get(root) ?? [];
+    texts.push(token.text);
+    groups.set(root, texts);
+  }
+  const units: string[] = [];
+  for (const [index, texts] of groups) {
+    const node = options.roots[index];
+    if (node.hasError) continue;
+    if (options.tops.some((top) => top.startIndex >= node.startIndex && top.endIndex <= node.endIndex)) continue;
+    units.push(h(texts.join("\u0001")));
+  }
+  return units;
+}
+
 /** Entities of one file, or null when no grammar covers it (the caller treats the file as one unit). */
 export async function extract(file: string, text: string): Promise<Entity[] | null> {
   const spec = langFor(file);
@@ -174,10 +204,14 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
     function isImport(token: Node): boolean {
       return importNodes.some((o) => token.startIndex >= o.startIndex && token.endIndex <= o.endIndex);
     }
+    const statementTokens = rest.filter((t) => !isImport(t));
     out.push({ path: "<top-level>", name: "<top-level>", kind: "module", parent: null, exported: false,
       text: rowTexts.join("\n"), startLine: rows[0] + 1, endLine: rows[rows.length - 1] + 1,
       lines: rows.map((r) => r + 1),
-      parts: { imports: partOf(rest.filter(isImport), { text }), statements: partOf(rest.filter((t) => !isImport(t)), { text }) },
+      parts: {
+        imports: partOf(rest.filter(isImport), { text }),
+        statements: { ...partOf(statementTokens, { text }), units: statementUnits(statementTokens, { roots: tree.rootNode.children, tops }) },
+      },
       tokens: h(toks), shape: h(toks), header: "", suppressions: suppressionsOf(rest) });
   }
   return out;
