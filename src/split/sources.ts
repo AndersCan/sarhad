@@ -192,6 +192,10 @@ function entityNames(changes: Change[]): string[] {
 interface UnmergedFile {
   path: string;
   entries: StageEntry[];
+  /** The base, upper and lower entries of a rename/rename whose paths git lists apart; undefined when they are not paired. */
+  pairedEntries?: StageEntry[];
+  /** True for a file git lists with no base and not both sides, that no pairing could give a base to. */
+  renamedUnpaired: boolean;
 }
 
 /** Paths git holds as unmerged, from the repo root. */
@@ -205,7 +209,62 @@ function unmergedFiles(repo: string): UnmergedFile[] {
     const [mode, sha, stage] = entry.slice(0, tab).split(" ");
     stages.set(path, [...(stages.get(path) ?? []), { stage: Number(stage), mode, sha }]);
   }
-  return [...stages].map(([path, found]) => ({ path, entries: found }));
+  return pairRenames({ repo, files: [...stages].map(([path, found]) => ({ path, entries: found, renamedUnpaired: false })) });
+}
+
+/**
+ * In a rename/rename, git lists the base, upper and lower under three paths. When each of those lists exactly one path,
+ * every file lacking a base or a side gets all three entries; otherwise such a file is flagged as renamed and unpaired.
+ */
+function pairRenames(options: PairRenamesOptions): UnmergedFile[] {
+  const { repo, files } = options;
+  const [base, upper, lower] = [1, 2, 3].map((stage) => loneStageFiles(files, { stage }));
+  const paired = base.length === 1 && upper.length === 1 && lower.length === 1
+    ? pairedSides(repo, { base: base[0].entries[0], upper: upper[0], lower: lower[0] })
+    : undefined;
+  return files.map((file) => {
+    const stages = file.entries.map((entry) => entry.stage);
+    const hasBase = stages.includes(1);
+    const hasBothSides = stages.includes(2) && stages.includes(3);
+    if (hasBase || hasBothSides) return file;
+    return { ...file, pairedEntries: paired, renamedUnpaired: paired === undefined };
+  });
+}
+
+interface PairRenamesOptions {
+  repo: string;
+  files: UnmergedFile[];
+}
+
+/** The paths git lists one stage each for in a rename/rename, with the stage entry each one holds. */
+interface PairedSidesOptions {
+  base: StageEntry;
+  upper: UnmergedFile;
+  lower: UnmergedFile;
+}
+
+/**
+ * The three entries of a rename/rename as stage blobs. Git writes the marker text into the upper and lower index entries,
+ * so each side is read from its commit instead (HEAD for upper, MERGE_HEAD for lower). Undefined when a commit cannot be read.
+ */
+function pairedSides(repo: string, options: PairedSidesOptions): StageEntry[] | undefined {
+  const { base, upper, lower } = options;
+  try {
+    const upperSha = git(repo, ["rev-parse", `HEAD:${upper.path}`]);
+    const lowerSha = git(repo, ["rev-parse", `MERGE_HEAD:${lower.path}`]);
+    return [base, { stage: 2, mode: upper.entries[0].mode, sha: upperSha }, { stage: 3, mode: lower.entries[0].mode, sha: lowerSha }];
+  } catch {
+    return undefined;
+  }
+}
+
+/** The files whose only index entry is at the options' stage. */
+interface LoneStageFilesOptions {
+  stage: number;
+}
+
+function loneStageFiles(files: UnmergedFile[], options: LoneStageFilesOptions): UnmergedFile[] {
+  return files.filter((file) => file.entries.length === 1 && file.entries[0].stage === options.stage);
 }
 
 /**
@@ -288,20 +347,22 @@ export async function conflictUnits(repo: string, options: ConflictSelection): P
   // Git writes the markers with the attribute HEAD had; the working tree's size is the fallback for a .gitattributes HEAD does not have.
   const headSizes = markerSizes(top, { files: paths, source: "HEAD" });
   const sizes = markerSizes(top, { files: paths });
-  const perFile = await Promise.all(unmerged.map((entry) => fileConflictUnits(top, { file: entry.path, entries: entry.entries, headMarkerSize: headSizes.get(entry.path), markerSize: sizes.get(entry.path), budget: options.budget })));
+  const perFile = await Promise.all(unmerged.map((entry) => fileConflictUnits(top, { file: entry.path, entries: entry.entries, pairedEntries: entry.pairedEntries, renamedUnpaired: entry.renamedUnpaired, headMarkerSize: headSizes.get(entry.path), markerSize: sizes.get(entry.path), budget: options.budget })));
   return perFile.flat();
 }
 
 interface FileConflictUnitsOptions {
   file: string;
   entries: StageEntry[];
+  pairedEntries: StageEntry[] | undefined;
+  renamedUnpaired: boolean;
   headMarkerSize: number | undefined;
   markerSize: number | undefined;
   budget: number;
 }
 
 async function fileConflictUnits(top: string, options: FileConflictUnitsOptions): Promise<Unit[]> {
-  const { file, entries, headMarkerSize, markerSize } = options;
+  const { file, entries, pairedEntries, headMarkerSize, markerSize } = options;
   const stages = entries.map((entry) => entry.stage);
   const absolute = join(top, file);
   const stat = lstatSync(absolute, { throwIfNoEntry: false });
@@ -326,7 +387,7 @@ async function fileConflictUnits(top: string, options: FileConflictUnitsOptions)
   const rawNames = new Set(raw.map((entity) => entity.path));
   // Markers can hide whole definitions from that reading, even outside the blocks: once resolved, `check` sees them added.
   const hidden = tops.some((entity) => !rawNames.has(entity.path));
-  const bases = basesOf(top, { file, text, entries, markerSize: sized.size, sizesToTry });
+  const bases = basesOf(top, { file, text, entries: pairedEntries ?? entries, renamedUnpaired: options.renamedUnpaired, markerSize: sized.size, sizesToTry });
   return regions.map((region, index) => {
     // The context stops at the neighbouring blocks: a block one line away from the next would otherwise show its markers.
     const previousEnd = regions[index - 1]?.end ?? 0;
@@ -384,19 +445,26 @@ interface BasesOfOptions {
   file: string;
   text: string;
   entries: StageEntry[];
+  /** True when the file is one side of a rename/rename whose base git does not list under it. */
+  renamedUnpaired: boolean;
   markerSize: number;
   /** The marker sizes the working file was tried at. */
   sizesToTry: number[];
 }
 
-/** Each block's base: none when git has no base stage (both sides added the file), else from git's zdiff3 re-creation of the conflict. */
+/**
+ * Each block's base: none when git has no base stage (both sides added the file), else from git's zdiff3 re-creation of the conflict.
+ * A rename/rename file git gives no base for is unknown, not added.
+ */
 function basesOf(top: string, options: BasesOfOptions): BlockBase[] {
-  const { file, text, entries, markerSize, sizesToTry } = options;
+  const { file, text, entries, renamedUnpaired, markerSize, sizesToTry } = options;
   const count = conflictRegions(text, { markerSize }).length;
   function all(base: BlockBase): BlockBase[] {
     return Array.from({ length: count }, () => base);
   }
-  if (!entries.some((entry) => entry.stage === 1)) return all({ kind: "added" });
+  if (!entries.some((entry) => entry.stage === 1)) {
+    return all(renamedUnpaired ? { kind: "unknown", why: "git keeps this file's base under another path, and it is not paired with this file" } : { kind: "added" });
+  }
   const rendered = zdiff3Conflict(top, { file, entries });
   if (rendered === undefined) return all({ kind: "unknown", why: "git could not re-create the conflict with its base" });
   // The re-created markers have the attribute's size, or git's default: a rename's extra character is not added there.
