@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.0 (also covers 0.6.0 and 0.7.0)
+
 - `check` no longer lets every scope on a file change its `<top-level>` code. Import and
   re-export lines need some right on the file; other top-level statements need `add`,
   `append` or `any`; a scope that grants nothing (no value, `{}`, `edit: []`) allows
