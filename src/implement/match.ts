@@ -120,9 +120,7 @@ function unitFor(file: string, options: UnitForOptions): Unit {
   const parts: Omit<Unit, "tokens"> = { file, rows, entities: group.members.map((member) => member.path), spans };
   const declarations = contextFor(group.members, scan);
   const lines: number[] = [];
-  for (const member of group.members) {
-    for (let line = member.startLine; line <= member.endLine; line += 1) lines.push(line);
-  }
+  for (const row of rows) if (row.line !== undefined) lines.push(row.line);
   for (const entry of declarations) {
     for (const row of entry.rows) if (row.line !== undefined) lines.push(row.line);
   }
