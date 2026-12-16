@@ -78,7 +78,7 @@ Read every caller of a changed signature.
 
 - Without `--base`, the review covers uncommitted changes. Untracked files are included.
 - `--json` prints the same units and chunks as data instead of text.
-- `--out` writes one `<prefix>-NN.md` per chunk. `implement` and `callers` also write a `<prefix>-NN.yaml` scope per chunk. Chunk numbers have two or more digits.
+- `--out` writes one `<prefix>-NN.md` per chunk. `implement`, `callers` and `conflict` also write a `<prefix>-NN.yaml` scope per chunk. Chunk numbers have two or more digits.
 - `--name <prefix>` sets the prefix, `chunk` by default. It needs `--out`. A prefix is one or more name parts joined by `.`, each part letters, digits, `_` or `-`, at most 10 parts. Any other value exits 2.
 - Before writing, a run removes the `<prefix>-NN.md` and `<prefix>-NN.yaml` files an earlier run with the same prefix left in `<dir>`. Files with other prefixes stay. If `<dir>` is inside the repo, chunk files of any prefix there are left out of the split. Keep `<dir>` outside the repo or git-ignored.
 - A chunk file that git tracks is never removed or overwritten. A run that would write one exits 2.
@@ -107,6 +107,23 @@ A path named by several tiers goes to `high`, then `low`, then `mid`.
 `conflict` makes one unit per `<<<<<<<` to `>>>>>>>` block in the unmerged files. Each block carries three lines of context on each side. The context stops at the neighbouring blocks, so one block's markers never show in another's context. Each unit is named by the definitions it sits in.
 
 The markers are as long as the file's `conflict-marker-size` attribute. A file without that attribute uses git's default length. `conflict` needs git 2.40 or later, because it passes `--source` to `git check-attr`.
+
+Each chunk says which side of a block is which, read from the operation git has in progress. During a rebase the upper side, after `<<<<<<<`, is the branch being rebased onto, and the lower side is your commit being replayed. That is the reverse of a merge:
+
+```
+Git is rebasing feature onto main (65f1665).
+Upper side (after `<<<<<<<`): main (65f1665), the branch being rebased onto, at HEAD 65f1665 "main change".
+Lower side (before `>>>>>>>`): your commit 56f9dfd "fills" from feature, being replayed onto it.
+Base (under each block): the text both sides started from.
+```
+
+A merge, cherry-pick and revert are named the same way. In a revert, the lower side is the code before the reverted commit. Git records nothing for `merge --squash`, `cherry-pick -n` or `stash apply`, so there the lower side stays unnamed.
+
+Under each block is its base. `conflict` merges the file's three index stages again with `git merge-tree` (git 2.38 or later) in zdiff3 style, then matches those blocks to the working file's. A block that holds its own base (`merge.conflictStyle` diff3 or zdiff3) is left as it is. A block shows no base, and says why, when both sides added the file, or when the file no longer matches the conflict git wrote, for example after a hand edit. A block whose base would take it over `--max-tokens` drops the base and says so. A path with no markers (delete/modify, rename, binary or symlink) gets a note on what each side did.
+
+Each `chunk-NN.yaml` lets its chunk `edit` the entities its blocks touch, named as `check` reads the file with its markers. A second copy of a definition is `format#2`. When the markers hide a definition the resolution will have, the scope adds `add: true`. A file `sarhad` does not parse is `any`. An entity spread over chunks goes to the first chunk.
+
+To check the resolutions, run `split conflict` before anyone edits, copy each `chunk-NN.yaml` into `.scopes/`, then run `sarhad start`. `start` counts the files git merged cleanly as uncommitted edits outside every scope, so name them in one more scope file (`git diff --cached --name-only --diff-filter=u` lists them). Run `sarhad check` before `git add`.
 
 ### implement
 

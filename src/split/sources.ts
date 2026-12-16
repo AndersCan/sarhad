@@ -2,11 +2,14 @@
 import { type Change, diffChanges } from "../diff.ts";
 import { type ConflictRegion, conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
 import { type Entity, extract, supported } from "../entities.ts";
-import { fileChanges, git, gitFields, ignored, workingPatch } from "../git.ts";
+import { baseMarkdown, type BlockBase, blockBases } from "./conflict/base.ts";
+import { fileChanges, git, gitFields, ignored, type StageEntry, workingPatch, zdiff3Conflict } from "../git.ts";
 import { headerSpan } from "../implement/header.ts";
 import { matchedUnits } from "../implement/match.ts";
+import { type MarkerlessKind, markerlessNote } from "./conflict/sides.ts";
 import { lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { type Row, type Unit, unitOf } from "./pack.ts";
+import { estimateTokens } from "./tokens.ts";
 import { policyTierOf, tierOf, type TierPolicy } from "./tiers.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -185,24 +188,24 @@ function entityNames(changes: Change[]): string[] {
   return uniqueNames(changes.filter((change) => change.path !== "<file>").map((change) => change.path));
 }
 
-/** An unmerged path and the stages git lists for it: 1 the base, 2 ours, 3 theirs. */
+/** An unmerged path and the index entries git lists for it: stage 1 the base, 2 ours, 3 theirs. */
 interface UnmergedFile {
   path: string;
-  stages: number[];
+  entries: StageEntry[];
 }
 
 /** Paths git holds as unmerged, from the repo root. */
 function unmergedFiles(repo: string): UnmergedFile[] {
   const entries = git(repo, ["ls-files", "-u", "-z", "--full-name", "--", ":/"]).split("\0").filter(Boolean);
-  const stages = new Map<string, number[]>();
+  const stages = new Map<string, StageEntry[]>();
   for (const entry of entries) {
     // Each entry is `<mode> <sha> <stage>\t<path>`.
     const tab = entry.indexOf("\t");
     const path = entry.slice(tab + 1);
-    const stage = Number(entry.slice(0, tab).split(" ")[2]);
-    stages.set(path, [...(stages.get(path) ?? []), stage]);
+    const [mode, sha, stage] = entry.slice(0, tab).split(" ");
+    stages.set(path, [...(stages.get(path) ?? []), { stage: Number(stage), mode, sha }]);
   }
-  return [...stages].map(([path, found]) => ({ path, stages: found }));
+  return [...stages].map(([path, found]) => ({ path, entries: found }));
 }
 
 /**
@@ -272,54 +275,58 @@ function withoutMarkers(text: string, options: WithoutMarkersOptions): string {
   return lines.join("\n");
 }
 
-/** One unit per conflict block in each unmerged file, with a few lines around it; a file with no markers is one note. */
-export async function conflictUnits(repo: string, options: Selection): Promise<Unit[]> {
+export interface ConflictSelection extends Selection {
+  /** The units' share of --max-tokens: a block whose base would take it over shows the block alone. */
+  budget: number;
+}
+
+/** One unit per conflict block in each unmerged file, with a few lines around it and its base; a file with no markers is one note. */
+export async function conflictUnits(repo: string, options: ConflictSelection): Promise<Unit[]> {
   const top = topOf(repo);
   const unmerged = unmergedFiles(repo).filter((entry) => selected(entry.path, options));
   const paths = unmerged.map((entry) => entry.path);
   // Git writes the markers with the attribute HEAD had; the working tree's size is the fallback for a .gitattributes HEAD does not have.
   const headSizes = markerSizes(top, { files: paths, source: "HEAD" });
   const sizes = markerSizes(top, { files: paths });
-  const perFile = await Promise.all(unmerged.map((entry) => fileConflictUnits(top, { file: entry.path, stages: entry.stages, headMarkerSize: headSizes.get(entry.path), markerSize: sizes.get(entry.path) })));
+  const perFile = await Promise.all(unmerged.map((entry) => fileConflictUnits(top, { file: entry.path, entries: entry.entries, headMarkerSize: headSizes.get(entry.path), markerSize: sizes.get(entry.path), budget: options.budget })));
   return perFile.flat();
-}
-
-/**
- * The note for a path that git lists at one stage only: both sides renamed it (base only), or one side added its new name (ours or theirs only).
- * Any other stage set is undefined, and the working tree decides.
- */
-function stageNote(stages: number[]): string | undefined {
-  if (stages.length !== 1) return undefined;
-  const [only] = stages;
-  switch (only) {
-    case 1: return "deleted on both sides (each side renamed it): remove it (git rm) once the new names are resolved";
-    case 2:
-    case 3: return "added on one side only (a rename on that side): keep it (git add) or remove it (git rm)";
-    default: return undefined;
-  }
 }
 
 interface FileConflictUnitsOptions {
   file: string;
-  stages: number[];
+  entries: StageEntry[];
   headMarkerSize: number | undefined;
   markerSize: number | undefined;
+  budget: number;
 }
 
 async function fileConflictUnits(top: string, options: FileConflictUnitsOptions): Promise<Unit[]> {
-  const { file, stages, headMarkerSize, markerSize } = options;
+  const { file, entries, headMarkerSize, markerSize } = options;
+  const stages = entries.map((entry) => entry.stage);
   const absolute = join(top, file);
   const stat = lstatSync(absolute, { throwIfNoEntry: false });
-  if (!stat) return [noteUnit(file, stageNote(stages) ?? "deleted in the working tree on one side: keep it (git add) or remove it (git rm)")];
+  if (!stat) return [noteUnit(file, markerlessNote(stages, { kind: "missing" }))];
   // A link is not read through: a link to a file would repeat that file's markers, and a link to a folder or a submodule cannot be read.
-  if (!stat.isFile()) return [noteUnit(file, stageNote(stages) ?? "unmerged symlink or submodule, no conflict markers: keep one side's target, then git add")];
+  if (!stat.isFile()) return [noteUnit(file, markerlessNote(stages, { kind: "link" }))];
   const text = readFileSync(absolute, "utf8");
   // Git makes the markers one character longer for a conflict inside a rename, so a file with none at the usual size gets one more try.
-  const sizesToTry = [headMarkerSize, markerSize, (headMarkerSize ?? markerSize ?? 7) + 1];
-  const regions = sizesToTry.map((size) => conflictRegions(text, { markerSize: size })).find((found) => found.length > 0) ?? [];
-  if (regions.length === 0) return [noteUnit(file, stageNote(stages) ?? "unmerged, no conflict markers: a delete/modify, mode or binary conflict")];
+  const sizesToTry = [headMarkerSize ?? 7, markerSize ?? 7, (headMarkerSize ?? markerSize ?? 7) + 1];
+  const tried = sizesToTry.map((size) => ({ size, regions: conflictRegions(text, { markerSize: size }) }));
+  const sized = tried.find((found) => found.regions.length > 0);
+  if (sized === undefined) {
+    const kind: MarkerlessKind = text.includes("\0") ? "binary" : "text";
+    return [noteUnit(file, markerlessNote(stages, { kind }))];
+  }
+  const { regions } = sized;
   const lines = linesOf(text);
-  const tops = ((await extract(file, withoutMarkers(text, { regions }))) ?? []).filter((entity) => entity.parent === null && entity.path !== "<top-level>");
+  const blanked = await extract(file, withoutMarkers(text, { regions }));
+  const tops = (blanked ?? []).filter((entity) => entity.parent === null && entity.path !== "<top-level>");
+  // `check` reads the file as it is, markers and all, so its names (`format#2` for a second copy) are what a scope must list.
+  const raw = blanked === null ? [] : ((await extract(file, text)) ?? []).filter((entity) => entity.parent === null && entity.path !== "<top-level>");
+  const rawNames = new Set(raw.map((entity) => entity.path));
+  // Markers can hide whole definitions from that reading, even outside the blocks: once resolved, `check` sees them added.
+  const hidden = tops.some((entity) => !rawNames.has(entity.path));
+  const bases = basesOf(top, { file, text, entries, markerSize: sized.size, sizesToTry });
   return regions.map((region, index) => {
     // The context stops at the neighbouring blocks: a block one line away from the next would otherwise show its markers.
     const previousEnd = regions[index - 1]?.end ?? 0;
@@ -336,12 +343,70 @@ async function fileConflictUnits(top: string, options: FileConflictUnitsOptions)
       const previous = spans.get(name) ?? { start: found.startLine, end: found.endLine };
       spans.set(name, { start: Math.min(previous.start, found.startLine), end: Math.max(previous.end, found.endLine) });
     }
-    return unitOf({ file, rows, entities: [...spans.keys()], spans: Object.fromEntries(spans) });
+    const claims = blanked === null ? "any" as const : { edit: claimedNames(raw, { region, shown: [...spans.keys()] }), add: hidden };
+    const unit = unitOf({ file, rows, entities: [...spans.keys()], spans: Object.fromEntries(spans), claims });
+    const shown = withBase(unit, bases[index]);
+    return shown.tokens > options.budget && bases[index].kind === "shown" ? withBase(unit, { kind: "dropped" }) : shown;
   });
 }
 
+interface ClaimedNamesOptions {
+  region: ConflictRegion;
+  /** The block's names without markers, `#n` dropped. */
+  shown: string[];
+}
+
+/**
+ * The names `check` will see a block's resolution change: those of the file as it is (markers and all) that the block
+ * touches, then every other copy of a name among them or among `shown` (`f#3` becomes `f#2` when a block drops a copy of `f`).
+ */
+function claimedNames(raw: Entity[], options: ClaimedNamesOptions): string[] {
+  const { region, shown } = options;
+  const touched: string[] = [];
+  for (const entity of raw) if (entity.startLine <= region.end && region.start <= entity.endLine) touched.push(entity.path);
+  const stems = new Set([...touched, ...shown].map(stemOf));
+  const copies: string[] = [];
+  for (const entity of raw) if (stems.has(stemOf(entity.path))) copies.push(entity.path);
+  return uniqueNames([...touched, ...shown, ...copies]);
+}
+
+/** A name without the `#n` numbering sarhad gives a second and later copy. */
+function stemOf(name: string): string {
+  return name.replace(/#\d+$/, "");
+}
+
+/** A unit with its block's base, the base's markdown and the blank line before it counted. */
+function withBase(unit: Unit, base: BlockBase): Unit {
+  return { ...unit, base, tokens: unit.tokens + estimateTokens(`\n${baseMarkdown(base)}\n`) };
+}
+
+interface BasesOfOptions {
+  file: string;
+  text: string;
+  entries: StageEntry[];
+  markerSize: number;
+  /** The marker sizes the working file was tried at. */
+  sizesToTry: number[];
+}
+
+/** Each block's base: none when git has no base stage (both sides added the file), else from git's zdiff3 re-creation of the conflict. */
+function basesOf(top: string, options: BasesOfOptions): BlockBase[] {
+  const { file, text, entries, markerSize, sizesToTry } = options;
+  const count = conflictRegions(text, { markerSize }).length;
+  function all(base: BlockBase): BlockBase[] {
+    return Array.from({ length: count }, () => base);
+  }
+  if (!entries.some((entry) => entry.stage === 1)) return all({ kind: "added" });
+  const rendered = zdiff3Conflict(top, { file, entries });
+  if (rendered === undefined) return all({ kind: "unknown", why: "git could not re-create the conflict with its base" });
+  // The re-created markers have the attribute's size, or git's default: a rename's extra character is not added there.
+  const renderedMarkerSize = [markerSize, ...sizesToTry].find((size) => conflictRegions(rendered, { markerSize: size }).length > 0) ?? markerSize;
+  return blockBases({ working: text, workingMarkerSize: markerSize, rendered, renderedMarkerSize });
+}
+
+/** A unit for a whole-file decision: no markers to edit, so its scope is the file. */
 function noteUnit(file: string, note: string): Unit {
-  return unitOf({ file, rows: [{ text: note }], entities: [] });
+  return unitOf({ file, rows: [{ text: note }], entities: [], claims: "any" });
 }
 
 interface ImplementSelection extends Selection {

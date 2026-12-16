@@ -15,6 +15,10 @@
   pattern per entity it edits (`{ edit: [total], add: ["total*"] }`), where it used to give
   them `edit` alone. The first chunk keeps `add: true`, but a new name another chunk's
   pattern starts is that chunk's in `check`.
+- `split conflict` writes a `chunk-NN.yaml` scope per chunk beside `chunk-NN.md`, and a
+  tracked `chunk-NN.yaml` in `--out` now refuses the run. Each chunk file states which side of
+  its blocks is which and shows each block's base, and `--json` adds `sides` and a `base` per
+  unit. The notes for paths without markers name the upper and lower side instead of "one side".
 - `start` refuses uncommitted edits to a file whose only matching scopes grant nothing
   (a glob with no value, `{}` or `{edit: []}`), as it refuses a file no glob names. It used
   to fold such edits into the base unchecked.

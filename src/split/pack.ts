@@ -1,4 +1,5 @@
 // Packs units of work into chunks that each fit a token budget.
+import type { BlockBase } from "./conflict/base.ts";
 import { estimateTokens } from "./tokens.ts";
 
 export type Tier = "high" | "mid" | "low";
@@ -33,6 +34,10 @@ export interface Unit {
   whole?: Unit;
   /** implement --match: the declarations of the file that the unit's entities name; counted in `tokens` by the caller, shown on every part. */
   context?: Context[];
+  /** conflict: the names `check` will see resolving the block change, and whether it will see new ones; `any` for a whole-file decision. */
+  claims?: { edit: string[]; add: boolean } | "any";
+  /** conflict: the block's base as the chunk shows it; its markdown is counted in `tokens`. */
+  base?: BlockBase;
 }
 
 export interface Chunk {

@@ -201,7 +201,7 @@ function handlerConflict(): string {
 
 test("conflict: a block cut into parts names only the entities each part shows", () => {
   const repo = handlerConflict();
-  const run = sarhad(["split", "conflict", "--max-tokens", "200", "--json"], { cwd: repo });
+  const run = sarhad(["split", "conflict", "--max-tokens", "260", "--json"], { cwd: repo });
   assert.equal(run.status, 0, run.stderr);
   const report: JsonReport = JSON.parse(run.stdout);
   const units: JsonUnit[] = [];
@@ -261,10 +261,10 @@ function notesOf(repo: string, options: NotesOptions): Map<string, string> {
 test("conflict: a rename on both sides gets notes that match it", () => {
   const renamed = notesOf(renameConflict(), { files: ["rr.txt", "main.txt", "side.txt"] });
   assert.equal(renamed.get("rr.txt"), "deleted on both sides (each side renamed it): remove it (git rm) once the new names are resolved");
-  assert.equal(renamed.get("main.txt"), "added on one side only (a rename on that side): keep it (git add) or remove it (git rm)");
-  assert.equal(renamed.get("side.txt"), "added on one side only (a rename on that side): keep it (git add) or remove it (git rm)");
+  assert.equal(renamed.get("main.txt"), "added on the upper side only (a rename there): keep it (git add) or remove it (git rm)");
+  assert.equal(renamed.get("side.txt"), "added on the lower side only (a rename there): keep it (git add) or remove it (git rm)");
 
-  // A plain delete/modify conflict (stages 1 and 3 only) keeps the note it always had.
+  // A delete/modify conflict whose file is gone from the working tree gets the note for a missing file.
   const repo = mkdtempSync(join(tmpdir(), "sarhad-conflict-"));
   git(repo, { args: ["init", "-q", "-b", "main"] });
   writeFileSync(join(repo, "gone.txt"), "base\n");
@@ -279,7 +279,7 @@ test("conflict: a rename on both sides gets notes that match it", () => {
   git(repo, { args: ["merge", "-q", "side"] });
   rmSync(join(repo, "gone.txt"));
   const gone = notesOf(repo, { files: ["gone.txt"] });
-  assert.equal(gone.get("gone.txt"), "deleted in the working tree on one side: keep it (git add) or remove it (git rm)");
+  assert.equal(gone.get("gone.txt"), "deleted in the working tree: take the upper side (git checkout --ours), the lower side (git checkout --theirs) or remove it (git rm)");
 });
 
 interface EdgeSideOptions { close: string; header: string }

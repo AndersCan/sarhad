@@ -1,5 +1,6 @@
-import { lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { type CommitInfo, type ConflictOperation, type ConflictState } from "./split/conflict/sides.ts";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { FileChange } from "./diff.ts";
@@ -188,4 +189,223 @@ export function upstreamOf(repo: string, options: UpstreamOptions): Upstream | u
     return { ref, onto: mergeBase === commit ? ref : mergeBase, count: Number(count) };
   }
   return undefined;
+}
+
+/** A git command's exit status and untrimmed output. */
+export interface GitOutput {
+  status: SpawnSyncReturns<string>["status"];
+  stdout: string;
+}
+
+interface GitRunOptions {
+  args: string[];
+  env: NodeJS.ProcessEnv;
+}
+
+/** The reads, folders and git runs that reading git's conflict state takes. */
+export interface ConflictIo {
+  /** A file's text; undefined when there is none. */
+  read: (path: string) => string | undefined;
+  /** A new empty folder. */
+  makeFolder: () => string;
+  removeFolder: (folder: string) => void;
+  /** Runs git with `args` whatever its exit status. */
+  run: (options: GitRunOptions) => GitOutput;
+}
+
+export const unsafeConflictIo: ConflictIo = {
+  read: (path) => (existsSync(path) ? readFileSync(path, "utf8") : undefined),
+  makeFolder: () => mkdtempSync(join(tmpdir(), "sarhad-conflict-")),
+  removeFolder: (folder) => rmSync(folder, { recursive: true, force: true }),
+  run: (options) => spawnSync("git", options.args, { encoding: "utf8", env: options.env, maxBuffer: 1 << 28 }),
+};
+
+interface CommitInfoOptions {
+  rev: string;
+}
+
+/** A commit, by any rev git reads, with its subject and the branches and tags that point at it; undefined when the rev names none. */
+function commitInfo(repo: string, options: CommitInfoOptions): CommitInfo | undefined {
+  let line: string;
+  try {
+    line = git(repo, ["log", "-1", "--format=%H%x00%s", `${options.rev}^{commit}`, "--"]);
+  } catch {
+    return undefined;
+  }
+  const [sha, subject = ""] = line.split("\0");
+  // Branches sort before remotes and tags, so a local name is the one a chunk shows first.
+  const listed = git(repo, ["for-each-ref", "--points-at", sha, "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"]);
+  const full = listed.split("\n").filter((ref) => ref !== "" && !ref.endsWith("/HEAD"));
+  const refs = full.map((ref) => ref.replace(/^refs\/(heads|remotes|tags)\//, ""));
+  const info: CommitInfo = { sha, subject, refs };
+  if (full[0]?.startsWith("refs/tags/")) info.refKind = "tag";
+  return info;
+}
+
+interface GitDirTextOptions {
+  name: string;
+  files: ConflictIo;
+}
+
+/** The text of a file in the git dir (`--git-path`, so a linked worktree reads its own), trimmed; undefined when absent. */
+function gitDirText(repo: string, options: GitDirTextOptions): string | undefined {
+  const path = git(repo, ["rev-parse", "--path-format=absolute", "--git-path", options.name]);
+  return options.files.read(path)?.trim();
+}
+
+/** `refs/heads/feature` as `feature`; git writes `detached HEAD` for a rebase that did not start on a branch. */
+function branchOfHeadName(headName: string | undefined): string | undefined {
+  if (headName === undefined || !headName.startsWith("refs/heads/")) return undefined;
+  return headName.slice("refs/heads/".length);
+}
+
+/** The checked-out branch's short name; undefined when HEAD is detached. */
+function currentBranch(repo: string): string | undefined {
+  try {
+    return git(repo, ["symbolic-ref", "-q", "--short", "HEAD"]) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+interface ConflictStateOptions {
+  io?: ConflictIo;
+}
+
+/**
+ * The operation git has in progress, read from the git dir: `git am` (rebase-apply/applying), then a cherry-pick, a
+ * revert, a rebase (rebase-merge or rebase-apply), a merge.
+ */
+export function conflictState(repo: string, options: ConflictStateOptions = {}): ConflictState {
+  const files = options.io ?? unsafeConflictIo;
+  const state: ConflictState = { operation: "unknown" };
+  const head = commitInfo(repo, { rev: "HEAD" });
+  if (head) state.head = head;
+  const branch = currentBranch(repo);
+  if (branch) state.branch = branch;
+  if (gitDirText(repo, { name: "rebase-apply/applying", files }) !== undefined) return { ...state, operation: "am" };
+  // A rebase stopped at `break` or `edit` leaves its folder while the user runs a cherry-pick or revert, so those come first.
+  const picks: [string, ConflictOperation][] = [["CHERRY_PICK_HEAD", "cherry-pick"], ["REVERT_HEAD", "revert"]];
+  for (const [name, operation] of picks) {
+    const other = commitInfo(repo, { rev: name });
+    if (other) return { ...state, operation, other };
+  }
+  const merged = commitInfo(repo, { rev: "MERGE_HEAD" });
+  const replaying = commitInfo(repo, { rev: "REBASE_HEAD" });
+  // A merge with no commit being replayed is one the user started while a rebase stopped (`break`, `edit`).
+  const ownMerge = merged !== undefined && replaying === undefined;
+  if (ownMerge) return { ...state, operation: "merge", other: merged };
+  const rebaseDir = ["rebase-merge", "rebase-apply"].find((dir) => gitDirText(repo, { name: `${dir}/head-name`, files }) !== undefined);
+  if (rebaseDir !== undefined) return rebaseState(repo, { state, rebaseDir, files });
+  return merged ? { ...state, operation: "merge", other: merged } : state;
+}
+
+interface RebaseStateOptions {
+  state: ConflictState;
+  rebaseDir: string;
+  files: ConflictIo;
+}
+
+function rebaseState(repo: string, options: RebaseStateOptions): ConflictState {
+  const { rebaseDir, files } = options;
+  const state: ConflictState = { ...options.state, operation: "rebase" };
+  // The branch is the one being rebased, as the rebase recorded it: HEAD is detached while it runs.
+  const branch = branchOfHeadName(gitDirText(repo, { name: `${rebaseDir}/head-name`, files }));
+  if (branch) state.branch = branch;
+  else delete state.branch;
+  const ontoSha = gitDirText(repo, { name: `${rebaseDir}/onto`, files });
+  const onto = ontoSha ? commitInfo(repo, { rev: ontoSha }) : undefined;
+  if (onto) state.onto = onto;
+  const other = commitInfo(repo, { rev: "REBASE_HEAD" });
+  if (other) state.other = other;
+  // `--rebase-merges` re-doing a merge commit merges its other parent in again.
+  const merging = commitInfo(repo, { rev: "MERGE_HEAD" });
+  if (merging) state.merging = merging;
+  return state;
+}
+
+/** One index entry of an unmerged path. */
+export interface StageEntry {
+  stage: number;
+  mode: string;
+  sha: string;
+}
+
+interface Zdiff3ConflictOptions {
+  file: string;
+  entries: StageEntry[];
+  io?: ConflictIo;
+}
+
+/** Fixed identity and dates for the throwaway commits, so no user config is needed. */
+const SCRATCH_IDENTITY = {
+  GIT_AUTHOR_NAME: "sarhad", GIT_AUTHOR_EMAIL: "sarhad@localhost", GIT_AUTHOR_DATE: "@0 +0000",
+  GIT_COMMITTER_NAME: "sarhad", GIT_COMMITTER_EMAIL: "sarhad@localhost", GIT_COMMITTER_DATE: "@0 +0000",
+};
+
+interface StageCommitOptions {
+  env: NodeJS.ProcessEnv;
+  file: string;
+  entry: StageEntry;
+  parent?: string;
+}
+
+/** A throwaway commit whose tree holds `file` alone, as one index stage has it. */
+function stageCommit(repo: string, options: StageCommitOptions): string {
+  const { env, file, entry, parent } = options;
+  git(repo, ["read-tree", "--empty"], { env });
+  git(repo, ["update-index", "--add", "--cacheinfo", entry.mode, entry.sha, file], { env });
+  const tree = git(repo, ["write-tree"], { env });
+  const parents = parent ? ["-p", parent] : [];
+  return git(repo, ["commit-tree", tree, ...parents, "-m", "stage"], { env });
+}
+
+interface MergedStagesOptions {
+  env: NodeJS.ProcessEnv;
+  file: string;
+  stages: [StageEntry, StageEntry, StageEntry];
+  io: ConflictIo;
+}
+
+function mergedStages(repo: string, options: MergedStagesOptions): string | undefined {
+  const { env, file, io } = options;
+  const [base, ours, theirs] = options.stages;
+  const root = stageCommit(repo, { env, file, entry: base });
+  const upper = stageCommit(repo, { env, file, entry: ours, parent: root });
+  const lower = stageCommit(repo, { env, file, entry: theirs, parent: root });
+  const merged = io.run({ args: ["-C", repo, "-c", "merge.conflictStyle=zdiff3", "merge-tree", "--write-tree", upper, lower], env });
+  const [tree] = merged.stdout.split("\n");
+  // merge-tree exits 1 when the merge conflicts, the case wanted; its first line is the merged tree either way.
+  const conflicted = merged.status === 1 && /^[0-9a-f]+$/.test(tree);
+  if (!conflicted) return undefined;
+  // --filters writes the text as a checkout does (line ends, smudge filters), so it compares with the working file.
+  const blob = io.run({ args: ["-C", repo, "cat-file", "--filters", `${tree}:${file}`], env });
+  return blob.status === 0 ? blob.stdout : undefined;
+}
+
+/**
+ * The unmerged `file` merged again from its three index stages by `git merge-tree` (the merge git's own commands
+ * run, with its diff algorithm), in zdiff3 style, so each block holds its base. The throwaway commits go to a scratch
+ * object folder, so the repository gains no objects. Undefined without all three stages, or when git cannot (before 2.38).
+ */
+export function zdiff3Conflict(repo: string, options: Zdiff3ConflictOptions): string | undefined {
+  const { file, entries } = options;
+  const io = options.io ?? unsafeConflictIo;
+  const [base, ours, theirs] = [1, 2, 3].map((stage) => entries.find((entry) => entry.stage === stage));
+  const allThree = base && ours && theirs;
+  if (!allThree) return undefined;
+  const objects = git(repo, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
+  const folder = io.makeFolder();
+  // The variable is a list split on ":", so the path goes in quoted, as git reads a C-quoted entry.
+  const escaped = objects.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  const alternate = `"${escaped}"`;
+  const env = { ...process.env, ...SCRATCH_IDENTITY, GIT_OBJECT_DIRECTORY: folder, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternate, GIT_INDEX_FILE: join(folder, "index") };
+  try {
+    return mergedStages(repo, { env, file, stages: [base, ours, theirs], io });
+  } catch {
+    // A git that cannot run a step (no merge-tree --write-tree before 2.38) leaves the base unknown, not the split failed.
+    return undefined;
+  } finally {
+    io.removeFolder(folder);
+  }
 }
