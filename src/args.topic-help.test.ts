@@ -53,9 +53,10 @@ test("split implement help offers --match <regex>; its usage line says so", () =
   assert.ok(help.includes("--match <regex>"));
 });
 
-test("start help offers --replan, not --json or --max-tokens", () => {
+test("start help offers --replan and --keep-base, not --json or --max-tokens", () => {
   const help = helpText("start");
   assert.ok(help.includes("--replan"));
+  assert.ok(help.includes("--keep-base"));
   assert.ok(!help.includes("--json"));
   assert.ok(!help.includes("--max-tokens"));
 });

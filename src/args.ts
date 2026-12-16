@@ -7,7 +7,7 @@ import type { SplitCommand } from "./split/command.ts";
 export type Command =
   | { kind: "help"; topic?: HelpTopic }
   | { kind: "version" }
-  | { kind: "start"; repo: string; replan: boolean }
+  | { kind: "start"; repo: string; replan: boolean; keepBase: boolean }
   | { kind: "rebase"; onto: string; repo: string }
   | { kind: "check"; repo: string; json: boolean }
   | { kind: "scopes"; repo: string; json: boolean }
@@ -16,8 +16,8 @@ export type UsageError = { message: string; usage: string };
 export type Parsed = { ok: true; cmd: Command } | { ok: false; error: UsageError };
 
 export const USAGE = {
-  general: "usage: sarhad start [<repo>] [--replan] | sarhad check [<repo>] [--json] | sarhad rebase <onto> [<repo>] | sarhad scopes [<repo>] [--json] | sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n>",
-  start: "usage: sarhad start [<repo>] [--replan]",
+  general: "usage: sarhad start [<repo>] [--replan] [--keep-base] | sarhad check [<repo>] [--json] | sarhad rebase <onto> [<repo>] | sarhad scopes [<repo>] [--json] | sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n>",
+  start: "usage: sarhad start [<repo>] [--replan] [--keep-base]",
   check: "usage: sarhad check [<repo>] [--json]",
   rebase: "usage: sarhad rebase <onto> [<repo>]",
   scopes: "usage: sarhad scopes [<repo>] [--json]",
@@ -51,7 +51,11 @@ const COMMAND_ENTRIES: { topics: HelpTopic[]; text: string }[] = [
            --replan discards the base's recorded scopes and records the
            scope files as they are now, printing the agents dropped, added
            and changed and every pending change whose claim changes; check
-           then warns
+           then warns; run after HEAD moved past the base (a commit), start
+           records a new base and warns when CREEP against the old one goes
+           unreported; --keep-base keeps the recorded base instead and adds
+           new scope files as layers, refusing one that would claim a change
+           that is CREEP against it
 ` },
   { topics: ["check"], text: `  check    report what changed since the base; run after each batch of edits
 ` },
@@ -84,6 +88,8 @@ const OPTION_ENTRIES: { topics: HelpTopic[]; text: string }[] = [
   { topics: ["check", "scopes", ...SPLIT_TOPICS], text: `  --json       check, scopes and split: print the report as JSON on stdout
 ` },
   { topics: ["start"], text: `  --replan     start: replace the base's recorded scopes (see start)
+` },
+  { topics: ["start"], text: `  --keep-base  start: keep the recorded base though HEAD moved past it (see start)
 ` },
   { topics: SPLIT_TOPICS, text: `  --max-tokens <n>  split: the budget of one chunk, instructions included
 ` },
@@ -183,12 +189,12 @@ const SPLIT_MODES = ["review", "conflict", "implement", "callers"] as const;
 const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out", "symbol", "name", "match"];
 
 type Values = ReturnType<typeof nodeParseArgs>["values"];
-type Flags = { json: boolean; replan: boolean; positionals: string[]; values: Values };
+type Flags = { json: boolean; replan: boolean; keepBase: boolean; positionals: string[]; values: Values };
 type Raw = { ok: true; parsed: ReturnType<typeof nodeParseArgs> } | { ok: false; message: string };
 type Broken = { word: string | undefined; unknownOption: string | undefined; message: string };
 
 const NODE_OPTIONS = {
-  json: { type: "boolean" }, replan: { type: "boolean" }, "max-tokens": { type: "string" }, base: { type: "string" },
+  json: { type: "boolean" }, replan: { type: "boolean" }, "keep-base": { type: "boolean" }, "max-tokens": { type: "string" }, base: { type: "string" },
   tiers: { type: "string" }, path: { type: "string", multiple: true }, match: { type: "string", multiple: true }, out: { type: "string" }, symbol: { type: "string" }, name: { type: "string" },
 } as const;
 
@@ -278,6 +284,7 @@ function commandOf(flags: Flags): Parsed {
   if (name === undefined) return { ok: false, error: { message: "no command given", usage: USAGE.general } };
   if (!COMMANDS.includes(name)) return { ok: false, error: { message: `unknown command "${name}"`, usage: USAGE.general } };
   if (name !== "start" && flags.replan) return { ok: false, error: { message: `unknown option "--replan" for ${name}`, usage: usageOf(name) } };
+  if (name !== "start" && flags.keepBase) return { ok: false, error: { message: `unknown option "--keep-base" for ${name}`, usage: usageOf(name) } };
   if (name === "split") return splitOf({ ...flags, positionals: rest });
   const splitOption = SPLIT_OPTIONS.find((option) => flags.values[option] !== undefined);
   if (splitOption !== undefined) return { ok: false, error: { message: `unknown option "--${splitOption}" for ${name}`, usage: usageOf(name) } };
@@ -286,7 +293,7 @@ function commandOf(flags: Flags): Parsed {
   if (isStart && flags.json) return { ok: false, error: { message: `unknown option "--json" for start`, usage: USAGE.start } };
   if (rest.length > 1) return { ok: false, error: { message: `${name} takes one <repo>; extra argument "${rest[1]}"`, usage: usageOf(name) } };
   const repo = rest[0] ?? ".";
-  if (isStart) return { ok: true, cmd: { kind: "start", repo, replan: flags.replan } };
+  if (isStart) return { ok: true, cmd: { kind: "start", repo, replan: flags.replan, keepBase: flags.keepBase } };
   return { ok: true, cmd: { kind: name === "scopes" ? "scopes" : "check", repo, json: flags.json } };
 }
 
@@ -393,5 +400,5 @@ export function parseArgs(argv: string[]): Parsed {
     const message = dashValueMessageOf(raw.message, { argv }) ?? raw.message.split("\n")[0];
     return brokenArgs({ word, unknownOption: unknownOptionOf(raw.message), message });
   }
-  return commandOf({ json: raw.parsed.values.json === true, replan: raw.parsed.values.replan === true, positionals: raw.parsed.positionals, values: raw.parsed.values });
+  return commandOf({ json: raw.parsed.values.json === true, replan: raw.parsed.values.replan === true, keepBase: raw.parsed.values["keep-base"] === true, positionals: raw.parsed.positionals, values: raw.parsed.values });
 }

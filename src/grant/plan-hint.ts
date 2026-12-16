@@ -224,12 +224,15 @@ function escapeRe(text: string): string {
 export interface PlanHintLineOptions {
   /** The repository folder as the user gave it to `check`. */
   repo: string;
+  /** The base is kept past HEAD (`start --keep-base`): a plain replan would record a new base, so the hint names `--keep-base --replan`. */
+  keepBase?: boolean;
 }
 
 /**
  * The unstyled text line `check` prints after a file's last row:
- * `  plan hint (planner only; an editing agent must not edit .scopes or run start): if <agent>'s recorded scope was too narrow, <action> <entry> in .scopes/<scopeFile>, then run 'sarhad start --replan <repo>'`.
+ * `  plan hint (planner only; an editing agent must not edit .scopes or run start): if <agent>'s recorded scope was too narrow, <action> <entry> in .scopes/<scopeFile>, then run 'sarhad start --replan <repo>'`, or `'sarhad start --keep-base --replan <repo>'` when the base is kept past HEAD.
  */
 export function planHintLine(hint: PlanHint, options: PlanHintLineOptions): string {
-  return `  plan hint (planner only; an editing agent must not edit .scopes or run start): if ${hint.agent}'s recorded scope was too narrow, ${hint.action} ${hint.entry} in .scopes/${hint.scopeFile}, then run 'sarhad start --replan ${options.repo}'`;
+  const command = options.keepBase ? "sarhad start --keep-base --replan" : "sarhad start --replan";
+  return `  plan hint (planner only; an editing agent must not edit .scopes or run start): if ${hint.agent}'s recorded scope was too narrow, ${hint.action} ${hint.entry} in .scopes/${hint.scopeFile}, then run '${command} ${options.repo}'`;
 }

@@ -96,6 +96,12 @@
   `sarhad: scopes differ from the plan recorded on base <sha>: ...; undo or narrow those scope
   changes, ...`, where 0.7.0 read `scopes would widen base <sha>: ...; undo or narrow those scope
   files, ...`: a removed scope file is no widening. The per-agent reasons are unchanged.
+- A scope layer that would claim a change the recorded scopes leave CREEP (a new child under a
+  container parent) is now refused by `start` with `<agent> (claims <file>::<entity>, which the
+  recorded scopes leave CREEP)`, exit 2; `start --replan` counts it as a replan instead of a
+  quiet layer. It used to be added and the CREEP turned into claimed work.
+- `check`'s plan hint on a base HEAD has moved past names `sarhad start --keep-base --replan`,
+  since a plain `--replan` there records a new base.
 
 ## 0.5.0
 

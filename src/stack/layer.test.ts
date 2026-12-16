@@ -151,6 +151,13 @@ test("refusalLine names each refused agent and the base", () => {
   );
 });
 
+test("refusalLine suggests --keep-base when given flags", () => {
+  assert.equal(
+    refusalLine([{ agent: "a", why: "changed since recorded" }], { base, repo: "r", flags: "--keep-base " }),
+    "sarhad: scopes differ from the plan recorded on base 1a2b3c4d5e6f: a (changed since recorded); undo or narrow those scope changes, then run 'sarhad start --keep-base r' again, or replace the plan with 'sarhad start --keep-base --replan r'",
+  );
+});
+
 test("refusalLine says a removed scope file differs from the plan, not that it widens", () => {
   const line = refusalLine([{ agent: "fill-03", why: "removed since recorded" }], { base: "1a2b3c4d5e6f", repo: "r" });
   assert.equal(
