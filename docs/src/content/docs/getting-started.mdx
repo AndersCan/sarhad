@@ -141,7 +141,7 @@ result: 1 CREEP, 0 new errors
 - `imports +a/-r` and `statements +a/-r` on `<top-level>`, and `body +1/-1`, count the lines added and removed in the parts that changed.
 - `CREEP` means an edit no scope allowed.
 
-`check` exits 1 on any CREEP or new compiler error. `suspect: a` names the one agent whose scope covers the file: a hint, since the report shows what changed, not who changed it. [The report](/sarhad/report/) explains each line of `check` output.
+`check` exits 1 on any CREEP, new compiler error, or a scope ERROR on a file the base does not hold yet. `suspect: a` names the one agent whose scope covers the file: a hint, since the report shows what changed, not who changed it. [The report](/sarhad/report/) explains each line of `check` output.
 
 ### Fix it
 
