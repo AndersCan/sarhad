@@ -29,6 +29,7 @@ import { split } from "./split/command.ts";
 import { styleText } from "node:util";
 import { colourLine } from "./colour/colour.ts";
 import { addedLine, addLayer, refusalLine } from "./stack/layer.ts";
+import { replanLines, replanOf } from "./stack/replan.ts";
 
 const PLUGINS: Plugin[] = [typescript];
 
@@ -211,24 +212,69 @@ interface LayerRecordOptions {
 /** The decided layer step: "added" carries the write that records it, so a caller can defer the write past later steps. */
 type LayerStep = { step: "refused" } | { step: "unchanged" } | { step: "added"; write: () => void };
 
+/** The decided `start --replan` step; "replaced" carries the write and the report lines, printed once the snapshots exist. */
+type ReplanStep = { step: "added"; write: () => void } | { step: "same" } | { step: "replaced"; write: () => void; lines: string[] };
+
+interface ReplanStepOptions {
+  repo: string;
+  base: string;
+  scopesFile: string;
+  changed: string[];
+  pending: Change[];
+}
+
 function isNever(value: never): never {
   throw new Error(`unexpected value: ${String(value)}`);
 }
 
-/** A base's recorded scope files; empty when there is no record or it is not JSON, which is not a plan. */
-function readRecord(scopesFile: string): Record<string, string> {
+/**
+ * A base's recorded scope files and replan count. No record, or one that is not JSON, reads as no plan and no count;
+ * a count that is not a non-negative integer reads as 1.
+ */
+function readRecord(scopesFile: string): { files: Record<string, string>; replans: number } {
+  if (!existsSync(scopesFile)) return { files: {}, replans: 0 };
+  let record: { files?: Record<string, string>; replans?: unknown } | undefined;
   try {
-    return (existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, "utf8")).files : {}) ?? {};
+    record = JSON.parse(readFileSync(scopesFile, "utf8")) ?? undefined;
+  } catch {
+    return { files: {}, replans: 0 };
+  }
+  const files = record?.files ?? {};
+  const replans = record?.replans;
+  if (replans === undefined) return { files, replans: 0 };
+  const isCount = typeof replans === "number" && Number.isInteger(replans) && replans >= 0;
+  return { files, replans: isCount ? replans : 1 };
+}
+
+interface WriteRecordOptions {
+  files: Record<string, string>;
+  replans: number;
+}
+
+/** Written to a temporary file and renamed, so an interrupted start never leaves a truncated record. */
+function writeRecord(scopesFile: string, options: WriteRecordOptions): void {
+  const temporary = `${scopesFile}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify({ version: 1, files: options.files, replans: options.replans }));
+  renameSync(temporary, scopesFile);
+}
+
+/** The scope files as they are now; unreadable ones count as none, so every recorded agent is refused or replaced. */
+function currentScopeFiles(repo: string): Record<string, string> {
+  try {
+    return rootScopeFiles(repo);
   } catch {
     return {};
   }
 }
 
-/** Written to a temporary file and renamed, so an interrupted start never leaves a truncated record. */
-function writeRecord(scopesFile: string, files: Record<string, string>): void {
-  const temporary = `${scopesFile}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify({ version: 1, files }));
-  renameSync(temporary, scopesFile);
+function sameFiles(left: Record<string, string>, right: Record<string, string>): boolean {
+  const leftNames = Object.keys(left).sort();
+  const rightNames = Object.keys(right).sort();
+  return leftNames.length === rightNames.length && leftNames.every((name, index) => name === rightNames[index] && left[name] === right[name]);
+}
+
+function unchangedLine(shortBase: string): string {
+  return `scopes unchanged since recorded on base ${shortBase}; nothing replaced`;
 }
 
 /**
@@ -238,14 +284,14 @@ function writeRecord(scopesFile: string, files: Record<string, string>): void {
 function addScopeLayers(options: LayerRecordOptions): LayerStep {
   const { repo, base, scopesFile, changed, pending } = options;
   const recorded = readRecord(scopesFile);
-  if (Object.keys(recorded).length === 0) return { step: "unchanged" };
+  if (Object.keys(recorded.files).length === 0) return { step: "unchanged" };
   let current: Record<string, string> = {};
   try {
     current = rootScopeFiles(repo);
   } catch {
     // Unreadable scope files count as removed, so every recorded agent is refused.
   }
-  const outcome = addLayer(recorded, { current, changed, pending });
+  const outcome = addLayer(recorded.files, { current, changed, pending });
   const shortBase = base.slice(0, 12);
   if (!outcome.ok) {
     console.error(refusalLine(outcome.refused, { base: shortBase, repo }));
@@ -254,10 +300,55 @@ function addScopeLayers(options: LayerRecordOptions): LayerStep {
   if (outcome.added.length === 0) return { step: "unchanged" };
   const { files, added } = outcome;
   function write(): void {
-    writeRecord(scopesFile, files);
+    writeRecord(scopesFile, { files, replans: recorded.replans });
     console.log(addedLine(added, { base: shortBase }));
   }
   return { step: "added", write };
+}
+
+/**
+ * The decided `start --replan` step for a base: scope files that are new layers are added, the same ones change nothing,
+ * and anything else replaces the record and counts as one more replan. A refused layer is replaced, not refused.
+ */
+function replanStep(options: ReplanStepOptions): ReplanStep {
+  const { repo, base, scopesFile, changed, pending } = options;
+  const recorded = readRecord(scopesFile);
+  const current = currentScopeFiles(repo);
+  if (Object.keys(recorded.files).length > 0) {
+    const outcome = addLayer(recorded.files, { current, changed, pending });
+    if (outcome.ok && outcome.added.length > 0) {
+      const { files, added } = outcome;
+      const shortBase = base.slice(0, 12);
+      return {
+        step: "added",
+        write: () => {
+          writeRecord(scopesFile, { files, replans: recorded.replans });
+          console.log(addedLine(added, { base: shortBase }));
+        },
+      };
+    }
+    if (sameFiles(recorded.files, current)) return { step: "same" };
+  }
+  const count = recorded.replans + 1;
+  const lines = replanLines(replanOf(recorded.files, { current, pending }), { base: base.slice(0, 12), count });
+  return { step: "replaced", lines, write: () => writeRecord(scopesFile, { files: current, replans: count }) };
+}
+
+interface ApplyReplanOptions {
+  shortBase: string;
+}
+
+/** Prints and writes the decided replan step; a replaced record prints its lines once written. */
+function applyReplan(step: ReplanStep, options: ApplyReplanOptions): void {
+  switch (step.step) {
+    case "added": step.write(); break;
+    case "same": console.log(unchangedLine(options.shortBase)); break;
+    case "replaced":
+      step.write();
+      for (const line of step.lines) console.log(line);
+      break;
+    default: isNever(step);
+  }
 }
 
 /** Records the scope files of a base that has no record yet; a record that exists is kept, its layers were added by addScopeLayers. */
@@ -270,8 +361,9 @@ function recordScopes(options: ScopeRecord): void {
     // start refused scope files that do not read before this; one that stopped reading since is an empty record, replaced by a later start.
   }
   // A record that parses as JSON is kept even when its scopes do not parse: a start after widening a malformed scope file must stay fail-closed.
-  if (Object.keys(readRecord(scopesFile)).length > 0) return;
-  writeRecord(scopesFile, current);
+  const existing = readRecord(scopesFile);
+  if (Object.keys(existing.files).length > 0) return;
+  writeRecord(scopesFile, { files: current, replans: existing.replans });
 }
 
 /** The scopes as written; `unreadable` when scope files exist but do not read or parse. */
@@ -284,7 +376,12 @@ function scopesAsWritten(repo: string): { scopes: Scope[] } | { unreadable: stri
   }
 }
 
-async function start(input: string): Promise<number> {
+interface StartOptions {
+  replan: boolean;
+}
+
+async function start(input: string, options: StartOptions): Promise<number> {
+  const { replan } = options;
   const repo = preflight(input);
   /**
    * A planning bug is cheapest to fix now: start prints the findings and still records the base. Scope files that do not
@@ -298,6 +395,10 @@ async function start(input: string): Promise<number> {
   }
   if (!outcome.ok) {
     console.error(`sarhad: scopes do not read: ${outcome.message}; fix .scopes, then run 'sarhad start ${repo}' again`);
+    return 2;
+  }
+  if (replan && Object.keys(currentScopeFiles(repo)).length === 0) {
+    console.error(`sarhad: --replan needs scope files in .scopes/; nothing replaced`);
     return 2;
   }
   printFindings(outcome.findings);
@@ -328,7 +429,12 @@ async function start(input: string): Promise<number> {
       const changedFiles = [...new Set(changes.flatMap((change) => change.oldFile === undefined ? [change.file] : [change.file, change.oldFile]))].sort();
       // Edits pending on the recorded base may add scope layers to its record; they never need a clean tree.
       const pending = (await diffChanges(changes)).filter((change) => change.type !== "cosmetic");
-      const layered = addScopeLayers({ repo, base: previous, scopesFile: join(baseCacheDir(state, previous), "scopes.json"), changed: changedFiles, pending });
+      const previousScopesFile = join(baseCacheDir(state, previous), "scopes.json");
+      if (replan) {
+        applyReplan(replanStep({ repo, base: previous, scopesFile: previousScopesFile, changed: changedFiles, pending }), { shortBase: previousShort });
+        return 0;
+      }
+      const layered = addScopeLayers({ repo, base: previous, scopesFile: previousScopesFile, changed: changedFiles, pending });
       switch (layered.step) {
         case "refused": return 2;
         case "added":
@@ -371,7 +477,9 @@ async function start(input: string): Promise<number> {
   }
   // A base already recorded (same sha, or an earlier start of it) takes new scope files as layers; a refusal writes nothing.
   /** The layers are written only once the snapshots exist, so a failed start keeps the record it had. */
-  const layers = addScopeLayers({ repo, base, scopesFile: join(baseCacheDir(state, base), "scopes.json"), changed: [], pending: [] });
+  const recordFile = join(baseCacheDir(state, base), "scopes.json");
+  const replanned = replan && Object.keys(readRecord(recordFile).files).length > 0 ? replanStep({ repo, base, scopesFile: recordFile, changed: [], pending: [] }) : undefined;
+  const layers: LayerStep = replanned === undefined ? addScopeLayers({ repo, base, scopesFile: recordFile, changed: [], pending: [] }) : { step: "unchanged" };
   switch (layers.step) {
     case "refused": return 2;
     case "added":
@@ -402,6 +510,7 @@ async function start(input: string): Promise<number> {
     case "unchanged": break;
     default: isNever(layers);
   }
+  if (replanned !== undefined) applyReplan(replanned, { shortBase: base.slice(0, 12) });
   // The base moves only once every snapshot and the scopes exist: a failed start keeps the previous base.
   writeFileSync(baseFile, base + "\n");
   const short = base.slice(0, 12);
@@ -527,7 +636,13 @@ async function rebase(cmd: Rebase): Promise<number> {
   writeFileSync(join(cacheDir, "project.json"), JSON.stringify(movedProject));
   // The first record wins over any start run at the new base, so moving the base never widens a scope.
   const ontoScopes = join(cacheDir, "scopes.json");
-  if (!existsSync(ontoScopes)) copyFileSync(recordedScopes, ontoScopes);
+  const ontoRecord = existsSync(ontoScopes) ? readRecord(ontoScopes) : undefined;
+  // An onto record with no files is not a plan: it takes the base's record whole.
+  if (ontoRecord === undefined || Object.keys(ontoRecord.files).length === 0) copyFileSync(recordedScopes, ontoScopes);
+  else {
+    const replans = Math.max(ontoRecord.replans, readRecord(recordedScopes).replans);
+    if (replans !== ontoRecord.replans) writeRecord(ontoScopes, { files: ontoRecord.files, replans });
+  }
   writeFileSync(baseFile, onto + "\n");
   const brought = git(repo, ["rev-list", "--count", `${base}..${onto}`]);
   console.log(`base moved ${baseShort} -> ${ontoShort} (${brought} commits brought in), scopes kept from ${baseShort}; run 'sarhad check ${repo}'`);
@@ -672,6 +787,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const baseShort = base.slice(0, 12);
   if (!existsSync(scopesFile)) throw new Error(`no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again`);
   const recorded: { files: Record<string, string> } = JSON.parse(readFileSync(scopesFile, "utf8"));
+  const { replans } = readRecord(scopesFile);
   const parsed = parseScopes(recorded.files);
   if (!parsed.ok) {
     // The base's record is kept on re-runs at the same HEAD, so only a new commit clears it.
@@ -786,7 +902,11 @@ async function check(input: string, asJson: boolean): Promise<number> {
   }
   for (const e of errors.filter((e) => !inAnyScope(e.file, scopes))) warns.push(`new ${e.plugin} error outside every scope: ${e.file}:${e.line} ${e.code}`);
   // One line emitting the same diagnostic many times is one warning.
-  const warnings = countRepeats(warns);
+  const replanTimes = replans === 1 ? "once" : `${replans} times`;
+  const replanWarnings = replans > 0
+    ? [`scopes of base ${shortBase} were replaced by 'sarhad start --replan' ${replanTimes}; changes are judged by the last plan`]
+    : [];
+  const warnings = [...replanWarnings, ...countRepeats(warns)];
   const cosmetic = changes.filter((c) => c.type === "cosmetic").map((c) => `${c.file}::${c.path}`);
   const creep = rows.filter((r) => r.creep).length;
   // Two scopes on one file planned at the base are an ERROR, as `scopes` reports; overlap on files the base holds stays a scopes-only finding.
@@ -796,7 +916,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const exit = creep || errors.length || planned.length ? 1 : 0;
 
   if (asJson) {
-    console.log(JSON.stringify({ base, changes: reported, cosmetic, apiChanges, newErrors: errors, scopeErrors: planned, warnings,
+    console.log(JSON.stringify({ base, replans, changes: reported, cosmetic, apiChanges, newErrors: errors, scopeErrors: planned, warnings,
       timings: Object.fromEntries(nowSnaps.map((s) => [s.plugin, s.ms])), exit }, null, 2));
     return exit;
   }
@@ -866,7 +986,7 @@ async function splitCommand(cmd: Extract<Command, { kind: "split" }>): Promise<n
 function run(cmd: Command): Promise<number> {
   if (cmd.kind === "help") { process.stdout.write(HELP); return Promise.resolve(0); }
   if (cmd.kind === "version") { console.log(`sarhad ${version()}`); return Promise.resolve(0); }
-  if (cmd.kind === "start") return start(cmd.repo);
+  if (cmd.kind === "start") return start(cmd.repo, { replan: cmd.replan });
   if (cmd.kind === "rebase") return rebase(cmd);
   if (cmd.kind === "scopes") return Promise.resolve(scopesCommand(cmd));
   if (cmd.kind === "split") return splitCommand(cmd);

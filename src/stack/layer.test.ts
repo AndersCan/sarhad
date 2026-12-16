@@ -143,11 +143,11 @@ test("refusalLine names each refused agent and the base", () => {
       ],
       { base, repo: "/home/you/shop" },
     ),
-    "sarhad: scopes would widen base 1a2b3c4d5e6f: a (changed since recorded); b (matches changed file src/b.ts); undo or narrow those scope files, then run 'sarhad start /home/you/shop' again",
+    "sarhad: scopes would widen base 1a2b3c4d5e6f: a (changed since recorded); b (matches changed file src/b.ts); undo or narrow those scope files, then run 'sarhad start /home/you/shop' again, or replace the plan with 'sarhad start --replan /home/you/shop'",
   );
   assert.equal(
     refusalLine([{ agent: "c.d", why: "parent c has no scope file" }], { base, repo: "/r" }),
-    "sarhad: scopes would widen base 1a2b3c4d5e6f: c.d (parent c has no scope file); undo or narrow those scope files, then run 'sarhad start /r' again",
+    "sarhad: scopes would widen base 1a2b3c4d5e6f: c.d (parent c has no scope file); undo or narrow those scope files, then run 'sarhad start /r' again, or replace the plan with 'sarhad start --replan /r'",
   );
 });
 

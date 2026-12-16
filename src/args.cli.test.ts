@@ -1,4 +1,4 @@
-import { parseArgs, USAGE } from "./args.ts";
+import { HELP, parseArgs, USAGE } from "./args.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -30,8 +30,8 @@ test("parseArgs: usage errors name the problem and the usage line", () => {
 });
 
 test("parseArgs: valid commands", () => {
-  assert.deepEqual(parseArgs(["start"]), { ok: true, cmd: { kind: "start", repo: "." } });
-  assert.deepEqual(parseArgs(["start", "r"]), { ok: true, cmd: { kind: "start", repo: "r" } });
+  assert.deepEqual(parseArgs(["start"]), { ok: true, cmd: { kind: "start", repo: ".", replan: false } });
+  assert.deepEqual(parseArgs(["start", "r"]), { ok: true, cmd: { kind: "start", repo: "r", replan: false } });
   assert.deepEqual(parseArgs(["check"]), { ok: true, cmd: { kind: "check", repo: ".", json: false } });
   assert.deepEqual(parseArgs(["check", "r", "--json"]), { ok: true, cmd: { kind: "check", repo: "r", json: true } });
   assert.deepEqual(parseArgs(["check", "--json", "r"]), { ok: true, cmd: { kind: "check", repo: "r", json: true } });
@@ -74,4 +74,19 @@ test("parseArgs: split callers refuses a missing or malformed --symbol, and othe
     refusal('--symbol must be <file>::<name>, not "src/git.ts"'),
     refusal("--symbol is for split callers, not implement"),
   ]);
+});
+
+test("parseArgs: start takes --replan, and only start does", () => {
+  assert.deepEqual(parseArgs(["start", "--replan"]), { ok: true, cmd: { kind: "start", repo: ".", replan: true } });
+  assert.deepEqual(parseArgs(["start", ".", "--replan"]), { ok: true, cmd: { kind: "start", repo: ".", replan: true } });
+  assert.deepEqual(parseArgs(["start", "--replan", "."]), { ok: true, cmd: { kind: "start", repo: ".", replan: true } });
+  assert.deepEqual(parseArgs(["start"]), { ok: true, cmd: { kind: "start", repo: ".", replan: false } });
+  assert.deepEqual(parseArgs(["check", "--replan"]), usageError('unknown option "--replan" for check', { usage: USAGE.check }));
+  assert.deepEqual(parseArgs(["scopes", "--replan"]), usageError('unknown option "--replan" for scopes', { usage: USAGE.scopes }));
+  assert.deepEqual(parseArgs(["rebase", "x", "--replan"]), usageError('unknown option "--replan" for rebase', { usage: USAGE.rebase }));
+  assert.deepEqual(parseArgs(["split", "review", "--max-tokens", "9", "--replan"]), usageError('unknown option "--replan" for split', { usage: USAGE.split }));
+});
+
+test("help mentions --replan", () => {
+  assert.ok(HELP.includes("--replan"), HELP);
 });

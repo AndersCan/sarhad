@@ -6,7 +6,7 @@ import type { SplitCommand } from "./split/command.ts";
 export type Command =
   | { kind: "help" }
   | { kind: "version" }
-  | { kind: "start"; repo: string }
+  | { kind: "start"; repo: string; replan: boolean }
   | { kind: "rebase"; onto: string; repo: string }
   | { kind: "check"; repo: string; json: boolean }
   | { kind: "scopes"; repo: string; json: boolean }
@@ -15,8 +15,8 @@ export type UsageError = { message: string; usage: string };
 export type Parsed = { ok: true; cmd: Command } | { ok: false; error: UsageError };
 
 export const USAGE = {
-  general: "usage: sarhad start [<repo>] | sarhad check [<repo>] [--json] | sarhad rebase <onto> [<repo>] | sarhad scopes [<repo>] [--json] | sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n>",
-  start: "usage: sarhad start [<repo>]",
+  general: "usage: sarhad start [<repo>] [--replan] | sarhad check [<repo>] [--json] | sarhad rebase <onto> [<repo>] | sarhad scopes [<repo>] [--json] | sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n>",
+  start: "usage: sarhad start [<repo>] [--replan]",
   check: "usage: sarhad check [<repo>] [--json]",
   rebase: "usage: sarhad rebase <onto> [<repo>]",
   scopes: "usage: sarhad scopes [<repo>] [--json]",
@@ -39,7 +39,11 @@ commands:
   start    record the base commit and check it once; run before the agents
            work (prints the scopes findings too, without failing). Run
            again on the same base, it adds new scope files that widen no
-           recorded scope, even with edits pending, and exits 2 otherwise
+           recorded scope, even with edits pending, and exits 2 otherwise;
+           --replan discards the base's recorded scopes and records the
+           scope files as they are now, printing the agents dropped, added
+           and changed and every pending change whose claim changes; check
+           then warns
   check    report what changed since the base; run after each batch of edits
   rebase   after the agents' commits were rebased onto <onto> (a commit
            that holds the base), move the base there, keeping the scopes
@@ -58,6 +62,7 @@ commands:
 
 options:
   --json       check, scopes and split: print the report as JSON on stdout
+  --replan     start: replace the base's recorded scopes (see start)
   --max-tokens <n>  split: the budget of one chunk, instructions included
   --base <rev>      split review: review what HEAD added since its merge base
                     with <rev> (default: uncommitted changes, against HEAD)
@@ -90,12 +95,12 @@ const SPLIT_MODES = ["review", "conflict", "implement", "callers"] as const;
 const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out", "symbol"];
 
 type Values = ReturnType<typeof nodeParseArgs>["values"];
-type Flags = { json: boolean; positionals: string[]; values: Values };
+type Flags = { json: boolean; replan: boolean; positionals: string[]; values: Values };
 type Raw = { ok: true; parsed: ReturnType<typeof nodeParseArgs> } | { ok: false; message: string };
 type Broken = { word: string | undefined; unknownOption: string | undefined; message: string };
 
 const NODE_OPTIONS = {
-  json: { type: "boolean" }, "max-tokens": { type: "string" }, base: { type: "string" },
+  json: { type: "boolean" }, replan: { type: "boolean" }, "max-tokens": { type: "string" }, base: { type: "string" },
   tiers: { type: "string" }, path: { type: "string", multiple: true }, out: { type: "string" }, symbol: { type: "string" },
 } as const;
 
@@ -159,6 +164,7 @@ function commandOf(flags: Flags): Parsed {
   const [name, ...rest] = flags.positionals;
   if (name === undefined) return { ok: false, error: { message: "no command given", usage: USAGE.general } };
   if (!COMMANDS.includes(name)) return { ok: false, error: { message: `unknown command "${name}"`, usage: USAGE.general } };
+  if (name !== "start" && flags.replan) return { ok: false, error: { message: `unknown option "--replan" for ${name}`, usage: usageOf(name) } };
   if (name === "split") return splitOf({ ...flags, positionals: rest });
   const splitOption = SPLIT_OPTIONS.find((option) => flags.values[option] !== undefined);
   if (splitOption !== undefined) return { ok: false, error: { message: `unknown option "--${splitOption}" for ${name}`, usage: usageOf(name) } };
@@ -167,7 +173,7 @@ function commandOf(flags: Flags): Parsed {
   if (isStart && flags.json) return { ok: false, error: { message: `unknown option "--json" for start`, usage: USAGE.start } };
   if (rest.length > 1) return { ok: false, error: { message: `${name} takes one <repo>; extra argument "${rest[1]}"`, usage: usageOf(name) } };
   const repo = rest[0] ?? ".";
-  if (isStart) return { ok: true, cmd: { kind: "start", repo } };
+  if (isStart) return { ok: true, cmd: { kind: "start", repo, replan: flags.replan } };
   return { ok: true, cmd: { kind: name === "scopes" ? "scopes" : "check", repo, json: flags.json } };
 }
 
@@ -236,5 +242,5 @@ export function parseArgs(argv: string[]): Parsed {
     const message = dashValueMessageOf(raw.message, { argv }) ?? raw.message.split("\n")[0];
     return brokenArgs({ word, unknownOption: unknownOptionOf(raw.message), message });
   }
-  return commandOf({ json: raw.parsed.values.json === true, positionals: raw.parsed.positionals, values: raw.parsed.values });
+  return commandOf({ json: raw.parsed.values.json === true, replan: raw.parsed.values.replan === true, positionals: raw.parsed.positionals, values: raw.parsed.values });
 }
