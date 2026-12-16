@@ -110,10 +110,10 @@ const OPTION_ENTRIES: { topics: HelpTopic[]; text: string }[] = [
                     such as skeleton-notimplemented); the rest of their
                     files is context; repeat for more
 ` },
-  { topics: SPLIT_TOPICS, text: `  --out <dir>       split: write chunk-NN.md per chunk (implement and
-                    callers: and chunk-NN.yaml, a scope to copy into
-                    .scopes/), first removing the chunk files a run before
-                    left there
+  { topics: SPLIT_TOPICS, text: `  --out <dir>       split: write <prefix>-NN.md per chunk (implement, callers
+                    and conflict: and <prefix>-NN.yaml, a scope to copy into
+                    .scopes/), first removing the files of that prefix a run
+                    before left there
 ` },
   { topics: SPLIT_TOPICS, text: `  --name <prefix>   split --out: name the chunk files <prefix>-NN (default
                     chunk), so chunk sets from several splits can sit in one
@@ -139,8 +139,8 @@ Default: the current directory. Scopes are read from the root .scopes/*.yaml.
 const GENERAL_TAIL = `
 ${REPO_NOTE}
 exit status:
-  0  done, or check found no CREEP and no new compiler errors, or scopes
-     found no ERROR
+  0  done, or check found no CREEP, no new compiler errors and no scope
+     ERROR on a file the base does not hold yet, or scopes found no ERROR
   1  check found CREEP, new compiler errors or a scope ERROR on a file
      the base does not hold yet, or scopes found an ERROR
   2  usage error, or the command could not run
@@ -252,7 +252,7 @@ function splitTopicOf(argv: string[]): HelpTopic {
 function helpTopicOf(argv: string[]): HelpTopic | undefined {
   const index = commandIndexOf(argv);
   const word = index < 0 ? undefined : argv[index];
-  const topic = ALL_TOPICS.find((known) => known === word);
+  const topic = ALL_TOPICS.find((known) => known === word && !known.includes(" "));
   if (topic === "split") return splitTopicOf(argv.slice(index + 1));
   return topic;
 }
