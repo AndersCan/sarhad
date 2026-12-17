@@ -1,5 +1,5 @@
 // A child agent's scopes must stay inside its parent's: a child can only be granted what the parent's scopes cover.
-import { addGranted, addPrefixes } from "./add.ts";
+import { addGranted, addNamesOf, addPrefixes, type AddRule } from "./add.ts";
 import type { Finding } from "../overlap.ts";
 import { grantsSomething, type Scope } from "../scopes.ts";
 type Rule = Scope["rule"];
@@ -97,7 +97,30 @@ function ownsAddPrefixes(child: Scope, options: OwnsAddPrefixesOptions): boolean
     });
     if (rival) return false;
   }
+  for (const name of addNamesOf(child.rule)) {
+    const ownerRank = nameRank(parent.rule, { name });
+    const rival = scopes.some((scope) => {
+      if (scope.agent === parent.agent) return false;
+      if (isAncestorAgent(scope.agent, { of: parent.agent })) return false;
+      if (isAncestorAgent(parent.agent, { of: scope.agent })) return false;
+      if (!scope.re.test(child.glob) && !child.re.test(scope.glob)) return false;
+      return nameRank(scope.rule, { name }) > ownerRank;
+    });
+    if (rival) return false;
+  }
   return true;
+}
+
+interface NameRankOptions {
+  name: string;
+}
+
+/** How strongly a rule claims `name` as a new name, ranked as scopes.ts ranks it; -1 when the rule may add no such name. */
+function nameRank(rule: AddRule, options: NameRankOptions): number {
+  let rank = -1;
+  for (const prefix of addPrefixes(rule)) if (options.name.startsWith(prefix)) rank = Math.max(rank, prefix.length);
+  if (addNamesOf(rule).includes(options.name)) rank = Math.max(rank, options.name.length + 1);
+  return rank;
 }
 
 /**

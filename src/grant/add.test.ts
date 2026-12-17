@@ -14,7 +14,7 @@ test("a non-string item in a list is reported as a shape error, even after a bad
 test("an empty string add is rejected as a pattern", () => {
   assert.deepEqual(parseAdd("", options), {
     ok: false,
-    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "" must be a name start followed by one * (such as "total*")',
+    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "" must be a name or a name start followed by one * (such as "total" or "total*")',
   });
 });
 

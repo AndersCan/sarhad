@@ -1,12 +1,12 @@
 // .scopes/<agent>.yaml:  <glob>: any | append | { edit: [names], add: bool | name patterns }
-import { addPrefixes, parseAdd } from "./grant/add.ts";
+import { addNamesOf, addPrefixes, parseAdd } from "./grant/add.ts";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { isAlias, isMap, isScalar, parse, parseDocument } from "yaml";
 import type { Change } from "./diff.ts";
 
-/** `addPrefixes`: from `add: ["total*"]`, the starts of the new names the rule may add; absent when `add` is a boolean. */
-type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean; addPrefixes?: string[] };
+/** `addPrefixes`: from `add: ["total*"]`, the starts of the new names the rule may add; `addNames`: from `add: ["total"]`, exact new names. Both absent when `add` is a boolean. */
+type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean; addPrefixes?: string[]; addNames?: string[] };
 export type Scope = { agent: string; glob: string; re: RegExp; rule: Rule };
 
 type GlobOptions = { glob: string; fileName: string };
@@ -135,8 +135,9 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       const add = parseAdd(addValueOf(value), { glob, fileName });
       if (!add.ok) return add;
       const prefixes = add.addPrefixes ? { addPrefixes: add.addPrefixes } : {};
+      const names = add.addNames ? { addNames: add.addNames } : {};
       scopes.push({ agent, glob, re: compiled.re,
-        rule: { edit, add: add.add, any: value === "any", append: value === "append", ...prefixes } });
+        rule: { edit, add: add.add, any: value === "any", append: value === "append", ...prefixes, ...names } });
     }
   }
   return { ok: true, scopes };
@@ -153,10 +154,14 @@ interface RankOptions {
   name: string;
 }
 
-/** The length of the longest add start of `rule` that `name` begins with; -1 when the rule may add no such name. */
+/**
+ * How strongly `rule` claims `name` as a new name: an exact add name ranks above every start of the same name, so
+ * the longest start is the reference length; -1 when the rule may add no such name.
+ */
 function addRank(rule: Rule, options: RankOptions): number {
   let rank = -1;
   for (const prefix of addPrefixes(rule)) if (options.name.startsWith(prefix)) rank = Math.max(rank, prefix.length);
+  if (addNamesOf(rule).includes(options.name)) rank = Math.max(rank, options.name.length + 1);
   return rank;
 }
 
@@ -305,7 +310,7 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
     // A new name in a created file still goes by the longest add pattern, so `add: true` does not share it with a pattern's owner.
     for (const a of allows(c.file, {
       test: (r) => (!newTop && created(r)) || (newTop && addsNewName(r, { file: c.file, name: c.top, scopes })) || (!newTop && names.every((n) => r.edit.includes(n))),
-      whyNot: (s): Refusal => newTop && s.rule.addPrefixes
+      whyNot: (s): Refusal => newTop && (s.rule.addPrefixes || s.rule.addNames)
         ? { kind: "add", agent: s.agent, name: c.top, text: `${c.top} matches none of ${s.agent}'s add patterns` }
         : notListed(c.top)(s),
     })) agents.add(a);
@@ -317,5 +322,5 @@ export const inAnyScope = (file: string, scopes: Scope[]) => scopes.some((s) => 
 
 /** Whether a scope grants any right; a glob with no value, `{}` or `{edit: []}` matches files but grants nothing. */
 export function grantsSomething(scope: Scope) {
-  return scope.rule.any || scope.rule.append || scope.rule.add || scope.rule.edit.length > 0 || (scope.rule.addPrefixes?.length ?? 0) > 0;
+  return scope.rule.any || scope.rule.append || scope.rule.add || scope.rule.edit.length > 0 || (scope.rule.addPrefixes?.length ?? 0) > 0 || (scope.rule.addNames?.length ?? 0) > 0;
 }

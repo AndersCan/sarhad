@@ -206,7 +206,7 @@ export const INTRO: Record<SplitMode, string> = {
 };
 
 /** Told to a chunk whose scope limits the names it may add. */
-export const ADD_PATTERNS = "A new top-level name you add to a file must start as one of its add patterns does (total* allows totalOf).";
+export const ADD_PATTERNS = "A new top-level name you add to a file must start as one of its add patterns does (total* allows totalOf), or be one of its exact add names (total allows only total).";
 
 function hasAddPatterns(scope: Record<string, ScopeRule>): boolean {
   return Object.values(scope).some((rule) => typeof rule === "object" && Array.isArray(rule.add));

@@ -35,7 +35,7 @@ Files sarhad does not parse, such as `.md` and `.json`, are one `<file>` entity.
 
 ### Add patterns
 
-`add` also takes name patterns: a name start followed by one `*`, alone or in a list.
+`add` also takes name patterns: a name start followed by one `*`, alone or in a list. An exact name, with no `*`, `?` or whitespace, adds exactly that top-level name and no longer one: `add: ["stageAll"]` may add `stageAll` but not `stageAllX`. An exact name outranks a pattern for the same name, so `add: [total]` beats another agent's `total*` for `total`.
 
 ```yaml
 src/cart.ts:
@@ -43,7 +43,7 @@ src/cart.ts:
   add: ["total*"]       # may add new names that start with total, such as totalOf
 ```
 
-Matching is case-sensitive. A new top-level name belongs to the scope whose pattern is its longest start, counting `add: true` and `append` as the empty start. If `chunk-01` holds `total*` and `chunk-02` holds `totalTax*`, a new `totalTaxRate` is `chunk-02`'s and a new `totalOf` is `chunk-01`'s. A new name that no pattern starts, where no scope on the file has `add: true` or `append`, is CREEP. A pattern with `?`, whitespace or a `*` anywhere but at the end is refused, and so is an `add` value that is not `true`, `false` or patterns.
+Matching is case-sensitive. A new top-level name belongs to the scope whose pattern is its longest start, counting `add: true` and `append` as the empty start. If `chunk-01` holds `total*` and `chunk-02` holds `totalTax*`, a new `totalTaxRate` is `chunk-02`'s and a new `totalOf` is `chunk-01`'s. A new name that no pattern starts, where no scope on the file has `add: true` or `append`, is CREEP. An add item that is neither an exact name nor a name start followed by one `*` is refused, such as `a b`, `a*b` or `*`, and so is an `add` value that is not `true`, `false` or patterns.
 
 A child's pattern needs a parent glob with `add: true`, `append`, or a pattern the child's pattern starts with.
 

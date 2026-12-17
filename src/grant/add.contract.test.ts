@@ -18,10 +18,7 @@ test("an add of true reads as add true", () => {
 
 test("a string add is read as a list holding that one string", () => {
   assert.deepEqual(parseAdd("total*", options), { ok: true, add: false, addPrefixes: ["total"] });
-  assert.deepEqual(parseAdd("total", options), {
-    ok: false,
-    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "total" must be a name start followed by one * (such as "total*")',
-  });
+  assert.deepEqual(parseAdd("total", options), { ok: true, add: false, addNames: ["total"] });
 });
 
 test("a list of name patterns reads each without its star, in order", () => {
@@ -51,49 +48,46 @@ test("an empty list reads as add false with no addPrefixes key", () => {
 test("a pattern with no name character before its star is rejected", () => {
   assert.deepEqual(parseAdd(["*"], options), {
     ok: false,
-    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "*" must be a name start followed by one * (such as "total*")',
+    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "*" must be a name or a name start followed by one * (such as "total" or "total*")',
   });
 });
 
 test("an empty pattern is rejected", () => {
   assert.deepEqual(parseAdd([""], options), {
     ok: false,
-    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "" must be a name start followed by one * (such as "total*")',
+    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "" must be a name or a name start followed by one * (such as "total" or "total*")',
   });
 });
 
 test("a pattern containing a question mark is rejected", () => {
   assert.deepEqual(parseAdd(["no?*"], options), {
     ok: false,
-    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "no?*" must be a name start followed by one * (such as "total*")',
+    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "no?*" must be a name or a name start followed by one * (such as "total" or "total*")',
   });
 });
 
 test("a pattern containing whitespace is rejected", () => {
   assert.deepEqual(parseAdd(["bad name*"], options), {
     ok: false,
-    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "bad name*" must be a name start followed by one * (such as "total*")',
+    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "bad name*" must be a name or a name start followed by one * (such as "total" or "total*")',
   });
 });
 
 test("a pattern with a star that is not its last character is rejected", () => {
   assert.deepEqual(parseAdd(["tot*al"], options), {
     ok: false,
-    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "tot*al" must be a name start followed by one * (such as "total*")',
+    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "tot*al" must be a name or a name start followed by one * (such as "total" or "total*")',
   });
 });
 
-test("a pattern without a star as its last character is rejected", () => {
-  assert.deepEqual(parseAdd(["total"], options), {
-    ok: false,
-    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "total" must be a name start followed by one * (such as "total*")',
-  });
+test("a name without a star is an exact name, not a refusal", () => {
+  assert.deepEqual(parseAdd(["total"], options), { ok: true, add: false, addNames: ["total"] });
 });
 
 test("the first invalid pattern in the list is the one reported", () => {
   assert.deepEqual(parseAdd(["total*", "no?*", "bad name*"], options), {
     ok: false,
-    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "no?*" must be a name start followed by one * (such as "total*")',
+    message: 'scope "src/a.ts" in .scopes/a.yaml: add pattern "no?*" must be a name or a name start followed by one * (such as "total" or "total*")',
   });
 });
 
