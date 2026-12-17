@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.9.0
+
+- `check`'s `<name> sig changed; mentioned outside every scope in ...` warning now lists
+  each file with the lines that name the symbol, import lines included:
+  `src/a.ts:1,3,17` (was `src/a.ts`). A script that reads the file list from this
+  warning needs to drop the `:<lines>` part.
+
 ## 0.8.0 (also covers 0.6.0 and 0.7.0)
 
 - `check` no longer lets every scope on a file change its `<top-level>` code. Import and
