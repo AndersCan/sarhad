@@ -6,6 +6,8 @@ export interface AddRule {
   append: boolean;
   /** From `add: ["<prefix>*", ...]`: each prefix, without its `*`. */
   addPrefixes?: string[];
+  /** From `add: ["<name>", ...]`: each exact top-level name, repeats dropped. */
+  addNames?: string[];
 }
 
 export interface AddOptions {
@@ -13,9 +15,12 @@ export interface AddOptions {
   fileName: string;
 }
 
-export type ParsedAdd = { ok: true; add: boolean; addPrefixes?: string[] } | { ok: false; message: string };
+export type ParsedAdd =
+  | { ok: true; add: boolean; addPrefixes?: string[]; addNames?: string[] }
+  | { ok: false; message: string };
 
 const NAME_PATTERN = /^[^*?\s]+\*$/;
+const EXACT_NAME_PATTERN = /^(?!.*::)[^*?\s<>]+$/;
 
 /**
  * Reads the `add` value of one scope rule as YAML parsed it. Failures come back as `ok: false` with a message naming
@@ -46,14 +51,23 @@ export function addPrefixes(rule: AddRule): string[] {
   return prefixes;
 }
 
+/**
+ * The exact top-level names a rule may add, in order with repeats dropped. Callers test a name with `===`
+ * against this list, and it stays apart from `addPrefixes` so an exact name never matches a longer name.
+ */
+export function addNamesOf(rule: AddRule): string[] {
+  return [...new Set(rule.addNames ?? [])];
+}
+
 export interface GrantOptions {
   parent: AddRule;
 }
 
 /**
  * Whether one parent rule grants all of a child rule's add rights: the child's `add` and `append` need the matching
- * parent right, and each of the child's `addPrefixes` must start with a name start the parent's `addPrefixes`
- * covers. A child with no add right is always granted.
+ * parent right, each of the child's `addPrefixes` must start with a name start the parent's `addPrefixes` covers, and
+ * each of the child's `addNames` must be a name the parent lists exactly or starts with one of its name starts.
+ * A child with no add right is always granted.
  */
 export function addGranted(child: AddRule, options: GrantOptions): boolean {
   const parent = options.parent;
@@ -64,6 +78,11 @@ export function addGranted(child: AddRule, options: GrantOptions): boolean {
   for (const name of child.addPrefixes ?? []) {
     if (!parentPrefixes.some((prefix) => name.startsWith(prefix))) return false;
   }
+  const parentNames = addNamesOf(parent);
+  for (const name of addNamesOf(child)) {
+    if (parentNames.includes(name)) continue;
+    if (!parentPrefixes.some((prefix) => name.startsWith(prefix))) return false;
+  }
   return true;
 }
 
@@ -71,21 +90,34 @@ function isString(item: unknown): item is string {
   return typeof item === "string";
 }
 
+/**
+ * Splits the items of one `add` list into name starts (`"<start>*"`) and exact names (no `*`, `?` or whitespace).
+ * Any other item fails with a message naming it. Empty lists carry no key for either kind.
+ */
 function parsePatterns(items: string[], options: AddOptions): ParsedAdd {
   const prefixes: string[] = [];
+  const names: string[] = [];
   for (const item of items) {
-    if (!NAME_PATTERN.test(item)) return patternError(item, options);
-    const prefix = item.slice(0, -1);
-    if (!prefixes.includes(prefix)) prefixes.push(prefix);
+    if (NAME_PATTERN.test(item)) {
+      const prefix = item.slice(0, -1);
+      if (!prefixes.includes(prefix)) prefixes.push(prefix);
+    } else if (EXACT_NAME_PATTERN.test(item)) {
+      if (!names.includes(item)) names.push(item);
+    } else {
+      return patternError(item, options);
+    }
   }
-  if (prefixes.length === 0) return { ok: true, add: false };
-  return { ok: true, add: false, addPrefixes: prefixes };
+  const parsed: ParsedAdd = { ok: true, add: false };
+  if (prefixes.length > 0) parsed.addPrefixes = prefixes;
+  if (names.length > 0) parsed.addNames = names;
+  return parsed;
 }
 
+/** The refusal for an `add` item that is neither an exact name nor a name start followed by one `*`. */
 function patternError(item: string, options: AddOptions): ParsedAdd {
   return {
     ok: false,
-    message: `scope "${options.glob}" in .scopes/${options.fileName}: add pattern "${item}" must be a name start followed by one * (such as "total*")`,
+    message: `scope "${options.glob}" in .scopes/${options.fileName}: add pattern "${item}" must be a name or a name start followed by one * (such as "total" or "total*")`,
   };
 }
 

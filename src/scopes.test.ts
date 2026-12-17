@@ -103,6 +103,6 @@ test("add patterns: a new name no pattern starts is CREEP, saying it matches non
 });
 
 test("add patterns: an add value that is neither a boolean nor patterns is refused", () => {
-  const parsed = parseScopes({ "b.yaml": "src/cart.ts: {add: total}\n" });
-  assert.deepEqual(parsed, { ok: false, message: 'scope "src/cart.ts" in .scopes/b.yaml: add pattern "total" must be a name start followed by one * (such as "total*")' });
+  const parsed = parseScopes({ "b.yaml": "src/cart.ts: {add: \"a b\"}\n" });
+  assert.deepEqual(parsed, { ok: false, message: 'scope "src/cart.ts" in .scopes/b.yaml: add pattern "a b" must be a name or a name start followed by one * (such as "total" or "total*")' });
 });

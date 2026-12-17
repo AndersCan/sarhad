@@ -1,5 +1,5 @@
 // Static scope check, before any agent runs: two agents who may change the same thing is a planning bug.
-import { addPrefixes } from "./grant/add.ts";
+import { addNamesOf, addPrefixes } from "./grant/add.ts";
 import type { Scope } from "./scopes.ts";
 import { isAncestorAgent } from "./nest/names.ts";
 
@@ -10,6 +10,8 @@ interface Allowed {
   any: boolean;
   /** Starts of the new names it may add here: `""` for `add: true` or `append`, else each add pattern's prefix. */
   adds: Set<string>;
+  /** Exact new names it may add here, from `add: ["<name>"]`. */
+  names: Set<string>;
   edit: Set<string>;
 }
 
@@ -24,9 +26,10 @@ function allowedOn(file: string, options: Pick<ScopeCheck, "scopes">): Allowed[]
   const byAgent = new Map<string, Allowed>();
   for (const scope of scopes) {
     if (!scope.re.test(file)) continue;
-    const allowed = byAgent.get(scope.agent) ?? { agent: scope.agent, any: false, adds: new Set<string>(), edit: new Set<string>() };
+    const allowed = byAgent.get(scope.agent) ?? { agent: scope.agent, any: false, adds: new Set<string>(), names: new Set<string>(), edit: new Set<string>() };
     allowed.any ||= scope.rule.any;
     for (const prefix of addPrefixes(scope.rule)) allowed.adds.add(prefix);
+    for (const name of addNamesOf(scope.rule)) allowed.names.add(name);
     for (const name of scope.rule.edit) allowed.edit.add(name);
     byAgent.set(scope.agent, allowed);
   }
@@ -36,6 +39,15 @@ function allowedOn(file: string, options: Pick<ScopeCheck, "scopes">): Allowed[]
 interface Pair {
   first: Allowed;
   second: Allowed;
+}
+
+/**
+ * Whether two agents may both add one new name: they list the same exact name, or they share an add start. An exact
+ * name outranks every prefix, so an exact name that another agent's prefix starts never collides with it.
+ */
+function sharesNewName(first: Allowed, second: Allowed): boolean {
+  for (const name of first.names) if (second.names.has(name)) return true;
+  return [...first.adds].some((prefix) => second.adds.has(prefix));
 }
 
 function pairFinding(file: string, pair: Pair): Finding | undefined {
@@ -49,8 +61,8 @@ function pairFinding(file: string, pair: Pair): Finding | undefined {
   for (const name of first.edit) if (second.edit.has(name)) shared.push(name);
   const names = shared.join(", ");
   if (shared.length > 0) return { level: "ERROR", file, agents, message: `${first.agent} and ${second.agent} both edit ${names}` };
-  // A new name belongs to the longest add pattern it starts with, so only an equal start can give two agents one name.
-  if ([...first.adds].some((prefix) => second.adds.has(prefix))) return { level: "WARN", file, agents, message: `${first.agent} and ${second.agent} may both add here; new names may collide` };
+  // A new name belongs to the longest add pattern or exact name it matches, so only a shared or overlapping start can give two agents one name.
+  if (sharesNewName(first, second)) return { level: "WARN", file, agents, message: `${first.agent} and ${second.agent} may both add here; new names may collide` };
   return undefined;
 }
 
