@@ -1472,6 +1472,6 @@ test("a changed signature names the same files outside every scope from a subfol
   write(sub, { "src/a.ts": SUB_A_STRING });
   const fromRoot = check(dir).report.warnings;
   const fromSub = check(sub).report.warnings;
-  assert.ok(fromRoot.includes("foo sig changed; mentioned outside every scope in README.md"), fromRoot.join("\n"));
+  assert.ok(fromRoot.includes("foo sig changed; mentioned outside every scope in README.md:1"), fromRoot.join("\n"));
   assert.deepEqual(fromSub, fromRoot);
 });

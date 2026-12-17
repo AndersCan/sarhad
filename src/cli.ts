@@ -970,7 +970,8 @@ async function signatureHints(options: SignatureHintsOptions): Promise<string[]>
     const warns: string[] = [];
     for (const [index, candidate] of candidates.entries()) {
       const files = kept[index] ?? candidate.outside;
-      const list = files.join(", ");
+      const labelled = files.map((file) => withMentionLines(top, { name: candidate.row.top, file }));
+      const list = labelled.join(", ");
       if (files.length > 0) warns.push(`${candidate.row.top} sig changed; mentioned outside every scope in ${list}`);
     }
     return warns;
@@ -1000,6 +1001,32 @@ async function keptHits(candidate: HintCandidate, options: KeptHitsOptions): Pro
   }));
   const dropped = new Set(candidate.narrowable.filter((_, index) => verdicts[index]));
   return candidate.outside.filter((hit) => !dropped.has(hit));
+}
+
+interface MentionLinesOptions {
+  name: string;
+  file: string;
+}
+
+/**
+ * A file path followed by the 1-based lines that mention `name` as a whole word, such as `src/a.ts:3,17`; just the path
+ * when git names no line. Literal pathspecs and NUL output keep an odd file name intact, and `--no-column` keeps a repo
+ * with grep.column set from changing the line field.
+ */
+function withMentionLines(top: string, options: MentionLinesOptions): string {
+  const { name, file } = options;
+  let text = "";
+  try {
+    text = git(top, ["--literal-pathspecs", "grep", "-z", "-n", "-h", "-w", "-F", "--untracked", "--no-column", "-e", name, "--", file]);
+  } catch { /* no line matches */ }
+  // With -z and -h each row is `<line>\0<text>`; the text never holds a newline, so rows split on newlines.
+  const rows = text.split("\n");
+  const numbers: string[] = [];
+  for (const row of rows) {
+    if (row.includes("\0")) numbers.push(row.slice(0, row.indexOf("\0")));
+  }
+  const listed = numbers.join(",");
+  return numbers.length > 0 ? `${file}:${listed}` : file;
 }
 
 async function check(input: string, asJson: boolean): Promise<number> {
