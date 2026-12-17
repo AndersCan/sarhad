@@ -4,9 +4,23 @@ import { diffChanges } from "../diff.ts";
 import { scopeFindings } from "../overlap.ts";
 import { claims, parseScopes } from "../scopes.ts";
 import { parseAdd } from "./add.ts";
+import { type HintRow, planHints } from "./plan-hint.ts";
 
 const parseOptions = { glob: "src/cart.ts", fileName: "a.yaml" };
 const BASE = "export function run() {\n  return 1;\n}\n";
+
+interface CreepRowOptions {
+  path: string;
+  suspect: string;
+}
+
+function creepRow(file: string, options: CreepRowOptions): HintRow {
+  const { path, suspect } = options;
+  return {
+    file, path, name: path, top: path, kind: "function", type: "modified", exported: true, headerChanged: false,
+    line: 1, fileCreated: false, newSuppressions: [], linesAdded: 1, linesRemoved: 0, agents: [], creep: true, why: "", suspect,
+  };
+}
 
 function scopesOf(files: Record<string, string>) {
   const parsed = parseScopes(files);
@@ -67,6 +81,17 @@ test("a bare star add item is still refused, now with the name-or-start message"
   });
 });
 
+test("an add item naming a member, or a placeholder, is refused with the name-or-start message", () => {
+  assert.deepEqual(parseAdd(["Box::grow"], parseOptions), {
+    ok: false,
+    message: 'scope "src/cart.ts" in .scopes/a.yaml: add pattern "Box::grow" must be a name or a name start followed by one * (such as "total" or "total*")',
+  });
+  assert.deepEqual(parseAdd(["<file>"], parseOptions), {
+    ok: false,
+    message: 'scope "src/cart.ts" in .scopes/a.yaml: add pattern "<file>" must be a name or a name start followed by one * (such as "total" or "total*")',
+  });
+});
+
 test("an exact add name in a scope file parses without refusal", () => {
   assert.equal(parseScopes({ "a.yaml": "src/cart.ts: {add: [stageAll]}\n" }).ok, true);
 });
@@ -103,13 +128,11 @@ test("two agents that each add the same exact name on one file WARN that both ma
   ]);
 });
 
-test("an exact name and a prefix that starts it WARN that both may add here", () => {
+test("an exact name and a prefix that starts it do not WARN, since the exact name outranks the prefix", () => {
   const parsed = parseScopes({ "a.yaml": "src/cart.ts: {add: [total]}\n", "b.yaml": "src/cart.ts: {add: [\"tot*\"]}\n" });
   assert.equal(parsed.ok, true, parsed.ok ? undefined : parsed.message);
   if (!parsed.ok) return;
-  assert.deepEqual(scopeFindings({ scopes: parsed.scopes, files: ["src/cart.ts"] }), [
-    { level: "WARN", file: "src/cart.ts", agents: ["a", "b"], message: "a and b may both add here; new names may collide" },
-  ]);
+  assert.deepEqual(scopeFindings({ scopes: parsed.scopes, files: ["src/cart.ts"] }), []);
 });
 
 test("an exact name that no other agent's prefix starts is clean, no WARN", () => {
@@ -117,4 +140,14 @@ test("an exact name that no other agent's prefix starts is clean, no WARN", () =
   assert.equal(parsed.ok, true, parsed.ok ? undefined : parsed.message);
   if (!parsed.ok) return;
   assert.deepEqual(scopeFindings({ scopes: parsed.scopes, files: ["src/cart.ts"] }), []);
+});
+
+test("a set hint on a rule with an exact add name keeps that name in the entry", () => {
+  const files = { "fill-cart.yaml": '"src/cart.ts": { edit: [total], add: ["stageAll"] }' };
+  const parsed = parseScopes(files);
+  if (!parsed.ok) assert.fail(parsed.message);
+  const hints = planHints([creepRow("src/cart.ts", { path: "Line", suspect: "fill-cart" })], { scopes: parsed.scopes, scopeFiles: Object.keys(files), containers: [] });
+  assert.equal(hints.length, 1);
+  assert.equal(hints[0]?.action, "set");
+  assert.ok(hints[0]?.entry.includes("stageAll"), `entry drops the exact add name: ${hints[0]?.entry}`);
 });

@@ -197,7 +197,7 @@ function entryRule(options: EntryRuleOptions): ScopeRule {
   if (action === "add") return gains.add.length > 0 ? { edit: gains.edit, add: patternsOf(gains.add) } : { edit: gains.edit };
   const edit = [...rule.edit, ...gains.edit];
   if (rule.addPrefixes === undefined && rule.add) return { edit, add: true };
-  const patterns = [...patternsOf(rule.addPrefixes ?? []), ...patternsOf(gains.add)];
+  const patterns = [...(rule.addNames ?? []), ...patternsOf(rule.addPrefixes ?? []), ...patternsOf(gains.add)];
   return patterns.length > 0 ? { edit, add: patterns } : { edit };
 }
 

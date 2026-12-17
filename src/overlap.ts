@@ -42,18 +42,11 @@ interface Pair {
 }
 
 /**
- * Whether two agents may both add one new name: they list the same exact name, or one lists an exact name that
- * starts with the other's non-empty add start. An empty start (`add: true`) does not count, since an exact name
- * already belongs to its owner.
+ * Whether two agents may both add one new name: they list the same exact name, or they share an add start. An exact
+ * name outranks every prefix, so an exact name that another agent's prefix starts never collides with it.
  */
 function sharesNewName(first: Allowed, second: Allowed): boolean {
-  for (const name of first.names) {
-    if (second.names.has(name)) return true;
-    for (const prefix of second.adds) if (prefix !== "" && name.startsWith(prefix)) return true;
-  }
-  for (const name of second.names) {
-    for (const prefix of first.adds) if (prefix !== "" && name.startsWith(prefix)) return true;
-  }
+  for (const name of first.names) if (second.names.has(name)) return true;
   return [...first.adds].some((prefix) => second.adds.has(prefix));
 }
 

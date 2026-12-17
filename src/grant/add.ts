@@ -20,7 +20,7 @@ export type ParsedAdd =
   | { ok: false; message: string };
 
 const NAME_PATTERN = /^[^*?\s]+\*$/;
-const EXACT_NAME_PATTERN = /^[^*?\s]+$/;
+const EXACT_NAME_PATTERN = /^(?!.*::)[^*?\s<>]+$/;
 
 /**
  * Reads the `add` value of one scope rule as YAML parsed it. Failures come back as `ok: false` with a message naming
