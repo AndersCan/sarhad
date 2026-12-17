@@ -287,6 +287,20 @@ function currentScopeFiles(repo: string): Record<string, string> {
   }
 }
 
+interface StaleScopeOptions {
+  recorded: Record<string, string>;
+}
+
+/** One warning per root scope file that is new or differs from its recorded text: check still judges by the recorded scopes. */
+function staleScopeWarnings(repo: string, options: StaleScopeOptions): string[] {
+  const current = currentScopeFiles(repo);
+  const warnings: string[] = [];
+  for (const [name, text] of Object.entries(current)) {
+    if (options.recorded[name] !== text) warnings.push(`.scopes/${name} changed since start; check still uses the recorded scopes: run 'sarhad start --replan ${repo}' to use it`);
+  }
+  return warnings;
+}
+
 function sameFiles(left: Record<string, string>, right: Record<string, string>): boolean {
   const leftNames = Object.keys(left).sort();
   const rightNames = Object.keys(right).sort();
@@ -1156,7 +1170,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const replanWarnings = replans > 0
     ? [`scopes of base ${shortBase} were replaced by 'sarhad start --replan' ${replanTimes}; changes are judged by the last plan`]
     : [];
-  const warnings = [...replanWarnings, ...countRepeats(warns)];
+  const warnings = [...replanWarnings, ...staleScopeWarnings(repo, { recorded: recorded.files }), ...countRepeats(warns)];
   const cosmetic = changes.filter((c) => c.type === "cosmetic").map((c) => `${c.file}::${c.path}`);
   const creep = rows.filter((r) => r.creep).length;
   // Two scopes on one file planned at the base are an ERROR, as `scopes` reports; overlap on files the base holds stays a scopes-only finding.
