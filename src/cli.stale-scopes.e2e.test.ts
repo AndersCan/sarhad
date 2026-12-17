@@ -19,7 +19,7 @@ const BASE: Record<string, string> = {
   "README.md": "# notes\n",
 };
 
-interface Report { warnings: string[] }
+interface Report { warnings: string[]; changes: unknown[] }
 interface GitOptions { args: string[] }
 interface TextResult { status: number; stdout: string }
 
@@ -106,4 +106,36 @@ test("with .scopes removed after start, check gives no stale-scope WARN", () => 
   rmSync(join(dir, ".scopes"), { recursive: true, force: true });
   const checked = checkText(dir);
   assert.doesNotMatch(checked.stdout, /changed since start/);
+});
+
+/**
+ * HEAD moved past the base (an agent committed): the hinted plain `start --replan` records a new base at HEAD, so the
+ * committed change drops out of check. The plan hint names `--keep-base --replan` in this case; the stale-scope hint must too.
+ */
+test("following the stale-scope hint after HEAD moved past the base keeps the agent's committed change in check", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n" });
+  write(dir, { "src/a.ts": "export const a = 2;\n" });
+  git(dir, { args: ["commit", "-qam", "agent"] });
+  assert.equal(checkJson(dir).changes.length, 1);
+  write(dir, { ".scopes/a.yaml": "src/a.ts: any\nsrc/b.ts: any\n" });
+  const warning = checkJson(dir).warnings.find((line) => line.includes("changed since start"));
+  assert.ok(warning, "no stale-scope warning");
+  const hintMatch = /run 'sarhad (start [^']+)' to use it$/.exec(warning);
+  assert.ok(hintMatch, "no replan hint in the warning");
+  const hinted = hintMatch[1].split(" ");
+  const hintedText = hinted.join(" ");
+  assert.equal(cli(hinted).status, 0);
+  assert.equal(checkJson(dir).changes.length, 1, `after '${hintedText}' check no longer reports the committed change`);
+});
+
+/**
+ * A rename with the same text changes no agent and no claim (sarhad#332, sameAgentTexts): check judges exactly as a
+ * replan would leave it, so it must not be reported as changed since start.
+ */
+test("a scope file renamed a.yaml -> a.yml with the same text gives no stale-scope WARN on check", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n" });
+  rmSync(join(dir, ".scopes/a.yaml"));
+  write(dir, { ".scopes/a.yml": "src/a.ts: any\n" });
+  const report = checkJson(dir);
+  assert.deepEqual(report.warnings.filter((line) => line.includes("changed since start")), []);
 });
