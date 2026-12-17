@@ -27,7 +27,7 @@ Each agent gets one file, `.scopes/<agent>.yaml`. Every path the file does not n
 
 ### The four forms
 
-Each entry is a glob and one of four forms. `edit` lists the top-level entities the agent may change, members included. Edit names are exact, with no wildcards: a test case is named `test <title>`, as in `edit: ["test adds a line"]`. `add: true` lets it add new ones. `append` allows additions only. `any` allows everything under the glob. A glob with no value grants nothing.
+Each entry is a glob and one of four forms. `edit` lists the top-level entities the agent may change, members included. Edit names are exact, with no wildcards: a test case is named `test <title>`, as in `edit: ["test adds a line"]`, or `describe <suite> > test <title>` inside a describe, as in `edit: ["describe suite > test adds a line"]`. `add: true` lets it add new ones. `append` allows additions only. `any` allows everything under the glob. A glob with no value grants nothing.
 
 Files an agent creates under an `add` or `any` scope belong to that agent.
 
@@ -109,7 +109,7 @@ Each row below is its own scope set, checked on the same repo:
 | ERROR | An `any` scope overlaps another agent's scope | `ERROR src/parse.ts: beta's any scope overlaps alpha's` |
 | WARN | Two agents may both `add` or `append` to a file, or hold one add pattern | `WARN src/parse.ts: alpha and beta may both add here; new names may collide` |
 | WARN | A glob matches no tracked file | `WARN scr/*.ts: beta's glob scr/*.ts matches no tracked file` |
-| WARN | An `edit` name contains `*` | `WARN src/parse.ts: alpha's edit name "stageAll*" has a *; edit names are exact, not globs (a test case is "test <title>")` |
+| WARN | An `edit` name contains `*` (a name starting with `test ` or `describe ` is exempt) | `WARN src/parse.ts: alpha's edit name "stageAll*" has a *; edit names are exact, not globs (a test case is "test <title>", or "describe <suite> > test <title>" inside a describe)` |
 | WARN | Two agents may both add to a planned file | `WARN src/new.ts: alpha and beta may both add here; new names may collide` |
 
 An exact path, with no `*` or `?`, is a planned file. Its agents' pairs are checked as above. It gets no "matches no tracked file" WARN when its folder holds tracked files. A path in a folder with no tracked files gets that WARN; its pairs are still checked when another agent's scope also names or matches it. A path at the repo root is not planned, so it gets that WARN when no tracked file matches it. A glob on a new folder inside a folder that holds tracked files, such as `src/report/*`, is a folder still to be created and gets no WARN; a glob whose first wildcard-free folder is at the repo root, such as `scr/**`, still does. Its agents' pairs are checked on one sample path in that folder, such as `src/report/x`.

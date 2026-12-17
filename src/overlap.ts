@@ -122,16 +122,20 @@ function pairFindings(file: string, options: PairFindingsOptions): Finding[] {
   return findings;
 }
 
-/** One WARN per edit name with a `*` in it: edit names are exact, so such a name matches nothing. */
+/**
+ * One WARN per distinct edit name with a `*` in it: edit names are exact, so such a name matches nothing.
+ * A name starting with `test ` or `describe ` is a test case's exact name, whose title may hold a `*`, so it is not warned.
+ */
 function starredEditFindings(scope: Scope): Finding[] {
   const findings: Finding[] = [];
-  for (const name of scope.rule.edit) {
+  for (const name of new Set(scope.rule.edit)) {
     if (!name.includes("*")) continue;
+    if (name.startsWith("test ") || name.startsWith("describe ")) continue;
     findings.push({
       level: "WARN",
       glob: scope.glob,
       agents: [scope.agent],
-      message: `${scope.agent}'s edit name "${name}" has a *; edit names are exact, not globs (a test case is "test <title>")`,
+      message: `${scope.agent}'s edit name "${name}" has a *; edit names are exact, not globs (a test case is "test <title>", or "describe <suite> > test <title>" inside a describe)`,
     });
   }
   return findings;
