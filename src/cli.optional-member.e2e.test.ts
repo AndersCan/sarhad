@@ -77,5 +77,5 @@ test("an added required member to an exported interface still warns that it is m
   const result = cli(["check", dir, "--json"]);
   assert.ok(result.status === 0 || result.status === 1, `check exited ${result.status}: ${result.stderr}`);
   const report: Report = JSON.parse(result.stdout);
-  assert.ok(report.warnings.includes("Options sig changed; mentioned outside every scope in src/use.ts"), report.warnings.join("\n"));
+  assert.ok(report.warnings.includes("Options sig changed; mentioned outside every scope in src/use.ts:3"), report.warnings.join("\n"));
 });

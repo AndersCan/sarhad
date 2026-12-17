@@ -970,7 +970,8 @@ async function signatureHints(options: SignatureHintsOptions): Promise<string[]>
     const warns: string[] = [];
     for (const [index, candidate] of candidates.entries()) {
       const files = kept[index] ?? candidate.outside;
-      const list = files.join(", ");
+      const labelled = files.map((file) => withMentionLines(top, { name: candidate.row.top, file }));
+      const list = labelled.join(", ");
       if (files.length > 0) warns.push(`${candidate.row.top} sig changed; mentioned outside every scope in ${list}`);
     }
     return warns;
@@ -1000,6 +1001,28 @@ async function keptHits(candidate: HintCandidate, options: KeptHitsOptions): Pro
   }));
   const dropped = new Set(candidate.narrowable.filter((_, index) => verdicts[index]));
   return candidate.outside.filter((hit) => !dropped.has(hit));
+}
+
+interface MentionLinesOptions {
+  name: string;
+  file: string;
+}
+
+/** A file path followed by the 1-based lines that mention `name` as a whole word, such as `src/a.ts:3,17`; just the path when git names no line. */
+function withMentionLines(top: string, options: MentionLinesOptions): string {
+  const { name, file } = options;
+  let text = "";
+  // quotePath=false keeps a non-ASCII name unquoted, so it matches the prefix below.
+  try { text = git(top, ["-c", "core.quotePath=false", "grep", "-n", "-w", "--untracked", "-F", name, "--", file]); } catch { /* no line matches */ }
+  const prefix = `${file}:`;
+  const rows = text.split("\n");
+  const matched = rows.filter((row) => row.startsWith(prefix));
+  const bodies = matched.map((row) => row.slice(prefix.length));
+  // An import names the symbol without using it, and the compiler error on that line already reports it.
+  const uses = bodies.filter((body) => !/^\d+:\s*import\b/.test(body));
+  const numbers = uses.map((body) => body.split(":")[0]);
+  const listed = numbers.join(",");
+  return numbers.length > 0 ? `${file}:${listed}` : file;
 }
 
 async function check(input: string, asJson: boolean): Promise<number> {

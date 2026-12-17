@@ -36,5 +36,5 @@ test("the signature WARN names a non-ASCII mention file by its plain path", () =
   writeFileSync(join(root, "src", "a.ts"), "export function foo(a: string) { return a; }\n");
   const result = sarhad({ args: ["check", root], cwd: join(root, "src") });
   const warn = result.stdout.split("\n").find((line) => line.startsWith("WARN foo sig changed"));
-  assert.equal(warn, "WARN foo sig changed; mentioned outside every scope in café.md");
+  assert.equal(warn, "WARN foo sig changed; mentioned outside every scope in café.md:1");
 });
