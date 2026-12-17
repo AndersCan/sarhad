@@ -122,10 +122,26 @@ function pairFindings(file: string, options: PairFindingsOptions): Finding[] {
   return findings;
 }
 
-/** Findings for every tracked file two agents' scopes share, then for every glob that matches no tracked file. */
+/** One WARN per edit name with a `*` in it: edit names are exact, so such a name matches nothing. */
+function starredEditFindings(scope: Scope): Finding[] {
+  const findings: Finding[] = [];
+  for (const name of scope.rule.edit) {
+    if (!name.includes("*")) continue;
+    findings.push({
+      level: "WARN",
+      glob: scope.glob,
+      agents: [scope.agent],
+      message: `${scope.agent}'s edit name "${name}" has a *; edit names are exact, not globs (a test case is "test <title>")`,
+    });
+  }
+  return findings;
+}
+
+/** Findings for every edit name with a `*`, then every tracked file two agents' scopes share, then every glob that matches no tracked file. */
 export function scopeFindings(check: ScopeCheck): Finding[] {
   const { scopes, files } = check;
   const findings: Finding[] = [];
+  for (const scope of scopes) findings.push(...starredEditFindings(scope));
   const matched = new Set<Scope>();
   for (const file of files) {
     for (const scope of scopes) if (scope.re.test(file)) matched.add(scope);
