@@ -44,8 +44,13 @@ jobs:
           code=$?
           set -e
           [ $code -eq 0 ] && exit 0
-          # `bumpy version` consumes every bump file, so its PR has none; it changes package.json.
-          if git diff --name-only "$BASE" "$HEAD" | grep -qx package.json; then
+          # `bumpy version` consumes every bump file, so its PR has none; it changes the top-level
+          # "version" in package.json. A dependency or script edit does not count.
+          version_of() {
+            git show "$1:package.json" 2>/dev/null | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version ?? ""' 2>/dev/null || true
+          }
+          base_rev=$(git merge-base "$BASE" "$HEAD")
+          if [ "$(version_of "$base_rev")" != "$(version_of "$HEAD")" ] && [ -n "$(version_of "$HEAD")" ]; then
             echo "Version bump detected (package.json changed), ignoring the bumpy check failure"
             npx bumpy ci check --comment --no-fail || true
             exit 0
