@@ -1,107 +1,101 @@
-# Publishes release v<version> with sarhad.tgz when main carries a version that has no release yet.
-# A version bump merged to main is the whole release step. A push without a new version does nothing.
-# Runs from main only: any other ref fails at the first step.
-# The version is compared with the one at github.event.before (the previous main tip). A push that leaves it
-# unchanged makes one gh call and publishes nothing, unless its release exists without sarhad.tgz (see below).
-# With no usable previous commit (manual run, force-push) the gh check decides.
-# A gh error other than a missing release fails the run, a gh that cannot run included; it is never read as "no release".
-# A release that exists without sarhad.tgz (an earlier run died before the upload) is rebuilt from its tag's commit,
-# not from the pushed one, so a later push can't change what gets uploaded.
-# The package is compiled JavaScript, so `npm install -g <release url>` needs no build tools.
+# Release flow with bumpy (https://bumpy.varlock.dev); README "Develop" has the steps.
+# On a pull request: `bumpy ci check` comments the release plan and fails when the PR has no bump file.
+# On a push to main: `bumpy ci plan` says `publish` when package.json carries a version npm does not have,
+# else `nothing`, so merges with pending bump files stay green. Versioning is manual (`bumpy version` in a PR).
+# Publishing uses npm trusted publishing (OIDC) with provenance: no token secret.
 name: release
+
 on:
   push:
     branches: [main]
-  workflow_dispatch:
-permissions:
-  contents: write
+  pull_request:
+    branches: [main]
+
 concurrency:
-  group: release
+  # Per ref: serialize a branch's releases, never cancel one in flight.
+  group: bumpy-release-${{ github.ref }}
   cancel-in-progress: false
+
 jobs:
-  release:
+  check:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
-      - name: Refuse refs other than main
-        env:
-          REF: ${{ github.ref }}
-        run: |
-          [ "$REF" = refs/heads/main ] || { echo "::error::releases publish from main only"; exit 1; }
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Check whether this version already has sarhad.tgz
-        id: v
+      - run: npm ci
+      - run: npm run bump:check
+      - name: bumpy check (a version PR passes)
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          VERSION=$(node -p 'require("./package.json").version')
-          V="v$VERSION"
-          echo "tag=$V" >> "$GITHUB_OUTPUT"
-          PREV=""
-          if [ -n "$BEFORE" ]; then
-            PREV=$(git show "$BEFORE:package.json" 2>/dev/null | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version' 2>/dev/null || true)
-          fi
-          if ASSETS=$(gh release view "$V" --json assets -q '.assets[].name' 2>&1); then
-            EXISTS=true
-          elif printf '%s\n' "$ASSETS" | grep -qiE 'release not found|HTTP 404'; then
-            EXISTS=false
-            ASSETS=""
-          else
-            echo "::error::gh could not read release $V: $ASSETS"
-            exit 1
-          fi
-          echo "exists=$EXISTS" >> "$GITHUB_OUTPUT"
-          if printf '%s\n' "$ASSETS" | grep -qx sarhad.tgz; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
+          set +e
+          npx bumpy ci check --comment
+          code=$?
+          set -e
+          [ $code -eq 0 ] && exit 0
+          # `bumpy version` consumes every bump file, so its PR has none; it changes package.json.
+          if git diff --name-only "$BASE" "$HEAD" | grep -qx package.json; then
+            echo "Version bump detected (package.json changed), ignoring the bumpy check failure"
+            npx bumpy ci check --comment --no-fail || true
             exit 0
           fi
-          if [ "$PREV" = "$VERSION" ] && [ "$EXISTS" = false ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "skip=false" >> "$GITHUB_OUTPUT"
-          if [ "$EXISTS" = false ]; then
-            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          REF=$(git rev-parse -q --verify "refs/tags/$V^{commit}" || true)
-          if [ -z "$REF" ]; then
-            git fetch -q origin tag "$V" 2>/dev/null || true
-            REF=$(git rev-parse -q --verify "refs/tags/$V^{commit}" || true)
-          fi
-          if [ -z "$REF" ]; then
-            echo "::error::release $V has no tag to build from"
-            exit 1
-          fi
-          echo "ref=$REF" >> "$GITHUB_OUTPUT"
-      - if: steps.v.outputs.skip != 'true'
-        env:
-          REF: ${{ steps.v.outputs.ref }}
-        run: git checkout -q --detach "$REF"
-      - if: steps.v.outputs.skip != 'true'
-        run: npm ci
-      - if: steps.v.outputs.skip != 'true'
-        run: npm run typecheck
-      - if: steps.v.outputs.skip != 'true'
-        run: npm test
-      - if: steps.v.outputs.skip != 'true'
-        run: npm run build
-      - if: steps.v.outputs.skip != 'true'
-        run: mv "$(npm pack --silent)" sarhad.tgz
-      - if: steps.v.outputs.skip != 'true'
+          exit $code
+
+  plan:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - id: plan
+        run: npx bumpy ci plan
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.v.outputs.tag }}
-          EXISTS: ${{ steps.v.outputs.exists }}
-        run: |
-          if [ "$EXISTS" = true ]; then
-            gh release upload "$TAG" sarhad.tgz --clobber
-          else
-            gh release create "$TAG" sarhad.tgz --target "$GITHUB_SHA" --generate-notes
-          fi
+
+  publish:
+    needs: plan
+    if: needs.plan.outputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # Trusted publishing needs npm >= 11.5.1.
+      - run: npm install -g npm@latest
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # dist/ and grammars/ are git-ignored, so the build leaves the tree clean for bumpy's check.
+      # .npmrc sets ignore-scripts, so the build runs here rather than in a prepack script.
+      - run: npm run build
+      - run: npx bumpy ci release --expect-mode publish
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -4,7 +4,7 @@
 
 [![test](https://github.com/AndersCan/sarhad/actions/workflows/test.yml/badge.svg)](https://github.com/AndersCan/sarhad/actions/workflows/test.yml)
 [![Docs](https://img.shields.io/badge/docs-github%20pages-blue)](https://anderscan.github.io/sarhad/)
-[![Release](https://img.shields.io/github/v/release/AndersCan/sarhad?logo=github)](https://github.com/AndersCan/sarhad/releases/latest)
+[![npm](https://img.shields.io/npm/v/sarhad?logo=npm)](https://www.npmjs.com/package/sarhad)
 [![Node >=22.18](https://img.shields.io/badge/node-%3E%3D22.18-blue?logo=nodedotjs&logoColor=white)](https://nodejs.org)
 
 sarhad helps run a swarm of coding agents in one shared git tree: it checks their scopes against each other, cuts work into chunks an agent can hold, and reports what changed and every change no scope allows.
@@ -40,10 +40,10 @@ CREEP: a change no agent's scope allows.
 Node 22.18 or later. Install the latest release as a global command:
 
 ```sh
-npm install -g https://github.com/AndersCan/sarhad/releases/latest/download/sarhad.tgz
+npm install -g sarhad
 ```
 
-Run the same command again to update. The package is compiled JavaScript with its grammars inside, so it needs no build tools.
+Run the same command again to update. The package is compiled JavaScript with its grammars inside, so it needs no build tools. Each release is published from CI with npm provenance.
 
 ## Quick start
 
@@ -73,4 +73,4 @@ Prototype. [How it works](https://anderscan.github.io/sarhad/how-it-works/#limit
 
 `npm ci` installs the dependencies, `node src/cli.ts` runs the sources, `npm run typecheck` runs `tsc -p .`, and `npm test` runs the acceptance script and then the Node test runner. `npm run build` compiles to `dist/`. The docs site lives in `docs/`: `cd docs && npm ci && npm run dev` serves it locally.
 
-Releasing: bump `version` in `package.json` in a pull request. When that change merges to `main`, the release workflow publishes `v<version>` with `sarhad.tgz` attached, after the typecheck and tests pass. A merge that does not change the version publishes nothing. The workflow runs from `main` only, and a release that exists without `sarhad.tgz` is rebuilt from its tag's commit.
+Releasing uses [bumpy](https://bumpy.varlock.dev). A pull request that changes what users get adds a bump file: `npx bumpy add --packages "sarhad:patch" --message "<changelog line>" --name <topic>` (`minor` for a new feature or a breaking change; no `major` while sarhad is 0.x, and `npm run bump:check` enforces that). A pull request with nothing to release adds `npx bumpy add --empty --name <topic>`. To release, run `npx bumpy version` on a branch: it bumps `version`, writes `CHANGELOG.md` and consumes the bump files. Add an empty bump file to that pull request too, and merge it. On `main`, the release workflow sees a version that npm does not have, runs the typecheck, tests and build, and publishes it to npm through trusted publishing (OIDC, with provenance; no token), then tags `sarhad@<version>` and creates the GitHub release.

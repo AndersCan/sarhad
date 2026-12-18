@@ -2,7 +2,20 @@
   "name": "sarhad",
   "version": "0.9.0",
   "description": "Scope, split and check the work of parallel coding agents in one git tree: collision checks before, entity-level change report and out-of-scope edits after",
-  "private": true,
+  "license": "MIT",
+  "keywords": [
+    "git",
+    "coding-agents",
+    "scope",
+    "refactoring",
+    "cli"
+  ],
+  "homepage": "https://anderscan.github.io/sarhad/",
+  "bugs": "https://github.com/AndersCan/sarhad/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AndersCan/sarhad.git"
+  },
   "type": "module",
   "bin": {
     "sarhad": "dist/cli.js"
@@ -11,9 +24,10 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "test/acceptance.sh && node --import ./src/testing/config/isolate.setup.ts --import ./src/testing/config/guard.setup.ts --test src/*.test.ts src/split/*.test.ts src/split/conflict/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts src/nest/*.test.ts src/grant/*.test.ts src/implement/*.test.ts src/stack/*.test.ts src/report/*.test.ts src/hints/*.test.ts src/testing/config/*.test.ts test/*.test.ts",
+    "test": "test/acceptance.sh && node --import ./src/testing/config/isolate.setup.ts --import ./src/testing/config/guard.setup.ts --test src/*.test.ts src/split/*.test.ts src/split/conflict/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts src/nest/*.test.ts src/grant/*.test.ts src/implement/*.test.ts src/stack/*.test.ts src/report/*.test.ts src/hints/*.test.ts src/testing/config/*.test.ts test/*.test.ts scripts/*.test.ts",
     "typecheck": "tsc -p .",
-    "build": "tsc -p tsconfig.build.json && node scripts/copy-grammars.ts"
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-grammars.ts",
+    "bump:check": "node scripts/bump-check.ts"
   },
   "dependencies": {
     "typescript": "7.0.2",
@@ -22,9 +36,10 @@
   },
   "devDependencies": {
     "@tree-sitter-grammars/tree-sitter-zig": "1.1.2",
+    "@types/node": "24.19.4",
+    "@varlock/bumpy": "1.19.0",
     "tree-sitter-python": "0.25.0",
-    "tree-sitter-typescript": "0.23.2",
-    "@types/node": "24.19.4"
+    "tree-sitter-typescript": "0.23.2"
   },
   "files": [
     "dist",

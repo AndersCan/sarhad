@@ -340,9 +340,9 @@ test("import change: the <top-level> entity is modified, in scope, not CREEP", (
   checked.exitIs(0);
 });
 
-test("npm test runs the acceptance script, then, with config folders isolated and unit tests barred from writing files or spawning, the src, src/split, src/split/conflict, src/callers, src/lsp, src/nest, src/grant, src/implement, src/stack, src/report, src/hints, test and src/testing/config suites", () => {
+test("npm test runs the acceptance script, then, with config folders isolated and unit tests barred from writing files or spawning, the src, src/split, src/split/conflict, src/callers, src/lsp, src/nest, src/grant, src/implement, src/stack, src/report, src/hints, test, src/testing/config and scripts suites", () => {
   const pkg: { scripts: { test: string } } = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
-  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --import ./src/testing/config/isolate.setup.ts --import ./src/testing/config/guard.setup.ts --test src/*.test.ts src/split/*.test.ts src/split/conflict/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts src/nest/*.test.ts src/grant/*.test.ts src/implement/*.test.ts src/stack/*.test.ts src/report/*.test.ts src/hints/*.test.ts src/testing/config/*.test.ts test/*.test.ts");
+  assert.equal(pkg.scripts.test, "test/acceptance.sh && node --import ./src/testing/config/isolate.setup.ts --import ./src/testing/config/guard.setup.ts --test src/*.test.ts src/split/*.test.ts src/split/conflict/*.test.ts src/callers/*.test.ts src/lsp/*.test.ts src/nest/*.test.ts src/grant/*.test.ts src/implement/*.test.ts src/stack/*.test.ts src/report/*.test.ts src/hints/*.test.ts src/testing/config/*.test.ts test/*.test.ts scripts/*.test.ts");
 });
 
 test("check before start exits 2 and says to run start", () => {
