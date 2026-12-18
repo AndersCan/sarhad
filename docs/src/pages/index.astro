@@ -11,7 +11,7 @@ const agentCount = agents.length
 const creepFile = files.find((changed) => changed.entities.some((entity) => entity.creep))
 const creep = { file: creepFile?.file, name: creepFile?.entities.find((entity) => entity.creep)?.name }
 const reportLines = demo.report.split("\n")
-const install = "npm install -g https://github.com/AndersCan/sarhad/releases/latest/download/sarhad.tgz"
+const install = "npm install -g sarhad"
 
 function colourOf(agent: string | undefined): string {
   return agent === undefined ? "#9ca3af" : (AGENT_COLOURS[agents.indexOf(agent) % AGENT_COLOURS.length] ?? "#9ca3af")

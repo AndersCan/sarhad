@@ -22,7 +22,7 @@ export default defineConfig({
           details: [
             "Fence a parallel agent run with sarhad (Node.js 22.18 or later):",
             "",
-            "1. `npm install -g https://github.com/AndersCan/sarhad/releases/latest/download/sarhad.tgz`",
+            "1. `npm install -g sarhad`",
             "2. Write one `.scopes/<agent>.yaml` per agent, then run `sarhad scopes .`: exit 1 means two agents' scopes collide.",
             "3. `sarhad start .` before the agents run. To hand out work, `sarhad split implement . --max-tokens <n> --out ../plan` writes a brief and a scope per chunk (add `--path <glob>` to keep it to files no scope covers yet): copy each scope to `.scopes/<agent>.yaml` and run `sarhad start .` again to record it.",
             "4. `sarhad check .` after. Exit 1 means a CREEP (an edit no scope allows), a new compiler error, or a scope ERROR on a file still to be created.",

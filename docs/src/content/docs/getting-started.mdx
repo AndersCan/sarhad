@@ -15,7 +15,7 @@ Agents in one checkout can each edit code the others depend on. The diff shows w
 
 The example is a repo with `src/cart.ts`, which exports `addItem` and `total`, and `src/cart.test.ts`. Agent `a` may edit `addItem`. Agent `b` may append to the test file.
 
-Install the latest release with `npm install -g https://github.com/AndersCan/sarhad/releases/latest/download/sarhad.tgz`. It needs Node 22.18 or later. From a checkout, run `npm ci` and use `node src/cli.ts` in place of `sarhad` below.
+Install the latest release with `npm install -g sarhad`. It needs Node 22.18 or later. From a checkout, run `npm ci` and use `node src/cli.ts` in place of `sarhad` below.
 
 ```sh
 $ sarhad --version
