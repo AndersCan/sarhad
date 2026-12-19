@@ -157,17 +157,14 @@ test("rebase HEAD refuses an unclaimed commit that another remote branch holds",
   assert.equal(refused.stdout, "");
 });
 
-test("rebase main moves the base over commits its upstream holds, and refuses the same path on HEAD", () => {
+test("rebase main moves the base over commits main holds, and rebase HEAD refuses the same path", () => {
   const dir = initRepo();
   git(dir, { args: ["branch", "-M", "main"] });
   git(dir, { args: ["switch", "-qc", "work"] });
   assert.equal(cli(["start", dir]).status, 0);
+  commit(dir, { file: "src/hand.ts", text: "export const hand = 3;\n", message: "work: hand" });
   git(dir, { args: ["switch", "-q", "main"] });
   commit(dir, { file: "docs/readme.md", text: "upstream\n", message: "upstream: docs" });
-  git(dir, { args: ["remote", "add", "origin", dir] });
-  git(dir, { args: ["update-ref", "refs/remotes/origin/main", "main"] });
-  git(dir, { args: ["config", "branch.main.remote", "origin"] });
-  git(dir, { args: ["config", "branch.main.merge", "refs/heads/main"] });
   git(dir, { args: ["switch", "-q", "work"] });
   git(dir, { args: ["rebase", "-q", "main"] });
 
@@ -175,7 +172,7 @@ test("rebase main moves the base over commits its upstream holds, and refuses th
   assert.equal(rebased.status, 0, rebased.stdout + rebased.stderr);
   assert.match(rebased.stdout, /base moved [0-9a-f]{12} -> [0-9a-f]{12} \(1 commit brought in\)/);
 
-  // The same unscoped path committed on the current branch is CREEP, so the pass above comes from the exclusion of main.
+  // The same unscoped path committed on the current branch is CREEP: only rebase HEAD checks the branch's own commits.
   commit(dir, { file: "docs/readme.md", text: "work\n", message: "work: docs" });
   const refused = cli(["rebase", "HEAD", dir]);
   assert.equal(refused.status, 2, refused.stdout + refused.stderr);

@@ -891,9 +891,9 @@ async function rebase(cmd: Rebase): Promise<number> {
     console.log(`base ${baseShort} is already ${cmd.onto}; nothing to move`);
     return 0;
   }
-  // The commits moving the base carry any agent's commit that no scope claims: refuse them rather than absorb it.
+  // Onto is HEAD: the commits moving the base are the agent's own, so refuse any that no scope claims rather than absorb it.
   const recordedFiles: { files: Record<string, string> } = JSON.parse(readFileSync(recordedScopes, "utf8"));
-  if (Object.keys(recordedFiles.files).length > 0) {
+  if (onto === git(repo, ["rev-parse", "HEAD"]) && Object.keys(recordedFiles.files).length > 0) {
     const parsedScopes = parseScopes(recordedFiles.files);
     if (!parsedScopes.ok) {
       console.error(`sarhad: ${parsedScopes.message}; the scopes recorded for base ${baseShort} do not parse, so rebase cannot tell CREEP from the commits it brings in`);
