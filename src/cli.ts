@@ -289,13 +289,15 @@ interface SeenFile {
 /** The recorded HEADs by branch. No file, one that is not JSON, or another version reads as none. */
 function readSeen(seenFile: string): Record<string, string[]> {
   if (!existsSync(seenFile)) return {};
+  let record: Partial<SeenFile> | undefined;
   try {
-    const record: Partial<SeenFile> | null = JSON.parse(readFileSync(seenFile, "utf8"));
-    if (record?.version !== SEEN_VERSION || typeof record.heads !== "object" || record.heads === null) return {};
-    return Object.fromEntries(Object.entries(record.heads).filter(([, heads]) => Array.isArray(heads) && heads.every((head) => typeof head === "string")));
+    record = JSON.parse(readFileSync(seenFile, "utf8")) ?? undefined;
   } catch {
     return {};
   }
+  const isCurrentRecord = record?.version === SEEN_VERSION && typeof record.heads === "object" && record.heads !== null;
+  if (!isCurrentRecord) return {};
+  return Object.fromEntries(Object.entries(record?.heads ?? {}).filter(([, heads]) => Array.isArray(heads) && heads.every((head) => typeof head === "string")));
 }
 
 interface RecordSeenOptions {
