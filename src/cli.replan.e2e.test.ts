@@ -232,7 +232,8 @@ test("rebase onto a commit with an empty scope record keeps the base's replan co
   const replanned = replan(dir);
   assert.match(replanned.stdout, /\(replan 1\)/);
   git(dir, { args: ["checkout", "-q", "U"] });
-  const rebased = cli(["rebase", "U", dir]);
+  // other.txt is on master, a local branch with no upstream, so it is CREEP for this check; the test is about replan counts.
+  const rebased = cli(["rebase", "U", "--hand-fix", "other.txt", dir]);
   assert.equal(rebased.status, 0, rebased.stderr);
   assert.equal(check(dir).report.replans, 1);
 });
