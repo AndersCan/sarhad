@@ -1155,9 +1155,11 @@ async function check(input: string, asJson: boolean): Promise<number> {
     return suspect ? { ...row, suspect } : row;
   });
   // The hint names the file the agent's scope is in now; a recorded name is the fallback.
+  const currentNames = Object.keys(currentScopeFiles(repo));
   const hints = planHints(reported, {
     scopes: claimingScopes,
-    scopeFiles: [...Object.keys(currentScopeFiles(repo)), ...Object.keys(recorded.files)],
+    scopeFiles: [...currentNames, ...Object.keys(recorded.files)],
+    currentScopeFiles: currentNames,
     containers: scopes.filter((scope) => containers.has(scope.agent)),
   });
   const orphanApi = apiChanges.filter((a) => !shown.has(`${a.file}|${a.path}`)

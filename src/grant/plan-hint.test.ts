@@ -94,7 +94,21 @@ test("no hint when the agent has both .yaml and .yml scope files, since start re
   const hints = planHints([creepRow("src/cart.ts", { path: "Line", suspect: "fill-cart" })], {
     scopes: parsed.scopes,
     scopeFiles: ["fill-cart.yaml", "fill-cart.yml"],
+    currentScopeFiles: ["fill-cart.yaml", "fill-cart.yml"],
     containers: [],
   });
   assert.deepEqual(hints, []);
+});
+
+test("a recorded x.yaml renamed to x.yml keeps the hint, naming x.yml", () => {
+  const parsed = parseScopes({ "fill-cart.yaml": '"src/cart.ts": { edit: [total] }' });
+  if (!parsed.ok) assert.fail(parsed.message);
+  const hints = planHints([creepRow("src/cart.ts", { path: "Line", suspect: "fill-cart" })], {
+    scopes: parsed.scopes,
+    scopeFiles: ["fill-cart.yml", "fill-cart.yaml"],
+    currentScopeFiles: ["fill-cart.yml"],
+    containers: [],
+  });
+  assert.equal(hints.length, 1);
+  assert.equal(hints[0].scopeFile, "fill-cart.yml");
 });
