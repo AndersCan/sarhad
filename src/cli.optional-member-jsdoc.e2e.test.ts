@@ -49,3 +49,11 @@ test("review: a quoted optional overload that breaks an implementer keeps the hi
   const apiText = JSON.stringify(report.changes.find((c) => c.path === "Options")?.api);
   assert.ok(report.warnings.some((w) => w.includes("Options sig changed")), `hint suppressed; newErrors=${newErrorsText} exit=${report.exit} api=${apiText}`);
 });
+
+test("review: an optional member added to an interface that a class implements with a conflicting member keeps the hint", () => {
+  const dir = started("export interface Options {\n  a: string;\n}\n", { use: 'import type { Options } from "./types.js";\n\nexport class C implements Options { a = "x"; }\n' });
+  write(dir, { "src/types.ts": "export interface Options {\n  a: string;\n  b?: number;\n}\n", "src/use.ts": 'import type { Options } from "./types.js";\n\nexport class C implements Options { a = "x"; b = "not a number"; }\n' });
+  const report = check(dir);
+  const warningText = report.warnings.join(" | ");
+  assert.ok(report.warnings.some((w) => w.includes("Options sig changed")), `hint suppressed for an implementer: ${warningText}`);
+});

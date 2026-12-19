@@ -940,6 +940,16 @@ interface HintCandidate {
   narrowable: string[];
 }
 
+/** Whether a project file has a declaration that `implements` the named type, where an added member can clash. */
+function implementedIn(top: string, name: string): boolean {
+  let files: string[] = [];
+  try { files = gitFields(top, { args: ["grep", "-z", "-l", "-w", "--untracked", "-F", name], input: "" }).filter(Boolean); } catch { /* no mention */ }
+  const pattern = new RegExp(`\\bimplements\\b[^{]*\\b${name.replace(/\$/g, "\\$")}\\b`);
+  return files.some((file) => {
+    try { return pattern.test(readFileSync(join(top, file), "utf8")); } catch { return false; }
+  });
+}
+
 /**
  * One warning per changed signature that files outside every scope name, found by `git grep -w`. When the
  * TypeScript plugin applies, a script file is left out once the language server shows that every mention in
@@ -948,10 +958,10 @@ interface HintCandidate {
 async function signatureHints(options: SignatureHintsOptions): Promise<string[]> {
   const { repo, scopes } = options;
   const top = git(repo, ["rev-parse", "--show-toplevel"]);
-  // An added optional member breaks no user, so a modified row that only added one gets no hint.
+  // An added optional member breaks no user, so a modified row that only added one gets no hint, unless a class implements it.
   const changedSignatures = (await Promise.all(options.rows.map(async (row) => {
     const onlyOptional = row.sig && row.type === "modified" && row.api !== undefined && await onlyOptionalAdded(row.api.before, { after: row.api.after });
-    return row.sig && !onlyOptional ? row : undefined;
+    return row.sig && (!onlyOptional || implementedIn(top, row.top)) ? row : undefined;
   }))).filter((row): row is HintRow => row !== undefined);
   const candidates = changedSignatures.map((row): HintCandidate => {
     let hits: string[] = [];
