@@ -141,6 +141,20 @@ test("when the base is the merge-base with main, check adds no also-on hint", ()
   assert.deepEqual(alsoOnWarnings(report), []);
 });
 
+test("feat fast-forwarded into main with no check in between: check adds no also-on hint naming its own commits", () => {
+  const dir = initRepo();
+  git(dir, { args: ["checkout", "-q", "-b", "feat"] });
+  assert.equal(cli(["start", dir]).status, 0);
+  commitFile(dir, { file: "a.ts", text: "export const a = 2;\n" });
+  commitFile(dir, { file: "b.ts", text: "export const b = 2;\n" });
+  git(dir, { args: ["checkout", "-q", "main"] });
+  git(dir, { args: ["merge", "-q", "--ff-only", "feat"] });
+  git(dir, { args: ["checkout", "-q", "feat"] });
+
+  const { report } = checkJson(dir);
+  assert.deepEqual(alsoOnWarnings(report), []);
+});
+
 test("on a detached HEAD, check exits 0 or 1 and does not crash", () => {
   const dir = initRepo();
   git(dir, { args: ["checkout", "-q", "-b", "feat"] });
