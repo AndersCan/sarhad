@@ -235,7 +235,12 @@ export function refusalLine(refused: Refusal[], options: RefusalLineOptions): st
   const refusalList = refusalItems.join("; ");
   const flags = options.flags ?? "";
   const repo = shellQuote(options.repo);
-  return `sarhad: scopes differ from the plan recorded on base ${options.base}: ${refusalList}; undo or narrow those scope changes, then run 'sarhad start ${flags}${repo}' again, or replace the plan with 'sarhad start ${flags}--replan ${repo}'`;
+  // A plain path keeps the single-quoted command every other line prints; a path that needs quoting is printed bare, since wrapping it would nest quotes.
+  const command = (middle: string): string => {
+    const words = `sarhad start ${flags}${middle}${repo}`;
+    return repo === options.repo ? `'${words}'` : words;
+  };
+  return `sarhad: scopes differ from the plan recorded on base ${options.base}: ${refusalList}; undo or narrow those scope changes, then run ${command("")} again, or replace the plan with ${command("--replan ")}`;
 }
 
 export function addedLine(added: string[], options: AddedLineOptions): string {

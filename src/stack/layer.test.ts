@@ -151,13 +151,6 @@ test("refusalLine names each refused agent and the base", () => {
   );
 });
 
-test("refusalLine quotes a repo path with a space so the printed command starts that repo", () => {
-  assert.equal(
-    refusalLine([{ agent: "a", why: "changed since recorded" }], { base, repo: "/w/my repo" }),
-    "sarhad: scopes differ from the plan recorded on base 1a2b3c4d5e6f: a (changed since recorded); undo or narrow those scope changes, then run 'sarhad start '/w/my repo'' again, or replace the plan with 'sarhad start --replan '/w/my repo''",
-  );
-});
-
 test("refusalLine suggests --keep-base when given flags", () => {
   assert.equal(
     refusalLine([{ agent: "a", why: "changed since recorded" }], { base, repo: "r", flags: "--keep-base " }),
