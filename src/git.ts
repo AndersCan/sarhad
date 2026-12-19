@@ -139,7 +139,12 @@ export function isAncestor(repo: string, options: IsAncestorOptions): boolean {
 }
 
 export type GitRun = (repo: string, args: string[]) => string; // throws when git exits non-zero
-export interface UpstreamOptions { base: string; run?: GitRun }
+export interface UpstreamOptions {
+  base: string;
+  run?: GitRun;
+  /** HEADs the current branch was checked at: one of them under a candidate's merge-base means the candidate holds the branch's own commits. */
+  seen?: string[];
+}
 export interface Upstream { ref: string; onto: string; count: number }
 
 interface AttemptOptions { repo: string; args: string[] }
@@ -154,6 +159,14 @@ interface OwnBranchOptions { name: string | undefined; own: string | undefined }
 /** True when a candidate's branch name is the current branch's; an unknown name or detached HEAD never matches. */
 function isOwnBranch(options: OwnBranchOptions): boolean {
   return options.name !== undefined && options.name === options.own;
+}
+
+interface HoldsOwnHeadOptions { run: GitRun; repo: string; mergeBase: string; base: string; seen: string[] }
+
+/** True when a HEAD the branch was checked at, other than base, is an ancestor of the candidate's merge-base: those commits are the branch's own, merged or fast-forwarded into the candidate. */
+function holdsOwnHead(options: HoldsOwnHeadOptions): boolean {
+  const { run, repo, mergeBase, base } = options;
+  return options.seen.some((head) => head !== base && attempt(run, { repo, args: ["merge-base", "--is-ancestor", head, mergeBase] }) !== undefined);
 }
 
 /**
@@ -182,6 +195,7 @@ export function upstreamOf(repo: string, options: UpstreamOptions): Upstream | u
     if (commit === undefined) continue;
     const mergeBase = attempt(run, { repo, args: ["merge-base", "HEAD", ref] });
     if (mergeBase === undefined || mergeBase === base) continue;
+    if (holdsOwnHead({ run, repo, mergeBase, base, seen: options.seen ?? [] })) continue;
     if (attempt(run, { repo, args: ["merge-base", "--is-ancestor", base, mergeBase] }) === undefined) continue;
     const count = attempt(run, { repo, args: ["rev-list", "--count", `${base}..${mergeBase}`] });
     if (count === undefined) continue;
@@ -260,7 +274,7 @@ function branchOfHeadName(headName: string | undefined): string | undefined {
 }
 
 /** The checked-out branch's short name; undefined when HEAD is detached. */
-function currentBranch(repo: string): string | undefined {
+export function currentBranch(repo: string): string | undefined {
   try {
     return git(repo, ["symbolic-ref", "-q", "--short", "HEAD"]) || undefined;
   } catch {

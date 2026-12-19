@@ -29,7 +29,7 @@ result: 1 CREEP, 0 new errors
 
 `!` marks a changed signature; `0 new errors` counts compiler errors the agents added ([report](/sarhad/report/)). The sample repo has no tsconfig.json, so no `tsc:` line prints.
 
-`src/a.ts` has no flag because the agent's scope covers it. `src/b.ts` is the upstream change, so `check` exits 1. The `WARN` line shows that `main` holds commits the base lacks, so the upstream change is the rebase's, not the agent's. `check` looks at the branch's upstream, then origin's default branch, then `main` or `master`, skipping any of the current branch's own name.
+`src/a.ts` has no flag because the agent's scope covers it. `src/b.ts` is the upstream change, so `check` exits 1. The `WARN` line shows that `main` holds commits the base lacks, so the upstream change is the rebase's, not the agent's. `check` looks at the branch's upstream, then origin's default branch, then `main` or `master`, skipping any of the current branch's own name. It also skips a candidate that already holds a HEAD the branch had at an earlier `check`, since that HEAD's commits are the branch's own, merged in.
 
 Move the base onto `main` and check again.
 

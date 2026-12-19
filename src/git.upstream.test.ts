@@ -82,3 +82,38 @@ test("own main: origin/HEAD origin/main and main are both skipped, undefined", (
   assert.ok(!calls.includes("rev-parse --verify -q origin/main^{commit}"), `calls: ${JSON.stringify(calls)}`);
   assert.ok(!calls.includes("rev-parse --verify -q main^{commit}"), `calls: ${JSON.stringify(calls)}`);
 });
+
+test("a seen HEAD that is an ancestor of the merge-base with main is the branch's own: candidate skipped, undefined", () => {
+  const { run } = fakeRun({
+    "symbolic-ref --short -q HEAD": "feat",
+    "rev-parse --verify -q main^{commit}": "M",
+    "merge-base HEAD main": "M",
+    "merge-base --is-ancestor S M": "",
+    "merge-base --is-ancestor B M": "",
+    "rev-list --count B..M": "1",
+  });
+  assert.equal(upstreamOf("/r", { base: "B", run, seen: ["S"] }), undefined);
+});
+
+test("a seen HEAD that is not an ancestor of the merge-base leaves the candidate in place", () => {
+  const { run } = fakeRun({
+    "symbolic-ref --short -q HEAD": "feat",
+    "rev-parse --verify -q main^{commit}": "M",
+    "merge-base HEAD main": "M",
+    "merge-base --is-ancestor B M": "",
+    "rev-list --count B..M": "2",
+  });
+  assert.deepEqual(upstreamOf("/r", { base: "B", run, seen: ["S"] }), { ref: "main", onto: "main", count: 2 });
+});
+
+test("a seen HEAD equal to base is not tested against the merge-base", () => {
+  const { run, calls } = fakeRun({
+    "symbolic-ref --short -q HEAD": "feat",
+    "rev-parse --verify -q main^{commit}": "M",
+    "merge-base HEAD main": "M",
+    "merge-base --is-ancestor B M": "",
+    "rev-list --count B..M": "2",
+  });
+  assert.deepEqual(upstreamOf("/r", { base: "B", run, seen: ["B"] }), { ref: "main", onto: "main", count: 2 });
+  assert.equal(calls.filter((call) => call === "merge-base --is-ancestor B M").length, 1);
+});

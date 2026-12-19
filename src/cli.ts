@@ -11,7 +11,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fileChanges, git, gitFields, isAncestor, SNAPSHOT_MESSAGE, snapshotCommit, stateDir, upstreamOf } from "./git.ts";
+import { currentBranch, fileChanges, git, gitFields, isAncestor, SNAPSHOT_MESSAGE, snapshotCommit, stateDir, upstreamOf } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
 import { sameApi } from "./api-order.ts";
@@ -276,6 +276,42 @@ function writeRecord(scopesFile: string, options: WriteRecordOptions): void {
   const temporary = `${scopesFile}.${process.pid}.tmp`;
   writeFileSync(temporary, JSON.stringify({ version: 1, files: options.files, replans: options.replans }));
   renameSync(temporary, scopesFile);
+}
+
+const SEEN_VERSION = 1;
+const SEEN_CAP = 20;
+/** Written by check beside the base's scopes: the HEADs check ran at, per branch ("HEAD" when detached), newest last. */
+interface SeenFile {
+  version: number;
+  heads: Record<string, string[]>;
+}
+
+/** The recorded HEADs by branch. No file, one that is not JSON, or another version reads as none. */
+function readSeen(seenFile: string): Record<string, string[]> {
+  if (!existsSync(seenFile)) return {};
+  try {
+    const record: Partial<SeenFile> | null = JSON.parse(readFileSync(seenFile, "utf8"));
+    if (record?.version !== SEEN_VERSION || typeof record.heads !== "object" || record.heads === null) return {};
+    return Object.fromEntries(Object.entries(record.heads).filter(([, heads]) => Array.isArray(heads) && heads.every((head) => typeof head === "string")));
+  } catch {
+    return {};
+  }
+}
+
+interface RecordSeenOptions {
+  branch: string;
+  head: string;
+}
+
+/** Appends head to the branch's list, dropping its older entries past the cap. Written to a temporary file and renamed, like writeRecord. */
+function recordSeen(seenFile: string, options: RecordSeenOptions): void {
+  const heads = readSeen(seenFile);
+  const kept = (heads[options.branch] ?? []).filter((head) => head !== options.head);
+  heads[options.branch] = [...kept, options.head].slice(-SEEN_CAP);
+  const file: SeenFile = { version: SEEN_VERSION, heads };
+  const temporary = `${seenFile}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(file));
+  renameSync(temporary, seenFile);
 }
 
 /** The scope files as they are now; unreadable ones count as none, so every recorded agent is refused or replaced. */
@@ -1167,6 +1203,9 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const warns = await signatureHints({ repo, rows, scopes, narrow: plugins.some((plugin) => plugin.id === "tsc") });
   /** A snapshot base is one commit on top of the HEAD start ran at, so the test is on that HEAD. */
   const onHead = git(repo, ["log", "-1", "--format=%s", base]) === SNAPSHOT_MESSAGE ? `${base}^` : base;
+  const seenFile = join(cacheDir, "seen.json");
+  const branch = currentBranch(repo) ?? "HEAD";
+  const seenHeads = readSeen(seenFile)[branch];
   // A base HEAD moved past was kept with --keep-base; a plain --replan there would record a new base instead.
   const headMoved = git(repo, ["rev-parse", onHead]) !== git(repo, ["rev-parse", "HEAD"]);
   const keptPastHead = headMoved && isAncestor(repo, { older: onHead, newer: "HEAD" });
@@ -1174,12 +1213,14 @@ async function check(input: string, asJson: boolean): Promise<number> {
     warns.unshift(`base ${shortBase} is not an ancestor of HEAD (rewritten by a rebase or amend?), so check reports every difference from it as an edit; 'sarhad rebase' cannot move a base HEAD does not hold`);
   } else if (onHead === base) {
     // A snapshot base is skipped: 'rebase' refuses it, so the hint would name a command that cannot run.
-    const upstream = upstreamOf(repo, { base });
+    const upstream = upstreamOf(repo, { base, seen: seenHeads });
     const single = upstream?.count === 1;
     const commits = single ? "commit" : "commits";
     const verb = single ? "is" : "are";
     if (upstream) warns.unshift(`${upstream.count} ${commits} since base ${shortBase} ${verb} also on ${upstream.ref}; if you rebased or merged it in, run 'sarhad rebase ${upstream.onto}'`);
   }
+  // Recorded after the hint, so the HEAD this check runs at can only skip a candidate once a later check sees it merged in.
+  recordSeen(seenFile, { branch, head: git(repo, ["rev-parse", "HEAD"]) });
   for (const row of rows) {
     // A suppression inside a member also shows in its container: the container names only the copies its members do not account for.
     const inside = rows.filter((other) => other.file === row.file && other.path.startsWith(`${row.path}::`));

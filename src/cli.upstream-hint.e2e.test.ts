@@ -223,3 +223,33 @@ test("feat tracking origin/main, main moved and rebased onto: hint names origin/
   const hint = /^1 commit since base [0-9a-f]{12} is also on origin\/main; if you rebased or merged it in, run 'sarhad rebase origin\/main'$/;
   assert.ok(report.warnings.some((warning) => hint.test(warning)), `warnings: ${JSON.stringify(report.warnings)}`);
 });
+
+test("a branch that check saw at HEAD, then fast-forwarded into main, gets no also-on hint", () => {
+  const dir = initRepo();
+  git(dir, { args: ["checkout", "-q", "-b", "feat"] });
+  assert.equal(cli(["start", dir]).status, 0);
+  commitFile(dir, { file: "a.ts", text: "export const a = 2;\n" });
+  checkJson(dir);
+  git(dir, { args: ["checkout", "-q", "main"] });
+  git(dir, { args: ["merge", "-q", "--ff-only", "feat"] });
+  git(dir, { args: ["checkout", "-q", "feat"] });
+
+  const { report } = checkJson(dir);
+  assert.deepEqual(alsoOnWarnings(report), []);
+});
+
+test("main gets a commit the branch did not make, after check saw the branch: the also-on hint still fires", () => {
+  const dir = initRepo();
+  git(dir, { args: ["checkout", "-q", "-b", "feat"] });
+  assert.equal(cli(["start", dir]).status, 0);
+  commitFile(dir, { file: "a.ts", text: "export const a = 2;\n" });
+  checkJson(dir);
+  git(dir, { args: ["checkout", "-q", "main"] });
+  commitFile(dir, { file: "b.ts", text: "export const b = 2;\n" });
+  git(dir, { args: ["checkout", "-q", "feat"] });
+  git(dir, { args: ["rebase", "-q", "main"] });
+
+  const { report } = checkJson(dir);
+  const hint = /^1 commit since base [0-9a-f]{12} is also on main; if you rebased or merged it in, run 'sarhad rebase main'$/;
+  assert.ok(report.warnings.some((warning) => hint.test(warning)), `warnings: ${JSON.stringify(report.warnings)}`);
+});
