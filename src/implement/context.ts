@@ -2,7 +2,7 @@
 import type { Context, Row, Unit } from "../split/pack.ts";
 import { fenceFor } from "../split/pack.ts";
 import type { Entity } from "../entities.ts";
-import { commentStart, floorOf, headerSpan } from "./header.ts";
+import { commentStart, floorOf, headerSpan, LINK_TAG } from "./header.ts";
 
 export interface FileOptions {
   /** Every entity `extract` found in the file, members and `<top-level>` included. */
@@ -78,14 +78,28 @@ function rangeOf(start: number, options: RangeOptions): number[] {
 /** The other top-level declarations of `selected`'s file that its text names, by start line, each with its rows. */
 export function contextOf(selected: Entity, options: FileOptions): Context[] {
   const found: Context[] = [];
+  const linked = linkTargetsIn(docCommentOf(selected, options));
   const byStart = [...options.entities].sort((left, right) => left.startLine - right.startLine);
   for (const candidate of byStart) {
     const isOther = candidate.parent === null && candidate.path !== TOP_LEVEL;
     if (!isOther || candidate.name === selected.name) continue;
-    if (!isNamedIn(selected.text, { name: candidate.name })) continue;
+    if (!isNamedIn(selected.text, { name: candidate.name }) && !linked.has(candidate.name)) continue;
     found.push({ name: candidate.path, rows: declarationRows(candidate, options) });
   }
   return found;
+}
+
+/** The `/** ... *\/` block directly above `selected`, or "" when it has none. Only a doc comment counts, not a line comment. */
+function docCommentOf(selected: Entity, options: FileOptions): string {
+  const top = commentStart(options.lines, { line: selected.startLine, floor: floorOf(selected.startLine, options) });
+  if (top === selected.startLine) return "";
+  const lines = options.lines.slice(top - 1, selected.startLine - 1);
+  return lines[0]?.trim().startsWith("/**") ? lines.join("\n") : "";
+}
+
+/** The first identifier of each `{@link X}` in `text`. */
+function linkTargetsIn(text: string): Set<string> {
+  return new Set([...text.matchAll(LINK_TAG)].map((match) => match[1]));
 }
 
 interface IsNamedInOptions {

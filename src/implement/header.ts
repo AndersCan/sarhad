@@ -18,6 +18,9 @@ export interface CommentStartOptions {
 }
 
 const COMMENT_START = /^(\/\/|\/\*|\*|#)/;
+
+/** A `{@link X}` in a comment: group 1 is the first identifier, `X`. */
+export const LINK_TAG = /\{@link(?:code|plain)?\s+([A-Za-z_$][\w$]*)/g;
 const TOP_LEVEL = "<top-level>";
 
 /**

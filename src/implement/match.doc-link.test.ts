@@ -118,3 +118,22 @@ test("a {@link} in a plain /* */ comment is not a use of the import, so the impo
   assert.equal(result.units.length, 1);
   assert.deepEqual((result.units[0]?.context ?? []).filter((entry) => entry.import), []);
 });
+
+test("a {@link} in a unit's top-level doc comment names a same-file declaration, which is a context entry", async () => {
+  const file = "src/a.ts";
+  const source = text(
+    "interface Config {",
+    "  a: number;",
+    "}",
+    "",
+    "/**",
+    " * Totals per {@link Config}.",
+    " */",
+    "export function total(n: number): string {",
+    STUB,
+    "}",
+  );
+  const result = await matchedUnits(file, { text: source, match: MATCH });
+  assert.equal(result.units.length, 1);
+  assert.deepEqual((result.units[0]?.context ?? []).map((entry) => entry.name), ["Config"]);
+});

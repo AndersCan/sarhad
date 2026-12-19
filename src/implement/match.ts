@@ -5,7 +5,7 @@ import { extract, syntaxTree } from "../entities.ts";
 import type { Entity } from "../entities.ts";
 import { langFor } from "../lang.ts";
 import type { Node } from "web-tree-sitter";
-import { commentStart, floorOf } from "./header.ts";
+import { commentStart, floorOf, LINK_TAG } from "./header.ts";
 import { contextOf, importContextOf } from "./context.ts";
 import type { ImportStatement } from "./context.ts";
 
@@ -194,8 +194,6 @@ function addUse(usesByLine: Map<number, Set<string>>, options: AddUseOptions): v
   names.add(options.name);
   usesByLine.set(options.line, names);
 }
-
-const LINK_TAG = /\{@link(?:code|plain)?\s+([A-Za-z_$][\w$]*)/g;
 
 /** Records the first identifier of each `{@link X}` in a doc comment as a use on the line where it appears. A plain comment is not a use. */
 function addLinkUses(comment: Node, usesByLine: Map<number, Set<string>>): void {
