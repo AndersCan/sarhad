@@ -1,6 +1,6 @@
 {
   "name": "sarhad",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Scope, split and check the work of parallel coding agents in one git tree: collision checks before, entity-level change report and out-of-scope edits after",
   "license": "MIT",
   "keywords": [
