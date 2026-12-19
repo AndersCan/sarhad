@@ -11,7 +11,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fileChanges, git, gitFields, isAncestor, SNAPSHOT_MESSAGE, snapshotCommit, stateDir, upstreamOf } from "./git.ts";
+import { branchOnlyPaths, fileChanges, git, gitFields, isAncestor, SNAPSHOT_MESSAGE, snapshotCommit, stateDir, upstreamOf } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
 import { shellQuote } from "./shell.ts";
@@ -905,6 +905,27 @@ async function rebase(cmd: Rebase): Promise<number> {
   if (onto === base) {
     console.log(`base ${baseShort} is already ${cmd.onto}; nothing to move`);
     return 0;
+  }
+  // Onto is HEAD: the commits moving the base are the agent's own, so refuse any that no scope claims rather than absorb it.
+  const recordedFiles: { files: Record<string, string> } = JSON.parse(readFileSync(recordedScopes, "utf8"));
+  if (onto === git(repo, ["rev-parse", "HEAD"]) && Object.keys(recordedFiles.files).length > 0) {
+    const parsedScopes = parseScopes(recordedFiles.files);
+    if (!parsedScopes.ok) {
+      console.error(`sarhad: ${parsedScopes.message}; the scopes recorded for base ${baseShort} do not parse, so rebase cannot tell CREEP from the commits it brings in`);
+      return 2;
+    }
+    // A container claims nothing, as in check: its leaves do.
+    const containers = containersOf(agentsOf(recordedFiles.files));
+    const claiming = parsedScopes.scopes.filter((scope) => !containers.has(scope.agent));
+    const head = git(repo, ["rev-parse", "--symbolic-full-name", "HEAD"]);
+    const unclaimed = branchOnlyPaths(repo, { base, onto, head, ontoName: cmd.onto }).filter((path) => !claiming.some((scope) => scope.re.test(path)));
+    if (unclaimed.length > 0) {
+      const count = counted(unclaimed.length, { noun: "path" });
+      console.error(`sarhad: rebase would move the base over ${count} no scope claims: CREEP it would absorb`);
+      for (const path of unclaimed) console.error(`  ${path}`);
+      console.error(`sarhad: nothing moved; add each path to the agent's scope in .scopes/ and run 'sarhad start ${repo} --replan' (rebase keeps the scopes start recorded), or revert the commit`);
+      return 2;
+    }
   }
   const cacheDir = baseCacheDir(state, onto);
   mkdirSync(cacheDir, { recursive: true });

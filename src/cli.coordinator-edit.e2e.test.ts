@@ -43,6 +43,7 @@ function initRepo(): string {
   write(dir, {
     "src/money.ts": "export function add(a: number, b: number): number { return a + b; }\nexport function zero(): number { return 0; }\n",
     "src/other.ts": 'export function name(): string { return "x"; }\n',
+    "src/hand.ts": "export const hand = 1;\n",
   });
   git(dir, { args: ["init", "-q"] });
   git(dir, { args: ["config", "user.email", "t@x"] });
@@ -76,9 +77,14 @@ test("a planner commit of its own paths, then rebase HEAD, leaves the planner's 
 
   git(dir, { args: ["add", "src/other.ts"] });
   git(dir, { args: ["commit", "-qm", "planner: fix name"] });
-  const rebased = cli(["rebase", "HEAD", dir]);
-  assert.equal(rebased.status, 0, rebased.stderr);
-  assert.match(rebased.stdout, /base moved [0-9a-f]{12} -> [0-9a-f]{12} \(1 commit brought in\)/);
+  // rebase HEAD refuses an unclaimed planner commit; claiming the path and replanning moves the base.
+  assert.equal(cli(["rebase", "HEAD", dir]).status, 2);
+  write(dir, { ".scopes/planner-01.yaml": "src/other.ts: {edit: [name]}\n" });
+  // Replan refuses while edits are pending past a moved HEAD: stash the agent's edit around it, then restore it for the check.
+  git(dir, { args: ["stash", "push", "-q", "--", "src/money.ts"] });
+  const replanned = cli(["start", dir, "--replan"]);
+  assert.equal(replanned.status, 0, replanned.stderr);
+  git(dir, { args: ["stash", "pop", "-q"] });
 
   const after1 = cli(["check", dir, "--json"]);
   assert.equal(after1.status, 0, after1.stdout + after1.stderr);
@@ -112,4 +118,93 @@ test("rebase HEAD refuses when start ran with uncommitted edits in the base", ()
   assert.equal(refused.status, 2, refused.stdout + refused.stderr);
   assert.match(refused.stderr, /holds edits that were not committed when start ran/);
   assert.equal(readFileSync(join(dir, "src", "money.ts"), "utf8").includes("b + a"), true);
+});
+
+interface CommitOptions { file: string; text: string; message: string }
+
+/** Overwrites one file and commits it on the checked-out branch, as an agent or planner would. */
+function commit(dir: string, options: CommitOptions): void {
+  write(dir, { [options.file]: options.text });
+  git(dir, { args: ["add", options.file] });
+  git(dir, { args: ["commit", "-qm", options.message] });
+}
+
+test("rebase HEAD refuses when an agent's committed CREEP would be absorbed, naming the path", () => {
+  const dir = initRepo();
+  assert.equal(cli(["start", dir]).status, 0);
+  commit(dir, { file: "src/other.ts", text: 'export function name(): string { return "y"; }\n', message: "agent: rename" });
+  commit(dir, { file: "src/hand.ts", text: "export const hand = 2;\n", message: "planner: hand fix" });
+
+  const refused = cli(["rebase", "HEAD", dir]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /2 paths no scope claims/);
+  assert.match(refused.stderr, /^ {2}src\/other\.ts$/m);
+  assert.match(refused.stderr, /^ {2}src\/hand\.ts$/m);
+  assert.match(refused.stderr, /add each path to the agent's scope in \.scopes\/ and run 'sarhad start .* --replan'/);
+  assert.match(refused.stderr, /nothing moved/);
+  assert.equal(refused.stdout, "");
+});
+
+test("rebase HEAD refuses an unclaimed commit that another remote branch holds", () => {
+  const dir = initRepo();
+  assert.equal(cli(["start", dir]).status, 0);
+  commit(dir, { file: "src/other.ts", text: "export const b = 2;\n", message: "agent: creep" });
+  git(dir, { args: ["update-ref", "refs/remotes/origin/other-branch", "HEAD"] });
+
+  const refused = cli(["rebase", "HEAD", dir]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /^ {2}src\/other\.ts$/m);
+  assert.equal(refused.stdout, "");
+});
+
+test("rebase main moves the base over commits main holds, and rebase HEAD refuses the same path", () => {
+  const dir = initRepo();
+  git(dir, { args: ["branch", "-M", "main"] });
+  git(dir, { args: ["switch", "-qc", "work"] });
+  assert.equal(cli(["start", dir]).status, 0);
+  commit(dir, { file: "src/hand.ts", text: "export const hand = 3;\n", message: "work: hand" });
+  git(dir, { args: ["switch", "-q", "main"] });
+  commit(dir, { file: "docs/readme.md", text: "upstream\n", message: "upstream: docs" });
+  git(dir, { args: ["switch", "-q", "work"] });
+  git(dir, { args: ["rebase", "-q", "main"] });
+
+  const rebased = cli(["rebase", "main", dir]);
+  assert.equal(rebased.status, 0, rebased.stdout + rebased.stderr);
+  assert.match(rebased.stdout, /base moved [0-9a-f]{12} -> [0-9a-f]{12} \(1 commit brought in\)/);
+
+  // The same unscoped path committed on the current branch is CREEP: only rebase HEAD checks the branch's own commits.
+  commit(dir, { file: "docs/readme.md", text: "work\n", message: "work: docs" });
+  const refused = cli(["rebase", "HEAD", dir]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /^ {2}docs\/readme\.md$/m);
+});
+
+test("rebase HEAD refuses when an agent branch's CREEP was merged into the planner's branch, naming the path", () => {
+  const dir = initRepo();
+  git(dir, { args: ["branch", "-M", "main"] });
+  git(dir, { args: ["switch", "-qc", "feat"] });
+  assert.equal(cli(["start", dir]).status, 0);
+  git(dir, { args: ["switch", "-qc", "agent-x"] });
+  commit(dir, { file: "src/other.ts", text: 'export function name(): string { return "y"; }\n', message: "agent: rename" });
+  git(dir, { args: ["switch", "-q", "feat"] });
+  git(dir, { args: ["merge", "-q", "agent-x"] });
+
+  const refused = cli(["rebase", "HEAD", dir]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /^ {2}src\/other\.ts$/m);
+  assert.equal(refused.stdout, "");
+});
+
+test("rebase HEAD refuses a rename of an unclaimed file into a claimed path, naming the old path", () => {
+  const dir = initRepo();
+  assert.equal(cli(["start", dir]).status, 0);
+  git(dir, { args: ["rm", "-q", "src/money.ts"] });
+  git(dir, { args: ["commit", "-qm", "planner: drop money"] });
+  git(dir, { args: ["mv", "src/other.ts", "src/money.ts"] });
+  git(dir, { args: ["commit", "-qm", "agent: move name"] });
+
+  const refused = cli(["rebase", "HEAD", dir]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /^ {2}src\/other\.ts$/m);
+  assert.doesNotMatch(refused.stderr, /src\/money\.ts/);
 });

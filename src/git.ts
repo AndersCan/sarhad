@@ -128,6 +128,27 @@ interface IsAncestorOptions {
   newer: string;
 }
 
+export interface BranchOnlyPathsOptions {
+  base: string;
+  onto: string;
+  /** The checked-out ref, refs/heads/<branch>, or "HEAD" when detached. */
+  head: string;
+  /** The <onto> as the user typed it, so a branch name can be matched. */
+  ontoName: string;
+}
+
+/**
+ * Repo-root paths of commits in base..onto that the upstream of onto does not hold; with no upstream, none are held.
+ * Never the current branch or its own upstream. A rename lists old and new paths.
+ */
+export function branchOnlyPaths(repo: string, options: BranchOnlyPathsOptions): string[] {
+  const own = attempt(git, { repo, args: ["rev-parse", "--symbolic-full-name", "@{u}"] })?.trim();
+  const held = attempt(git, { repo, args: ["rev-parse", "--symbolic-full-name", `${options.ontoName}@{u}`] })?.trim() ?? "";
+  const others = [held].filter((ref) => ref !== "" && ref !== options.head && ref !== own);
+  const out = git(repo, ["log", "--format=", "--name-only", "-z", "--no-renames", `${options.base}..${options.onto}`, "--not", ...others]);
+  return [...new Set(out.split("\0").filter((path) => path !== ""))];
+}
+
 /** git exits 1 when `older` is not an ancestor of `newer`; any failure reads as no. */
 export function isAncestor(repo: string, options: IsAncestorOptions): boolean {
   try {
