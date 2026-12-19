@@ -599,6 +599,8 @@ async function keepRecordedBase(options: KeepBaseOptions): Promise<number> {
 interface ReplacedBase {
   base: string;
   scopesFile: string;
+  /** Whether HEAD is past the base, so --keep-base can keep it; a rewritten base cannot be kept. */
+  keepable: boolean;
 }
 
 interface UnreportedLineOptions {
@@ -621,7 +623,8 @@ async function unreportedLine(options: UnreportedLineOptions): Promise<string | 
   const creep = unreported.creep === undefined ? "CREEP unknown (its scopes do not read)" : `${unreported.creep} of them CREEP`;
   const since = counted(unreported.changes, { noun: "change" });
   const shortBase = replaced.base.slice(0, 12);
-  return `WARN base ${shortBase} replaced: check no longer reports the ${since} since it, ${creep}; 'sarhad start --keep-base ${repo}' keeps the recorded base instead`;
+  const hint = replaced.keepable ? `; 'sarhad start --keep-base ${repo}' keeps the recorded base instead` : "";
+  return `WARN base ${shortBase} replaced: check no longer reports the ${since} since it, ${creep}${hint}`;
 }
 
 interface StartOptions {
@@ -689,7 +692,8 @@ async function start(input: string, options: StartOptions): Promise<number> {
     if (stashed !== undefined) return stashedScopes({ repo, base: previous, scopesFile: previousScopesFile, replan, changed: stashed });
     if (keepBase) return keepRecordedBase({ repo, previous, previousHead, state, replan });
     const movedPast = !headUnmoved && previousHead !== "" && isAncestor(repo, { older: previousHead, newer: "HEAD" });
-    if (movedPast) replaced = { base: previous, scopesFile: previousScopesFile };
+    // A base HEAD no longer holds (amended or rebased away) is replaced too: its CREEP changes are named by the WARN.
+    if (!headUnmoved && previousHead !== "") replaced = { base: previous, scopesFile: previousScopesFile, keepable: movedPast };
     // A replan would record the pending edits in a new base without a check: refuse before anything is written.
     const replanOverPending = movedPast && replan && base !== head;
     if (replanOverPending) {
