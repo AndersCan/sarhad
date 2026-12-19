@@ -12,10 +12,11 @@ test("refusalLine prints a repo path that needs quoting so the copied command st
     assert.ok(printed, line);
     const [, start, replan] = printed;
     // Give the words after `sarhad start` to sh as the user would paste them: the repo path must arrive as one argument.
-    const words = (command: string): string[] => {
-      const out = execFileSync("sh", ["-c", `printf '%s\\n' ${command.slice("sarhad start ".length)}`], { encoding: "utf8" });
+    function words(command: string): string[] {
+      const rest = command.slice("sarhad start ".length);
+      const out = execFileSync("sh", ["-c", `printf '%s\\n' ${rest}`], { encoding: "utf8" });
       return out.slice(0, -1).split("\n");
-    };
+    }
     assert.deepEqual(words(start), [repo]);
     assert.deepEqual(words(replan), ["--replan", repo]);
   }
