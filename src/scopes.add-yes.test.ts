@@ -25,3 +25,9 @@ test("add: maybe (a plain word that is not a YAML 1.1 boolean) is still the exac
   assert.equal(result.ok, true);
   assert.deepEqual(result.ok ? result.scopes[0]?.rule.addNames : undefined, ["maybe"]);
 });
+
+test("add: !!str yes (an explicitly tagged string) is the exact name yes, not refused", () => {
+  const result = parseScopes({ "alpha.yaml": "src/a.ts: {edit: [x], add: !!str yes}\n" });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.ok ? result.scopes[0]?.rule.addNames : undefined, ["yes"]);
+});

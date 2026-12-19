@@ -65,7 +65,7 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
     const first = fileOf.get(agent);
     if (first !== undefined) return { ok: false, message: `.scopes/${first} and .scopes/${fileName} both name agent ${agent}; keep one file per agent` };
     fileOf.set(agent, fileName);
-    // Globs of this file whose `add` is a plain yes/no/on/off: YAML 1.2 reads those as strings, so they are refused as booleans, not names
+    // Globs of this file whose `add` is an untagged plain yes/no/on/off: YAML 1.2 reads those as strings, so they are refused as booleans, not names
     const plainWordAdd = new Set<string>();
     let doc: Record<string, unknown>;
     try {
@@ -91,7 +91,7 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
         for (const pair of contents.items) {
           const rule = isMap(pair.value) ? pair.value : undefined;
           const add = rule?.items.find((field) => isScalar(field.key) && field.key.value === "add")?.value;
-          const isYamlBoolWord = isScalar(add) && add.type === "PLAIN" && /^(yes|no|on|off)$/i.test(String(add.value));
+          const isYamlBoolWord = isScalar(add) && add.type === "PLAIN" && add.tag === undefined && /^(yes|no|on|off)$/i.test(String(add.value));
           if (isYamlBoolWord) {
             plainWordAdd.add(String(isScalar(pair.key) ? pair.key.value : pair.key));
           }
