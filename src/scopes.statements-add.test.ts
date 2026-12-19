@@ -1,4 +1,5 @@
 import { claims, parseScopes } from "./scopes.ts";
+import { extract } from "./entities.ts";
 import type { Change, FileChange } from "./diff.ts";
 import assert from "node:assert/strict";
 import { diffChanges } from "./diff.ts";
@@ -95,4 +96,26 @@ test("adding a declarator to an existing top-level const is claimed by an add sc
 test("renaming an existing top-level describe holding tests is judged as before and claimed by an add scope", async () => {
   const top = await topOf("src/cart.test.ts", { before: DESCRIBE_BEFORE, after: DESCRIBE_BEFORE.replace("\"cart\"", "\"basket\"") });
   assert.deepEqual(agentsFor(top, { scopes: "src/cart.test.ts:\n  add: true\n" }), ["f"]);
+});
+
+const MARKERS = "const a = 1;\n<<<<<<< HEAD\nconst b = 2;\n=======\nconst b = 3;\n>>>>>>> topic\n";
+
+test("deleting a statement that follows conflict markers is not claimed by an add scope, as without markers", async () => {
+  const before = MARKERS + "register(\"cart\");\nregister(\"tax\");\n";
+  const after = MARKERS + "register(\"tax\");\n";
+  const top = await topOf("src/p.ts", { before, after });
+  assert.deepEqual(agentsFor(top, { scopes: "src/p.ts:\n  add: true\n" }), []);
+  const control = await topOf("src/p.ts", {
+    before: "const a = 1;\nconst b = 3;\nregister(\"cart\");\nregister(\"tax\");\n",
+    after: "const a = 1;\nconst b = 3;\nregister(\"tax\");\n",
+  });
+  assert.deepEqual(agentsFor(control, { scopes: "src/p.ts:\n  add: true\n" }), []);
+});
+
+test("conflict marker lines alone make no statement units", async () => {
+  const withMarkers = 'register("a");\n<<<<<<< HEAD\nregister("b");\n=======\nregister("c");\n>>>>>>> topic\n';
+  const plain = 'register("a");\nregister("b");\nregister("c");\n';
+  const unitsOf = async (text: string) => (await extract("src/p.ts", text))?.find((e) => e.path === "<top-level>")?.parts?.statements.units;
+  assert.deepEqual(await unitsOf(withMarkers), await unitsOf(plain));
+  assert.equal((await unitsOf(withMarkers))?.length, 3);
 });
