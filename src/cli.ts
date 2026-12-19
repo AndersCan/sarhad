@@ -579,15 +579,21 @@ async function keepRecordedBase(options: KeepBaseOptions): Promise<number> {
   } else {
     // An empty record is layered like any other: addScopeLayers' "scopes written after a first start" rule is for a new base.
     const recorded = readRecord(scopesFile);
-    const outcome = guardedLayer(recorded.files, { current: currentScopeFiles(repo), changed, pending });
-    if (!outcome.ok) {
-      console.error(refusalLine(outcome.refused, { base: shortBase, repo, flags: "--keep-base " }));
-      return 2;
-    }
-    if (outcome.added.length === 0) console.log(`scopes unchanged since recorded on base ${shortBase}; nothing added`);
-    else {
-      writeRecord(scopesFile, { files: outcome.files, replans: recorded.replans });
-      console.log(addedLine(outcome.added, { base: shortBase }));
+    const current = currentScopeFiles(repo);
+    // A rename alone is no layer (as in addScopeLayers): the record takes the new names, not a refusal.
+    if (!sameFiles(recorded.files, current) && sameAgentTexts(recorded.files, current)) {
+      renamedStep({ base: previous, scopesFile, recorded, current }).write();
+    } else {
+      const outcome = guardedLayer(recorded.files, { current, changed, pending });
+      if (!outcome.ok) {
+        console.error(refusalLine(outcome.refused, { base: shortBase, repo, flags: "--keep-base " }));
+        return 2;
+      }
+      if (outcome.added.length === 0) console.log(`scopes unchanged since recorded on base ${shortBase}; nothing added`);
+      else {
+        writeRecord(scopesFile, { files: outcome.files, replans: recorded.replans });
+        console.log(addedLine(outcome.added, { base: shortBase }));
+      }
     }
   }
   const ahead = Number(git(repo, ["rev-list", "--count", `${previousHead}..HEAD`]));
