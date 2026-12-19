@@ -30,6 +30,8 @@ export interface PlanHintsOptions {
    * The scope file names (`<agent>.yaml` or `<agent>.yml`), current ones first; the first one for an agent is named.
    */
   scopeFiles: string[];
+  /** The scope file names in the repo now. Two names for one agent here are a duplicate; a recorded name beside a current one is a rename. Defaults to `scopeFiles`. */
+  currentScopeFiles?: string[];
   /**
    * The recorded scopes of container agents, which claim nothing. A hint is dropped when, with it applied,
    * `scopeFindings` from src/overlap.ts on `options.scopes` plus these, for the file alone, gives an ERROR it did not
@@ -87,7 +89,10 @@ function hintFor(options: FileHintOptions): PlanHint | undefined {
   const agent = creepRows[0]?.suspect;
   if (agent === undefined || creepRows.some((row) => row.suspect !== agent)) return undefined;
   if (agent.includes(".")) return undefined;
-  const scopeFile = plan.scopeFiles.find((name) => name === `${agent}.yaml` || name === `${agent}.yml`);
+  // Both x.yaml and x.yml are current, and start refuses that, so no file is safe to hint. A recorded file beside a current one is a rename.
+  const currentNames = (plan.currentScopeFiles ?? plan.scopeFiles).filter((name) => isScopeFileOf({ agent, name }));
+  if (currentNames.length > 1) return undefined;
+  const scopeFile = plan.scopeFiles.find((name) => isScopeFileOf({ agent, name }));
   if (scopeFile === undefined) return undefined;
   const matching = plan.scopes.filter((scope) => scope.agent === agent && scope.re.test(file));
   const recorded = matching[0];
@@ -219,6 +224,16 @@ function sameAgents(options: SameAgentsOptions): boolean {
   const leftNames = [...options.left].sort();
   const rightNames = [...options.right].sort();
   return leftNames.join("\n") === rightNames.join("\n");
+}
+
+interface ScopeFileOfOptions {
+  agent: string;
+  name: string;
+}
+
+/** Whether a scope file name is `<agent>.yaml` or `<agent>.yml`. */
+function isScopeFileOf(options: ScopeFileOfOptions): boolean {
+  return options.name === `${options.agent}.yaml` || options.name === `${options.agent}.yml`;
 }
 
 function escapeRe(text: string): string {
