@@ -699,7 +699,8 @@ async function start(input: string, options: StartOptions): Promise<number> {
     if (replanOverPending) {
       // --keep-base only works while the recorded base is an ancestor of HEAD; after an amend it is not, so only the commit-or-stash advice applies.
       const keepBaseAdvice = movedPast ? ` run 'sarhad start --keep-base --replan ${repo}' to replan on the recorded base, or` : "";
-      console.error(`sarhad: HEAD moved past base ${previousShort} and edits are pending, so --replan would record them in a new base unchecked;${keepBaseAdvice} commit or stash the edits first; nothing changed`);
+      const moved = movedPast ? "moved past" : "moved off";
+      console.error(`sarhad: HEAD ${moved} base ${previousShort} and edits are pending, so --replan would record them in a new base unchecked;${keepBaseAdvice} commit or stash the edits first; nothing changed`);
       return 2;
     }
     if (headUnmoved && editsPending) {

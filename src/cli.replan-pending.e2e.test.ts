@@ -92,10 +92,17 @@ test("start --replan with uncommitted edits after HEAD was amended past the base
   const before = recordedBase(dir);
   const replanned = cli(["start", "--replan", dir]);
   assert.equal(replanned.status, 2, replanned.stdout + replanned.stderr);
-  assert.match(replanned.stderr, /HEAD moved past base /);
+  assert.match(replanned.stderr, /HEAD moved off base /);
   assert.doesNotMatch(replanned.stderr, /--keep-base/);
   assert.equal(recordedBase(dir), before);
   assert.doesNotMatch(replanned.stdout, /recorded/);
+});
+
+test("start --replan on a clean tree after HEAD was amended past the base still exits 0", () => {
+  const dir = repoPastBase({ uncommittedEdit: false, amend: true });
+  write(dir, { ".scopes/x.yaml": "src/a.ts:\n  edit: [a, b]\n" });
+  const replanned = cli(["start", "--replan", dir]);
+  assert.equal(replanned.status, 0, replanned.stderr);
 });
 
 test("start --replan on a clean tree after HEAD moved past the base still records a new base and exits 0", () => {

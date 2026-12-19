@@ -244,7 +244,7 @@ A layer a plain start accepts is added as a plain layer, with the plain output a
 
 `check` then prints a `WARN` line, and the `replans` count in its JSON stays above 0 on that base, through later layers and `rebase`. Treat it as a stop for a human look: a replan can turn `CREEP` into claimed changes.
 
-`--replan` with edits pending exits 2 when HEAD no longer descends from the recorded base: it moved past it, or was amended or rebased so the base is not its ancestor. The message is `sarhad: HEAD moved past base <sha> and edits are pending, so --replan would record them in a new base unchecked; ...; nothing changed`; after a move past the base, use `--keep-base --replan`, otherwise commit or stash the edits first, then run `--replan` again.
+`--replan` with edits pending exits 2 whenever HEAD is no longer at the recorded base. After a fast-forward (new commits on top), use `--keep-base --replan`. After an amend or rebase, commit or stash the edits, then run `--replan` again. The message says `HEAD moved past base` after a fast-forward and `HEAD moved off base` after an amend or rebase; nothing changed.
 
 ### Keeping a base after a commit
 
