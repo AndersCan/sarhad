@@ -13,10 +13,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  test:
+  # The suite is CPU-bound (it spawns the CLI and git), so three runners share it by file.
+  test-shard:
+    name: test (shard ${{ matrix.shard }}/3)
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,8 +30,22 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+      - if: matrix.shard == 1
+        run: npm run typecheck
+      - if: matrix.shard == 1
+        run: test/acceptance.sh
+      - run: npm run test:node
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/3
       # The docs landing page shows a recorded run: a change to the report must rerecord it.
       - name: landing page demo matches the CLI (rerun docs/scripts/landing-demo.sh if not)
+        if: matrix.shard == 1
         run: docs/scripts/landing-demo.sh > /dev/null && git diff --exit-code docs/src/landing/demo.json
+  # Keeps the single `test` check that branch protection and other workflows wait for.
+  test:
+    needs: test-shard
+    if: always() && github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.test-shard.result }}" = success
