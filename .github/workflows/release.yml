@@ -81,8 +81,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+  # The test workflow on this commit. Publish needs it, so a red main commit never publishes.
+  test:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/test.yml
+    permissions:
+      contents: read
+
   publish:
-    needs: plan
+    needs: [plan, test]
     if: needs.plan.outputs.mode == 'publish'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -100,7 +107,7 @@ jobs:
       # Trusted publishing needs npm >= 11.5.1.
       - run: npm install -g npm@latest
       - run: npm ci
-      # Tests already ran on this commit in test.yml (push to main), so only the build check repeats here.
+      # Tests passed on this commit (the test job above), so only the typecheck and build repeat here.
       - run: npm run typecheck
       # dist/ and grammars/ are git-ignored, so the build leaves the tree clean for bumpy's check.
       # .npmrc sets ignore-scripts, so the build runs here rather than in a prepack script.
