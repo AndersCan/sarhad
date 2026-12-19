@@ -161,3 +161,19 @@ test("a scope file deleted after start is named in a WARN on check, with the rep
   assert.match(checked.stdout, /^WARN \.scopes\/b\.yaml changed since start; check still uses the recorded scopes: run 'sarhad start --replan [^']+' to use it$/m);
   assert.doesNotMatch(checked.stdout, /\.scopes\/a\.yaml changed since start/);
 });
+
+test("sarhad#417: a.yaml and a.yml both present names the duplicate on check, not a replan that would refuse", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n" });
+  write(dir, { ".scopes/a.yml": "src/b.ts: any\n" });
+  const checked = checkText(dir);
+  assert.match(checked.stdout, /^WARN \.scopes\/a\.yaml and \.scopes\/a\.yml both name agent a; keep one file per agent$/m);
+  assert.doesNotMatch(checked.stdout, /--replan/);
+});
+
+test("sarhad#417: a duplicate on check does not hide another agent's changed-since-start WARN", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n", ".scopes/b.yaml": "src/b.ts: any\n" });
+  write(dir, { ".scopes/a.yml": "src/a.ts: any\n", ".scopes/b.yaml": "src/b.ts: any\ndocs/**: any\n" });
+  const checked = checkText(dir);
+  assert.match(checked.stdout, /^WARN \.scopes\/a\.yaml and \.scopes\/a\.yml both name agent a; keep one file per agent$/m);
+  assert.match(checked.stdout, /^WARN \.scopes\/b\.yaml changed since start/m);
+});

@@ -4,7 +4,7 @@
 // sarhad scopes [repo] [--json] check scopes against each other; exit 1 on an ERROR
 // sarhad split <mode> [repo] --max-tokens <n>  cut a review, conflicts or an implementation into chunks
 // sarhad --help | --version
-import { claims, grantsSomething, inAnyScope, parseScopes, readScopeFiles, type Scope } from "./scopes.ts";
+import { claims, duplicateScopeMessage, grantsSomething, inAnyScope, parseScopes, readScopeFiles, type Scope } from "./scopes.ts";
 import { type Command, helpText, parseArgs } from "./args.ts";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
@@ -294,22 +294,28 @@ interface StaleScopeOptions {
   keepBase: boolean;
 }
 
-/** One warning per root scope file that is new or differs from its recorded text: check still judges by the recorded scopes. A rename alone with the same agent texts is no change, so it gives none. */
+/** One warning per root scope file that is new or differs from its recorded text: check still judges by the recorded scopes. A rename alone with the same agent texts is no change, so it gives none. Two files for one agent are named as the duplicate. */
 function staleScopeWarnings(repo: string, options: StaleScopeOptions): string[] {
   const current = currentScopeFiles(repo);
   // With no scope files left at all (#396 chose silence for a deleted .scopes/), nothing is named.
   if (sameAgentTexts(current, options.recorded) || Object.keys(current).length === 0) return [];
+  // Replanning refuses two files for one agent, so the duplicate is named instead of the replan hint; other agents' warnings still follow.
+  const duplicate = duplicateScopeMessage(Object.keys(current));
   const command = options.keepBase ? "sarhad start --keep-base --replan" : "sarhad start --replan";
   const recordedKeys = new Set(agentTextKeys(options.recorded));
   const currentAgents = new Set(Object.keys(current).map(agentName));
+  // The duplicated agent's own files are not named with a replan hint: the duplicate line stands for them.
+  const names = Object.keys(current).map(agentName);
+  const duplicated = new Set(names.filter((agent, index) => names.indexOf(agent) !== index));
   const stale: string[] = [];
   for (const [name, text] of Object.entries(current)) {
-    if (!recordedKeys.has(JSON.stringify([agentName(name), text]))) stale.push(name);
+    if (!duplicated.has(agentName(name)) && !recordedKeys.has(JSON.stringify([agentName(name), text]))) stale.push(name);
   }
   for (const name of Object.keys(options.recorded)) {
     if (!currentAgents.has(agentName(name))) stale.push(name);
   }
-  return stale.map((name) => `.scopes/${name} changed since start; check still uses the recorded scopes: run '${command} ${repo}' to use it`);
+  const warnings = stale.map((name) => `.scopes/${name} changed since start; check still uses the recorded scopes: run '${command} ${repo}' to use it`);
+  return duplicate === undefined ? warnings : [duplicate, ...warnings];
 }
 
 function sameFiles(left: Record<string, string>, right: Record<string, string>): boolean {
