@@ -61,15 +61,24 @@ function isEmptyDocument(text: string): boolean {
   return contents === null || (isScalar(contents) && contents.source === "" && contents.tag === undefined && contents.anchor === undefined);
 }
 
-export function parseScopes(files: Record<string, string>): ParsedScopes {
-  const scopes: Scope[] = [];
-  // alpha.yaml beside alpha.yml would give one agent two scope files: which one wins would depend on the name
+/** The refusal for two scope files naming one agent (alpha.yaml beside alpha.yml: which one wins would depend on the name), or undefined. */
+export function duplicateScopeMessage(files: Record<string, string>): string | undefined {
   const fileOf = new Map<string, string>();
-  for (const [fileName, text] of Object.entries(files)) {
+  for (const fileName of Object.keys(files)) {
     const agent = fileName.replace(/\.ya?ml$/, "");
     const first = fileOf.get(agent);
-    if (first !== undefined) return { ok: false, message: `.scopes/${first} and .scopes/${fileName} both name agent ${agent}; keep one file per agent` };
+    if (first !== undefined) return `.scopes/${first} and .scopes/${fileName} both name agent ${agent}; keep one file per agent`;
     fileOf.set(agent, fileName);
+  }
+  return undefined;
+}
+
+export function parseScopes(files: Record<string, string>): ParsedScopes {
+  const scopes: Scope[] = [];
+  const duplicate = duplicateScopeMessage(files);
+  if (duplicate !== undefined) return { ok: false, message: duplicate };
+  for (const [fileName, text] of Object.entries(files)) {
+    const agent = fileName.replace(/\.ya?ml$/, "");
     // Globs of this file whose `add` is an untagged plain yes/no/on/off: YAML 1.2 reads those as strings, so they are refused as booleans, not names
     const plainWordAdd = new Set<string>();
     let doc: Record<string, unknown>;

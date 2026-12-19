@@ -4,7 +4,7 @@
 // sarhad scopes [repo] [--json] check scopes against each other; exit 1 on an ERROR
 // sarhad split <mode> [repo] --max-tokens <n>  cut a review, conflicts or an implementation into chunks
 // sarhad --help | --version
-import { claims, grantsSomething, inAnyScope, parseScopes, readScopeFiles, type Scope } from "./scopes.ts";
+import { claims, duplicateScopeMessage, grantsSomething, inAnyScope, parseScopes, readScopeFiles, type Scope } from "./scopes.ts";
 import { type Command, helpText, parseArgs } from "./args.ts";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
@@ -294,11 +294,14 @@ interface StaleScopeOptions {
   keepBase: boolean;
 }
 
-/** One warning per root scope file that is new or differs from its recorded text: check still judges by the recorded scopes. A rename alone with the same agent texts is no change, so it gives none. */
+/** One warning per root scope file that is new or differs from its recorded text: check still judges by the recorded scopes. A rename alone with the same agent texts is no change, so it gives none. Two files for one agent are named as the duplicate. */
 function staleScopeWarnings(repo: string, options: StaleScopeOptions): string[] {
   const current = currentScopeFiles(repo);
   // With no scope files left at all (#396 chose silence for a deleted .scopes/), nothing is named.
   if (sameAgentTexts(current, options.recorded) || Object.keys(current).length === 0) return [];
+  // Replanning refuses two files for one agent, so the duplicate is named instead of the replan hint.
+  const duplicate = duplicateScopeMessage(current);
+  if (duplicate !== undefined) return [duplicate];
   const command = options.keepBase ? "sarhad start --keep-base --replan" : "sarhad start --replan";
   const recordedKeys = new Set(agentTextKeys(options.recorded));
   const currentAgents = new Set(Object.keys(current).map(agentName));
