@@ -65,6 +65,8 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
     const first = fileOf.get(agent);
     if (first !== undefined) return { ok: false, message: `.scopes/${first} and .scopes/${fileName} both name agent ${agent}; keep one file per agent` };
     fileOf.set(agent, fileName);
+    // Globs of this file whose `add` is an untagged plain yes/no/on/off: YAML 1.2 reads those as strings, so they are refused as booleans, not names
+    const plainWordAdd = new Set<string>();
     let doc: Record<string, unknown>;
     try {
       // Only a document with no content reads as no rules; `null` or `~` is a bare scalar like any other.
@@ -84,6 +86,16 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       }
       if (isMap(contents) && contents.items.some((pair) => hasNullTag(targetOf(pair.key)) || hasNullTag(targetOf(pair.value)) || hasNullField(pair.value))) {
         return { ok: false, message: `.scopes/${fileName}: "null" is not a glob or a rule` };
+      }
+      if (isMap(contents)) {
+        for (const pair of contents.items) {
+          const rule = isMap(pair.value) ? pair.value : undefined;
+          const add = rule?.items.find((field) => isScalar(field.key) && field.key.value === "add")?.value;
+          const isYamlBoolWord = isScalar(add) && add.type === "PLAIN" && add.tag === undefined && /^(yes|no|on|off)$/i.test(String(add.value));
+          if (isYamlBoolWord) {
+            plainWordAdd.add(String(isScalar(pair.key) ? pair.key.value : pair.key));
+          }
+        }
       }
       doc = (parse(text) ?? (isEmptyDocument(text) ? {} : null)) as Record<string, unknown>;
     } catch (error: unknown) {
@@ -132,7 +144,7 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       }
       // A scalar edit is one name; as a string, includes() would match by substring
       const edit = typeof options.edit === "string" ? [options.edit] : options.edit ?? [];
-      const add = parseAdd(addValueOf(value), { glob, fileName });
+      const add = parseAdd(addValueOf(value), { glob, fileName, plainWord: plainWordAdd.has(glob) });
       if (!add.ok) return add;
       const prefixes = add.addPrefixes ? { addPrefixes: add.addPrefixes } : {};
       const names = add.addNames ? { addNames: add.addNames } : {};
