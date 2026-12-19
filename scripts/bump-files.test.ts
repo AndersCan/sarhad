@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { bumpProblems, extractBumps } from "./bump-files.ts";
 
 test("a bump file's frontmatter gives each package and level, quoted or not", () => {
-  assert.deepEqual(extractBumps("---\n\"sarhad\": minor\nother: 'patch'\n---\n\nText.\n"), [
+  assert.deepEqual(extractBumps("---\n\"sarhad\": minor\nother: 'patch'\n  indented: minor\n---\n\nText.\n"), [
     { name: "sarhad", level: "minor" },
     { name: "other", level: "patch" },
+    { name: "indented", level: "minor" },
   ]);
 });
 
@@ -25,4 +26,9 @@ test("a misspelt package name is a problem, since bumpy would ignore it", () => 
 
 test("a major is a problem", () => {
   assert.match(bumpProblems("---\nsarhad: major\n---\n", "sarhad")[0] ?? "", /major/);
+});
+
+test("an indented major is a problem too, since bumpy still plans it", () => {
+  assert.match(bumpProblems("---\n  sarhad: major\n---\n", "sarhad")[0] ?? "", /major/);
+  assert.match(bumpProblems("---\n\tsarhad: major\n---\n", "sarhad")[0] ?? "", /major/);
 });
