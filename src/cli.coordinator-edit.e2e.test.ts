@@ -145,13 +145,29 @@ test("rebase HEAD refuses when an agent's committed CREEP would be absorbed, nam
   assert.equal(refused.stdout, "");
 });
 
-test("rebase main over upstream commits that no scope claims still moves the base", () => {
+test("rebase HEAD refuses an unclaimed commit that another remote branch holds", () => {
+  const dir = initRepo();
+  assert.equal(cli(["start", dir]).status, 0);
+  commit(dir, { file: "src/other.ts", text: "export const b = 2;\n", message: "agent: creep" });
+  git(dir, { args: ["update-ref", "refs/remotes/origin/other-branch", "HEAD"] });
+
+  const refused = cli(["rebase", "HEAD", dir]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /^ {2}src\/other\.ts$/m);
+  assert.equal(refused.stdout, "");
+});
+
+test("rebase main moves the base over commits its upstream holds, and refuses the same path on HEAD", () => {
   const dir = initRepo();
   git(dir, { args: ["branch", "-M", "main"] });
   git(dir, { args: ["switch", "-qc", "work"] });
   assert.equal(cli(["start", dir]).status, 0);
   git(dir, { args: ["switch", "-q", "main"] });
   commit(dir, { file: "docs/readme.md", text: "upstream\n", message: "upstream: docs" });
+  git(dir, { args: ["remote", "add", "origin", dir] });
+  git(dir, { args: ["update-ref", "refs/remotes/origin/main", "main"] });
+  git(dir, { args: ["config", "branch.main.remote", "origin"] });
+  git(dir, { args: ["config", "branch.main.merge", "refs/heads/main"] });
   git(dir, { args: ["switch", "-q", "work"] });
   git(dir, { args: ["rebase", "-q", "main"] });
 
