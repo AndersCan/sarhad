@@ -2,6 +2,7 @@
 import { addGranted, addNamesOf, addPrefixes, type AddRule } from "./add.ts";
 import type { Finding } from "../overlap.ts";
 import { grantsSomething, type Scope } from "../scopes.ts";
+import { globsOverlap } from "./glob-overlap.ts";
 type Rule = Scope["rule"];
 import { isAncestorAgent, nameFindings, parentOf } from "../nest/names.ts";
 
@@ -92,7 +93,7 @@ function ownsAddPrefixes(child: Scope, options: OwnsAddPrefixesOptions): boolean
       if (scope.agent === parent.agent) return false;
       if (isAncestorAgent(scope.agent, { of: parent.agent })) return false;
       if (isAncestorAgent(parent.agent, { of: scope.agent })) return false;
-      if (!scope.re.test(child.glob) && !child.re.test(scope.glob)) return false;
+      if (!globsOverlap(scope.glob, child.glob)) return false;
       return addPrefixes(scope.rule).some((prefix) => namePrefix.startsWith(prefix) && prefix.length > ownerPrefix.length);
     });
     if (rival) return false;
@@ -103,7 +104,7 @@ function ownsAddPrefixes(child: Scope, options: OwnsAddPrefixesOptions): boolean
       if (scope.agent === parent.agent) return false;
       if (isAncestorAgent(scope.agent, { of: parent.agent })) return false;
       if (isAncestorAgent(parent.agent, { of: scope.agent })) return false;
-      if (!scope.re.test(child.glob) && !child.re.test(scope.glob)) return false;
+      if (!globsOverlap(scope.glob, child.glob)) return false;
       return nameRank(scope.rule, { name }) > ownerRank;
     });
     if (rival) return false;
