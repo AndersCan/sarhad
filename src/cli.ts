@@ -365,6 +365,8 @@ function addScopeLayers(options: LayerRecordOptions): LayerStep {
   } catch {
     // Unreadable scope files count as removed, so every recorded agent is refused.
   }
+  // A rename alone is no layer: the same agents and texts under new file names (addLayer would refuse them as removed).
+  if (!sameFiles(recorded.files, current) && sameAgentTexts(recorded.files, current)) return renamedStep({ base, scopesFile, recorded, current });
   const outcome = guardedLayer(recorded.files, { current, changed, pending });
   const shortBase = base.slice(0, 12);
   if (!outcome.ok) {
@@ -378,6 +380,28 @@ function addScopeLayers(options: LayerRecordOptions): LayerStep {
     console.log(addedLine(added, { base: shortBase }));
   }
   return { step: "added", write };
+}
+
+interface RenamedStepOptions {
+  base: string;
+  scopesFile: string;
+  recorded: { files: Record<string, string>; replans: number };
+  current: Record<string, string>;
+}
+
+/** Scope files renamed with the same agents and texts: the record takes the current names and says what moved. Not a replan. */
+function renamedStep(options: RenamedStepOptions): { step: "added"; write: () => void } {
+  const { base, scopesFile, recorded, current } = options;
+  const pairs: string[] = [];
+  for (const oldName of Object.keys(recorded.files).sort()) {
+    const agent = oldName.replace(/\.ya?ml$/, "");
+    const newName = Object.keys(current).find((name) => name.replace(/\.ya?ml$/, "") === agent);
+    if (newName !== undefined && newName !== oldName) pairs.push(`${oldName} -> ${newName}`);
+  }
+  const shortBase = base.slice(0, 12);
+  const renamedList = pairs.join(", ");
+  const line = `scope files renamed on base ${shortBase}: ${renamedList}; nothing replaced`;
+  return { step: "added", write: () => { writeRecord(scopesFile, { files: current, replans: recorded.replans }); console.log(line); } };
 }
 
 /**
@@ -403,20 +427,7 @@ function replanStep(options: ReplanStepOptions): ReplanStep {
       };
     }
     if (sameFiles(recorded.files, current)) return { step: "same" };
-    // Same agents and texts under new file names: not a replan; the record takes the current names and says what moved.
-    if (sameAgentTexts(recorded.files, current)) {
-      const pairs: string[] = [];
-      const oldNames = Object.keys(recorded.files).sort();
-      for (const oldName of oldNames) {
-        const agent = oldName.replace(/\.ya?ml$/, "");
-        const newName = Object.keys(current).find((name) => name.replace(/\.ya?ml$/, "") === agent);
-        if (newName !== undefined && newName !== oldName) pairs.push(`${oldName} -> ${newName}`);
-      }
-      const shortBase = base.slice(0, 12);
-      const renamedList = pairs.join(", ");
-      const line = `scope files renamed on base ${shortBase}: ${renamedList}; nothing replaced`;
-      return { step: "added", write: () => { writeRecord(scopesFile, { files: current, replans: recorded.replans }); console.log(line); } };
-    }
+    if (sameAgentTexts(recorded.files, current)) return renamedStep({ base, scopesFile, recorded, current });
   }
   const count = recorded.replans + 1;
   const lines = replanLines(replanOf(recorded.files, { current, pending }), { base: base.slice(0, 12), count });

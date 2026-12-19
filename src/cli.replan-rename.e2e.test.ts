@@ -81,3 +81,18 @@ test("a text change to the scope file is still a replan and counts as replan 1",
   assert.match(replanned.stdout, /\(replan 1\): dropped none; added none; changed a\n/);
   assert.equal(check(dir).replans, 1);
 });
+
+test("a plain start after a scope file is only renamed is accepted, records the new name, and is not refused as removed", () => {
+  const dir = startedRepo();
+  write(dir, { "src/a.ts": "export function a(x: number){return 1;}\n" });
+  renameSync(join(dir, ".scopes/a.yaml"), join(dir, ".scopes/a.yml"));
+  const started = cli(["start", dir]);
+  assert.equal(started.status, 0, started.stderr);
+  assert.doesNotMatch(started.stderr, /removed since recorded/);
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).stdout.trim();
+  const shortHead = head.slice(0, 12);
+  assert.ok(started.stdout.startsWith(`scope files renamed on base ${shortHead}: a.yaml -> a.yml; nothing replaced\n`), started.stdout);
+  const report = check(dir);
+  assert.equal(report.replans, 0);
+  assert.deepEqual(report.changes.find((change) => change.file === "src/a.ts")?.agents, ["a"]);
+});
