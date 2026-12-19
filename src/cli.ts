@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { fileChanges, git, gitFields, isAncestor, SNAPSHOT_MESSAGE, snapshotCommit, stateDir, upstreamOf } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
+import { shellQuote } from "./shell.ts";
 import { sameApi } from "./api-order.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { nestFindings } from "./grant/grant.ts";
@@ -1370,11 +1371,4 @@ function discardCommand(repo: string, options: DiscardCommandOptions): string {
 function shellWords(texts: string[]): string {
   const words = texts.map(shellQuote);
   return words.join(" ");
-}
-
-/** `text` as one shell word: unchanged when it holds only characters no shell treats specially, else single-quoted. */
-function shellQuote(text: string): string {
-  if (/^[\w./@%+=:,-]+$/.test(text)) return text;
-  const escaped = text.replaceAll("'", `'\\''`);
-  return `'${escaped}'`;
 }
