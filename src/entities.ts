@@ -113,6 +113,15 @@ function partOf(tokens: Node[], options: PartOfOptions): EntityPart {
 interface StatementUnitsOptions {
   roots: Node[]; // the root node's children, in document order
   tops: Node[]; // outer nodes of the top-level entities
+  markerRows: Set<number>; // rows holding a conflict marker
+}
+
+// Git's exact marker forms: `<<<<<<< label`, bare `=======`, `>>>>>>> label`, `||||||| base`.
+const CONFLICT_MARKER = /^(?:<{7}(?: .*)?|={7}|>{7}(?: .*)?|\|{7}(?: .*)?)$/m;
+
+/** Same text with every conflict marker line blanked (spaces, newlines kept), so offsets and rows stay put. */
+function maskConflictMarkers(text: string): string {
+  return text.replace(new RegExp(CONFLICT_MARKER.source, "gm"), (line) => line.replace(/[^\n]/g, " "));
 }
 
 /** One hash per root child that holds statement tokens and no top-level entity or syntax error; any other root child gives none. */
@@ -129,7 +138,8 @@ function statementUnits(tokens: Node[], options: StatementUnitsOptions): string[
   for (const [index, texts] of groups) {
     const node = options.roots[index];
     if (node.hasError) continue;
-    if (options.tops.some((top) => top.startIndex >= node.startIndex && top.endIndex <= node.endIndex)) continue;
+    const spansMarker = [...options.markerRows].some((row) => row >= node.startPosition.row && row <= node.endPosition.row);
+    if (!spansMarker && options.tops.some((top) => top.startIndex >= node.startIndex && top.endIndex <= node.endIndex)) continue;
     units.push(h(texts.join("\u0001")));
   }
   return units;
@@ -205,12 +215,17 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
       return importNodes.some((o) => token.startIndex >= o.startIndex && token.endIndex <= o.endIndex);
     }
     const statementTokens = rest.filter((t) => !isImport(t));
+    // Units come from a parse with conflict markers blanked: a marker glued to the next statement is a syntax error there.
+    const masked = maskConflictMarkers(text);
+    const maskedRoots = masked === text ? tree.rootNode.children : parser.parse(masked)!.rootNode.children;
+    const markerRows = new Set(text.split("\n").flatMap((line, row) => (CONFLICT_MARKER.test(line) ? [row] : [])));
+    const unitTokens = statementTokens.filter((t) => !markerRows.has(t.startPosition.row));
     out.push({ path: "<top-level>", name: "<top-level>", kind: "module", parent: null, exported: false,
       text: rowTexts.join("\n"), startLine: rows[0] + 1, endLine: rows[rows.length - 1] + 1,
       lines: rows.map((r) => r + 1),
       parts: {
         imports: partOf(rest.filter(isImport), { text }),
-        statements: { ...partOf(statementTokens, { text }), units: statementUnits(statementTokens, { roots: tree.rootNode.children, tops }) },
+        statements: { ...partOf(statementTokens, { text }), units: statementUnits(unitTokens, { roots: maskedRoots, tops, markerRows }) },
       },
       tokens: h(toks), shape: h(toks), header: "", suppressions: suppressionsOf(rest) });
   }

@@ -53,7 +53,7 @@ A rename needs the old and new names in `edit`. A move needs an `edit` entry nam
 
 ### Imports and statements
 
-Imports and other top-level statements are one `<top-level>` entity per file. Import and re-export lines are claimed by any scope on that file that grants something; new top-level statements need `add`, `append` or `any`; changing, deleting or reordering an existing one needs `any` (a statement that holds an entity, such as a `describe` holding tests, or that does not parse, may still change under `add` or `append`); a scope that grants nothing claims neither. In Zig an import is a declaration (`const std = @import("std");`), so adding one needs `add` like any new declaration.
+Imports and other top-level statements are one `<top-level>` entity per file. Import and re-export lines are claimed by any scope on that file that grants something; new top-level statements need `add`, `append` or `any`; changing, deleting or reordering an existing one needs `any` (a statement that holds an entity, such as a `describe` holding tests, or that does not parse, may still change under `add` or `append`); a scope that grants nothing claims neither. Git conflict marker lines (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`) are ignored when finding statements, so a statement right after them is judged like any other, and a statement that a conflict block cuts counts as an edit, never as claimed under `add` or `append`. In Zig an import is a declaration (`const std = @import("std");`), so adding one needs `add` like any new declaration.
 
 ### Globs
 
