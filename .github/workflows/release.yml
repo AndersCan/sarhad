@@ -100,8 +100,8 @@ jobs:
       # Trusted publishing needs npm >= 11.5.1.
       - run: npm install -g npm@latest
       - run: npm ci
+      # Tests already ran on this commit in test.yml (push to main), so only the build check repeats here.
       - run: npm run typecheck
-      - run: npm test
       # dist/ and grammars/ are git-ignored, so the build leaves the tree clean for bumpy's check.
       # .npmrc sets ignore-scripts, so the build runs here rather than in a prepack script.
       - run: npm run build
