@@ -43,3 +43,10 @@ test("a child name start is granted by a parent with add true", () => {
     true,
   );
 });
+
+test("a plain yes add (read as a string under YAML 1.2) is a shape error, not the exact name yes", () => {
+  assert.deepEqual(parseAdd("yes", { ...options, plainWord: true }), {
+    ok: false,
+    message: 'scope "src/a.ts" in .scopes/a.yaml: add must be true, false, or name patterns such as "total*"',
+  });
+});

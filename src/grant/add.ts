@@ -13,6 +13,8 @@ export interface AddRule {
 export interface AddOptions {
   glob: string;
   fileName: string;
+  /** True when the YAML wrote `add` as a plain word that YAML 1.1 reads as a boolean (`yes`, `off`): refused, not a name. */
+  plainWord?: boolean;
 }
 
 export type ParsedAdd =
@@ -30,7 +32,7 @@ export function parseAdd(value: unknown, options: AddOptions): ParsedAdd {
   const isAbsent = value === undefined || value === null;
   if (isAbsent || value === false) return { ok: true, add: false };
   if (value === true) return { ok: true, add: true };
-  if (typeof value === "string") return parsePatterns([value], options);
+  if (typeof value === "string") return options.plainWord ? shapeError(options) : parsePatterns([value], options);
   if (Array.isArray(value)) {
     if (!value.every(isString)) return shapeError(options);
     return parsePatterns(value, options);
