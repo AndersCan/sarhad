@@ -24,7 +24,9 @@ function sarhad(args: string[], options: SarhadOptions) {
 }
 
 function git(cwd: string, options: GitOptions): void {
-  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  // Fixed dates keep each commit's SHA the same on every run: the conflict prompt names the sides' short SHAs, and their tokens move the chunk budget.
+  const date = "1700000000 +0000";
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
   spawnSync("git", options.args, { cwd, encoding: "utf8", timeout: 60_000, env });
 }
 
