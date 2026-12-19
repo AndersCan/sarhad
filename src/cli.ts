@@ -299,20 +299,23 @@ function staleScopeWarnings(repo: string, options: StaleScopeOptions): string[] 
   const current = currentScopeFiles(repo);
   // With no scope files left at all (#396 chose silence for a deleted .scopes/), nothing is named.
   if (sameAgentTexts(current, options.recorded) || Object.keys(current).length === 0) return [];
-  // Replanning refuses two files for one agent, so the duplicate is named instead of the replan hint.
-  const duplicate = duplicateScopeMessage(current);
-  if (duplicate !== undefined) return [duplicate];
+  // Replanning refuses two files for one agent, so the duplicate is named instead of the replan hint; other agents' warnings still follow.
+  const duplicate = duplicateScopeMessage(Object.keys(current));
   const command = options.keepBase ? "sarhad start --keep-base --replan" : "sarhad start --replan";
   const recordedKeys = new Set(agentTextKeys(options.recorded));
   const currentAgents = new Set(Object.keys(current).map(agentName));
+  // The duplicated agent's own files are not named with a replan hint: the duplicate line stands for them.
+  const names = Object.keys(current).map(agentName);
+  const duplicated = new Set(names.filter((agent, index) => names.indexOf(agent) !== index));
   const stale: string[] = [];
   for (const [name, text] of Object.entries(current)) {
-    if (!recordedKeys.has(JSON.stringify([agentName(name), text]))) stale.push(name);
+    if (!duplicated.has(agentName(name)) && !recordedKeys.has(JSON.stringify([agentName(name), text]))) stale.push(name);
   }
   for (const name of Object.keys(options.recorded)) {
     if (!currentAgents.has(agentName(name))) stale.push(name);
   }
-  return stale.map((name) => `.scopes/${name} changed since start; check still uses the recorded scopes: run '${command} ${repo}' to use it`);
+  const warnings = stale.map((name) => `.scopes/${name} changed since start; check still uses the recorded scopes: run '${command} ${repo}' to use it`);
+  return duplicate === undefined ? warnings : [duplicate, ...warnings];
 }
 
 function sameFiles(left: Record<string, string>, right: Record<string, string>): boolean {

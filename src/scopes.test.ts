@@ -16,6 +16,12 @@ test("sarhad#94: alpha.yaml beside alpha.yml is refused, naming both files", () 
   assert.deepEqual(parsed, { ok: false, message: ".scopes/alpha.yaml and .scopes/alpha.yml both name agent alpha; keep one file per agent" });
 });
 
+test("a YAML error in an earlier file is reported before the duplicate, as on main", () => {
+  const parsed = parseScopes({ "a.yaml": "src/a.ts: [\n", "a.yml": "src/a.ts: any\n" });
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.ok ? "" : parsed.message, /^\.scopes\/a\.yaml: /);
+});
+
 test("sarhad#94: two agents' files with other names are not duplicates", () => {
   assert.equal(parseScopes({ "alpha.yaml": "src/a.ts: any\n", "beta.yml": "src/b.ts: any\n" }).ok, true);
 });
