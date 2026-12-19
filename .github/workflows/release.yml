@@ -10,15 +10,16 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
-  # Per ref: serialize a branch's releases, never cancel one in flight.
-  group: bumpy-release-${{ github.ref }}
-  cancel-in-progress: false
+  # Pushes: serialize a branch's releases, never cancel one in flight. PRs: each PR's latest check wins.
+  group: bumpy-release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -31,6 +32,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
       - run: npm ci
       - run: npm run bump:check
       - name: bumpy check (a version PR passes)
@@ -72,6 +74,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
       - run: npm ci
       - id: plan
         run: npx bumpy ci plan
@@ -93,6 +96,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
       # Trusted publishing needs npm >= 11.5.1.
       - run: npm install -g npm@latest
       - run: npm ci

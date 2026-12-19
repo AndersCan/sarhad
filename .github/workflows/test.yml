@@ -2,12 +2,19 @@
 name: test
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    # Markdown only: no test reads a .md file from the repo (fixtures are written per test).
+    paths-ignore: ["**/*.md"]
   push:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -15,6 +22,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
