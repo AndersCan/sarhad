@@ -695,9 +695,12 @@ async function start(input: string, options: StartOptions): Promise<number> {
     // A base HEAD no longer holds (amended or rebased away) is replaced too: its CREEP changes are named by the WARN.
     if (!headUnmoved && previousHead !== "") replaced = { base: previous, scopesFile: previousScopesFile, keepable: movedPast };
     // A replan would record the pending edits in a new base without a check: refuse before anything is written.
-    const replanOverPending = movedPast && replan && base !== head;
+    const replanOverPending = !headUnmoved && previousHead !== "" && replan && base !== head;
     if (replanOverPending) {
-      console.error(`sarhad: HEAD moved past base ${previousShort} and edits are pending, so --replan would record them in a new base unchecked; run 'sarhad start --keep-base --replan ${repo}' to replan on the recorded base, or commit or stash the edits first; nothing changed`);
+      // --keep-base only works while the recorded base is an ancestor of HEAD; after an amend it is not, so only the commit-or-stash advice applies.
+      const keepBaseAdvice = movedPast ? ` run 'sarhad start --keep-base --replan ${repo}' to replan on the recorded base, or` : "";
+      const moved = movedPast ? "moved past" : "moved off";
+      console.error(`sarhad: HEAD ${moved} base ${previousShort} and edits are pending, so --replan would record them in a new base unchecked;${keepBaseAdvice} commit or stash the edits first; nothing changed`);
       return 2;
     }
     if (headUnmoved && editsPending) {

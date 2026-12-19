@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 
 interface GitOptions { args: string[] }
-interface PendingOptions { uncommittedEdit: boolean }
+interface PendingOptions { uncommittedEdit: boolean; amend?: boolean }
 interface SourceOptions { bBody: string }
 
 const dirs: string[] = [];
@@ -62,7 +62,8 @@ function repoPastBase(options: PendingOptions): string {
   assert.equal(cli(["start", dir]).status, 0);
   write(dir, { "src/a.ts": source("3", { bBody: "2" }) });
   git(dir, { args: ["add", "-A"] });
-  git(dir, { args: ["commit", "-qm", "change a"] });
+  // An amend replaces HEAD with a commit that does not descend from the recorded base.
+  git(dir, { args: options.amend ? ["commit", "-q", "--amend", "-m", "base amended"] : ["commit", "-qm", "change a"] });
   if (options.uncommittedEdit) {
     write(dir, { "src/a.ts": source("3", { bBody: "4" }) });
     write(dir, { ".scopes/x.yaml": "src/a.ts:\n  edit: [a, b]\n" });
@@ -84,6 +85,24 @@ test("start --replan with uncommitted edits after HEAD moved past the base refus
   assert.match(replanned.stderr, /--keep-base/);
   assert.equal(recordedBase(dir), before);
   assert.doesNotMatch(replanned.stdout, /recorded/);
+});
+
+test("start --replan with uncommitted edits after HEAD was amended past the base refuses and keeps the recorded base", () => {
+  const dir = repoPastBase({ uncommittedEdit: true, amend: true });
+  const before = recordedBase(dir);
+  const replanned = cli(["start", "--replan", dir]);
+  assert.equal(replanned.status, 2, replanned.stdout + replanned.stderr);
+  assert.match(replanned.stderr, /HEAD moved off base /);
+  assert.doesNotMatch(replanned.stderr, /--keep-base/);
+  assert.equal(recordedBase(dir), before);
+  assert.doesNotMatch(replanned.stdout, /recorded/);
+});
+
+test("start --replan on a clean tree after HEAD was amended past the base still exits 0", () => {
+  const dir = repoPastBase({ uncommittedEdit: false, amend: true });
+  write(dir, { ".scopes/x.yaml": "src/a.ts:\n  edit: [a, b]\n" });
+  const replanned = cli(["start", "--replan", dir]);
+  assert.equal(replanned.status, 0, replanned.stderr);
 });
 
 test("start --replan on a clean tree after HEAD moved past the base still records a new base and exits 0", () => {
