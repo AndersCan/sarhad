@@ -88,3 +88,33 @@ test("negative: an import named in no part of the unit, doc comment included, is
   assert.equal(result.units.length, 1);
   assert.deepEqual((result.units[0]?.context ?? []).filter((entry) => entry.import), []);
 });
+
+test("a {@link} in a plain // comment is not a use of the import, so the import is not a context entry", async () => {
+  const file = "src/a.ts";
+  const source = text(
+    IMPORT_LINE,
+    "",
+    "// see {@link format}",
+    "export function total(n: number): string {",
+    STUB,
+    "}",
+  );
+  const result = await matchedUnits(file, { text: source, match: MATCH });
+  assert.equal(result.units.length, 1);
+  assert.deepEqual((result.units[0]?.context ?? []).filter((entry) => entry.import), []);
+});
+
+test("a {@link} in a plain /* */ comment is not a use of the import, so the import is not a context entry", async () => {
+  const file = "src/a.ts";
+  const source = text(
+    IMPORT_LINE,
+    "",
+    "/* {@link format} */",
+    "export function total(n: number): string {",
+    STUB,
+    "}",
+  );
+  const result = await matchedUnits(file, { text: source, match: MATCH });
+  assert.equal(result.units.length, 1);
+  assert.deepEqual((result.units[0]?.context ?? []).filter((entry) => entry.import), []);
+});
