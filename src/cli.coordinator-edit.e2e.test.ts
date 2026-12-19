@@ -170,4 +170,40 @@ test("rebase main over upstream commits that no scope claims still moves the bas
   const rebased = cli(["rebase", "main", dir]);
   assert.equal(rebased.status, 0, rebased.stdout + rebased.stderr);
   assert.match(rebased.stdout, /base moved [0-9a-f]{12} -> [0-9a-f]{12} \(1 commit brought in\)/);
+
+  // The same unscoped path committed on the current branch is CREEP, so the pass above comes from the exclusion of main.
+  commit(dir, { file: "docs/readme.md", text: "work\n", message: "work: docs" });
+  const refused = cli(["rebase", "HEAD", dir]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /^ {2}docs\/readme\.md$/m);
+});
+
+test("rebase HEAD refuses when an agent branch's CREEP was merged into the planner's branch, naming the path", () => {
+  const dir = initRepo();
+  git(dir, { args: ["branch", "-M", "main"] });
+  git(dir, { args: ["switch", "-qc", "feat"] });
+  assert.equal(cli(["start", dir]).status, 0);
+  git(dir, { args: ["switch", "-qc", "agent-x"] });
+  commit(dir, { file: "src/other.ts", text: 'export function name(): string { return "y"; }\n', message: "agent: rename" });
+  git(dir, { args: ["switch", "-q", "feat"] });
+  git(dir, { args: ["merge", "-q", "agent-x"] });
+
+  const refused = cli(["rebase", "HEAD", dir]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /^ {2}src\/other\.ts$/m);
+  assert.equal(refused.stdout, "");
+});
+
+test("rebase HEAD refuses a rename of an unclaimed file into a claimed path, naming the old path", () => {
+  const dir = initRepo();
+  assert.equal(cli(["start", dir]).status, 0);
+  git(dir, { args: ["rm", "-q", "src/money.ts"] });
+  git(dir, { args: ["commit", "-qm", "planner: drop money"] });
+  git(dir, { args: ["mv", "src/other.ts", "src/money.ts"] });
+  git(dir, { args: ["commit", "-qm", "agent: move name"] });
+
+  const refused = cli(["rebase", "HEAD", dir]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /^ {2}src\/other\.ts$/m);
+  assert.doesNotMatch(refused.stderr, /src\/money\.ts/);
 });

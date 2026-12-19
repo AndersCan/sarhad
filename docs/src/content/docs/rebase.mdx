@@ -48,7 +48,7 @@ Refusals exit 2. `sarhad rebase` refuses when:
 - `<onto>` does not contain the recorded base. The base only moves forward.
 - HEAD does not contain `<onto>`. Run `git rebase <onto>` first.
 - `start` took the base with uncommitted edits. Run `sarhad check`, commit the edits, then run `sarhad start` again before rebasing.
-- A commit that only this branch holds changes a path no scope claims. Such a commit is CREEP the base would absorb, so `sarhad rebase` names each path and exits 2 without moving the base. Commits upstream already has (on `main`, another branch or a remote) are not checked. A planner's own path goes past the check with `--hand-fix <path>`, repeatable; a directory prefix covers the files under it.
+- A commit that only this branch holds changes a path no scope claims. Such a commit is CREEP the base would absorb, so `sarhad rebase` names each path and exits 2 without moving the base. Commits upstream already has (on `<onto>`, a remote-tracking ref, or a local branch with an upstream) are not checked; a branch with no upstream, merged into this one, is still checked. A rename lists both its old and new paths. A planner's own path goes past the check with `--hand-fix <path>`, repeatable; a directory prefix covers the files under it.
 
 When the recorded base is no longer an ancestor of HEAD, as after a rebase that rewrote the commits `start` ran on, `check` prints a `WARN` naming the base. `sarhad rebase` cannot move such a base.
 

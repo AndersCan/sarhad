@@ -912,7 +912,7 @@ async function rebase(cmd: Rebase): Promise<number> {
     const containers = containersOf(agentsOf(recordedFiles.files));
     const claiming = parsedScopes.scopes.filter((scope) => !containers.has(scope.agent));
     const head = git(repo, ["rev-parse", "--symbolic-full-name", "HEAD"]);
-    const unclaimed = branchOnlyPaths(repo, { base, onto, head }).filter((path) => !claiming.some((scope) => scope.re.test(path)));
+    const unclaimed = branchOnlyPaths(repo, { base, onto, head, ontoName: cmd.onto }).filter((path) => !claiming.some((scope) => scope.re.test(path)));
     const uncovered = unclaimed.filter((path) => !cmd.handFix.some((hand) => coversPath(hand, { path })));
     if (uncovered.length > 0) {
       const count = counted(uncovered.length, { noun: "path" });

@@ -133,17 +133,33 @@ export interface BranchOnlyPathsOptions {
   onto: string;
   /** The checked-out ref, refs/heads/<branch>, or "HEAD" when detached. */
   head: string;
+  /** The <onto> as the user typed it, so a branch name can be matched. */
+  ontoName: string;
 }
 
 /**
- * Repo-root relative paths touched by the commits in base..onto that no other local branch or remote holds, so
- * upstream's own commits do not count as the branch's, nor do the commits its own upstream tracking ref holds, which
- * would otherwise hide the branch's commits once pushed. A rename gives its new path.
+ * Repo-root paths of commits in base..onto that upstream does not hold. Upstream: remote refs, branches with an
+ * upstream, and onto when it is another local branch; never the current branch or its own upstream. A rename lists old and new paths.
  */
 export function branchOnlyPaths(repo: string, options: BranchOnlyPathsOptions): string[] {
   const own = attempt(git, { repo, args: ["rev-parse", "--symbolic-full-name", "@{u}"] })?.trim();
-  const others = git(repo, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"]).split("\n").filter((ref) => ref !== "" && ref !== options.head && ref !== own);
-  const out = git(repo, ["log", "--format=", "--name-only", "-z", "-M", `${options.base}..${options.onto}`, "--not", ...others]);
+  const lines = git(repo, ["for-each-ref", "--format=%(refname) %(upstream)", "refs/heads"]).split("\n");
+  const local: { ref: string; upstream: string }[] = [];
+  for (const line of lines) {
+    if (line === "") continue;
+    const [ref, upstream = ""] = line.split(" ");
+    local.push({ ref, upstream });
+  }
+  const remotes = git(repo, ["for-each-ref", "--format=%(refname)", "refs/remotes"]).split("\n");
+  const tracked: string[] = [];
+  let ontoBranch: string | undefined;
+  for (const entry of local) {
+    if (entry.upstream !== "") tracked.push(entry.ref);
+    if (entry.ref === `refs/heads/${options.ontoName}`) ontoBranch = entry.ref;
+  }
+  const candidates = [...remotes, ...tracked, ...(ontoBranch === undefined ? [] : [ontoBranch])];
+  const others = candidates.filter((ref) => ref !== "" && ref !== options.head && ref !== own);
+  const out = git(repo, ["log", "--format=", "--name-only", "-z", "--no-renames", `${options.base}..${options.onto}`, "--not", ...others]);
   return [...new Set(out.split("\0").filter((path) => path !== ""))];
 }
 
