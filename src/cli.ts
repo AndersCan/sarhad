@@ -836,15 +836,6 @@ async function snapshotOfCommit(at: CommitSnapshot): Promise<Snapshot[]> {
 interface Rebase {
   onto: string;
   repo: string;
-  handFix: string[];
-}
-
-interface CoversPathOptions { path: string }
-
-/** A hand-fix names a path or a directory prefix of it; a trailing slash on the hand-fix is ignored. */
-function coversPath(hand: string, options: CoversPathOptions): boolean {
-  const dir = hand.replace(/\/+$/, "");
-  return options.path === dir || options.path.startsWith(`${dir}/`);
 }
 
 /**
@@ -900,7 +891,7 @@ async function rebase(cmd: Rebase): Promise<number> {
     console.log(`base ${baseShort} is already ${cmd.onto}; nothing to move`);
     return 0;
   }
-  // The commits moving the base carry any agent's commit that no scope claims: refuse them unless a planner's hand edit covers the path.
+  // The commits moving the base carry any agent's commit that no scope claims: refuse them rather than absorb it.
   const recordedFiles: { files: Record<string, string> } = JSON.parse(readFileSync(recordedScopes, "utf8"));
   if (Object.keys(recordedFiles.files).length > 0) {
     const parsedScopes = parseScopes(recordedFiles.files);
@@ -913,12 +904,11 @@ async function rebase(cmd: Rebase): Promise<number> {
     const claiming = parsedScopes.scopes.filter((scope) => !containers.has(scope.agent));
     const head = git(repo, ["rev-parse", "--symbolic-full-name", "HEAD"]);
     const unclaimed = branchOnlyPaths(repo, { base, onto, head, ontoName: cmd.onto }).filter((path) => !claiming.some((scope) => scope.re.test(path)));
-    const uncovered = unclaimed.filter((path) => !cmd.handFix.some((hand) => coversPath(hand, { path })));
-    if (uncovered.length > 0) {
-      const count = counted(uncovered.length, { noun: "path" });
+    if (unclaimed.length > 0) {
+      const count = counted(unclaimed.length, { noun: "path" });
       console.error(`sarhad: rebase would move the base over ${count} no scope claims: CREEP it would absorb`);
-      for (const path of uncovered) console.error(`  ${path}`);
-      console.error(`sarhad: nothing moved; scope them, or pass --hand-fix <path> for planner edits`);
+      for (const path of unclaimed) console.error(`  ${path}`);
+      console.error(`sarhad: nothing moved; add each path to the agent's scope in .scopes/ and run 'sarhad start ${repo} --replan' (rebase keeps the scopes start recorded), or revert the commit`);
       return 2;
     }
   }

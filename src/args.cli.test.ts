@@ -44,14 +44,12 @@ test("a parse error that is not an unknown option is reported with the command's
 });
 
 test("parseArgs: rebase takes <onto> then an optional <repo>", () => {
-  assert.deepEqual(parseArgs(["rebase", "main"]), { ok: true, cmd: { kind: "rebase", onto: "main", repo: ".", handFix: [] } });
-  assert.deepEqual(parseArgs(["rebase", "main", "r"]), { ok: true, cmd: { kind: "rebase", onto: "main", repo: "r", handFix: [] } });
+  assert.deepEqual(parseArgs(["rebase", "main"]), { ok: true, cmd: { kind: "rebase", onto: "main", repo: "." } });
+  assert.deepEqual(parseArgs(["rebase", "main", "r"]), { ok: true, cmd: { kind: "rebase", onto: "main", repo: "r" } });
   assert.deepEqual(parseArgs(["rebase"]), usageError("rebase needs <onto>: the commit the branch was rebased onto", { usage: USAGE.rebase }));
   assert.deepEqual(parseArgs(["rebase", "main", "r", "x"]), usageError('rebase takes one <repo>; extra argument "x"', { usage: USAGE.rebase }));
   assert.deepEqual(parseArgs(["rebase", "main", "--json"]), usageError('unknown option "--json" for rebase', { usage: USAGE.rebase }));
   assert.deepEqual(parseArgs(["rebase", "main", "--max-tokens", "9"]), usageError('unknown option "--max-tokens" for rebase', { usage: USAGE.rebase }));
-  assert.deepEqual(parseArgs(["rebase", "main", "--hand-fix", "src/a.ts", "--hand-fix", "lib/"]), { ok: true, cmd: { kind: "rebase", onto: "main", repo: ".", handFix: ["src/a.ts", "lib/"] } });
-  assert.deepEqual(parseArgs(["check", "--hand-fix", "src/a.ts"]), usageError('unknown option "--hand-fix" for check', { usage: USAGE.check }));
 });
 
 function refusal(message: string) {

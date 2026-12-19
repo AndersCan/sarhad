@@ -77,9 +77,14 @@ test("a planner commit of its own paths, then rebase HEAD, leaves the planner's 
 
   git(dir, { args: ["add", "src/other.ts"] });
   git(dir, { args: ["commit", "-qm", "planner: fix name"] });
-  const rebased = cli(["rebase", "HEAD", "--hand-fix", "src/other.ts", dir]);
-  assert.equal(rebased.status, 0, rebased.stderr);
-  assert.match(rebased.stdout, /base moved [0-9a-f]{12} -> [0-9a-f]{12} \(1 commit brought in\)/);
+  // rebase HEAD refuses an unclaimed planner commit; claiming the path and replanning moves the base.
+  assert.equal(cli(["rebase", "HEAD", dir]).status, 2);
+  write(dir, { ".scopes/planner-01.yaml": "src/other.ts: {edit: [name]}\n" });
+  // Replan refuses while edits are pending past a moved HEAD: stash the agent's edit around it, then restore it for the check.
+  git(dir, { args: ["stash", "push", "-q", "--", "src/money.ts"] });
+  const replanned = cli(["start", dir, "--replan"]);
+  assert.equal(replanned.status, 0, replanned.stderr);
+  git(dir, { args: ["stash", "pop", "-q"] });
 
   const after1 = cli(["check", dir, "--json"]);
   assert.equal(after1.status, 0, after1.stdout + after1.stderr);
@@ -135,26 +140,9 @@ test("rebase HEAD refuses when an agent's committed CREEP would be absorbed, nam
   assert.match(refused.stderr, /2 paths no scope claims/);
   assert.match(refused.stderr, /^ {2}src\/other\.ts$/m);
   assert.match(refused.stderr, /^ {2}src\/hand\.ts$/m);
-  assert.match(refused.stderr, /--hand-fix <path>/);
+  assert.match(refused.stderr, /add each path to the agent's scope in \.scopes\/ and run 'sarhad start .* --replan'/);
   assert.match(refused.stderr, /nothing moved/);
   assert.equal(refused.stdout, "");
-
-  const onlyHand = cli(["rebase", "HEAD", "--hand-fix", "src/hand.ts", dir]);
-  assert.equal(onlyHand.status, 2, onlyHand.stdout + onlyHand.stderr);
-  assert.match(onlyHand.stderr, /1 path no scope claims/);
-  assert.match(onlyHand.stderr, /^ {2}src\/other\.ts$/m);
-  assert.doesNotMatch(onlyHand.stderr, /src\/hand\.ts/);
-});
-
-test("rebase HEAD with --hand-fix for both the planner's and the agent's path moves the base", () => {
-  const dir = initRepo();
-  assert.equal(cli(["start", dir]).status, 0);
-  commit(dir, { file: "src/other.ts", text: 'export function name(): string { return "y"; }\n', message: "agent: rename" });
-  commit(dir, { file: "src/hand.ts", text: "export const hand = 2;\n", message: "planner: hand fix" });
-
-  const passing = cli(["rebase", "HEAD", "--hand-fix", "src/hand.ts", "--hand-fix", "src/other.ts", dir]);
-  assert.equal(passing.status, 0, passing.stdout + passing.stderr);
-  assert.match(passing.stdout, /base moved [0-9a-f]{12} -> [0-9a-f]{12} \(2 commits brought in\)/);
 });
 
 test("rebase main over upstream commits that no scope claims still moves the base", () => {
