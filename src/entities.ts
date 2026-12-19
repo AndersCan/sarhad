@@ -113,6 +113,7 @@ function partOf(tokens: Node[], options: PartOfOptions): EntityPart {
 interface StatementUnitsOptions {
   roots: Node[]; // the root node's children, in document order
   tops: Node[]; // outer nodes of the top-level entities
+  markerRows: Set<number>; // rows holding a conflict marker
 }
 
 // Git's exact marker forms: `<<<<<<< label`, bare `=======`, `>>>>>>> label`, `||||||| base`.
@@ -137,7 +138,8 @@ function statementUnits(tokens: Node[], options: StatementUnitsOptions): string[
   for (const [index, texts] of groups) {
     const node = options.roots[index];
     if (node.hasError) continue;
-    if (options.tops.some((top) => top.startIndex >= node.startIndex && top.endIndex <= node.endIndex)) continue;
+    const spansMarker = [...options.markerRows].some((row) => row >= node.startPosition.row && row <= node.endPosition.row);
+    if (!spansMarker && options.tops.some((top) => top.startIndex >= node.startIndex && top.endIndex <= node.endIndex)) continue;
     units.push(h(texts.join("\u0001")));
   }
   return units;
@@ -223,7 +225,7 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
       lines: rows.map((r) => r + 1),
       parts: {
         imports: partOf(rest.filter(isImport), { text }),
-        statements: { ...partOf(statementTokens, { text }), units: statementUnits(unitTokens, { roots: maskedRoots, tops }) },
+        statements: { ...partOf(statementTokens, { text }), units: statementUnits(unitTokens, { roots: maskedRoots, tops, markerRows }) },
       },
       tokens: h(toks), shape: h(toks), header: "", suppressions: suppressionsOf(rest) });
   }

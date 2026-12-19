@@ -126,3 +126,9 @@ test("changing a substitution on a template line that looks like a conflict mark
   assert.deepEqual(agentsFor(top, { scopes: "src/p.ts:\n  add: true\n" }), []);
   assert.deepEqual(agentsFor(top, { scopes: "src/p.ts: any\n" }), ["f"]);
 });
+
+test("deleting a statement that a conflict block splits is not claimed by an add scope", async () => {
+  const split = 'const x = foo(\n<<<<<<< HEAD\n  a,\n=======\n  b,\n>>>>>>> topic\n);\n';
+  const top = await topOf("src/p.ts", { before: split + 'register("tax");\n', after: 'register("tax");\n' });
+  assert.deepEqual(agentsFor(top, { scopes: "src/p.ts:\n  add: true\n" }), []);
+});
