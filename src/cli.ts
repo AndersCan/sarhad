@@ -296,13 +296,19 @@ interface StaleScopeOptions {
 /** One warning per root scope file that is new or differs from its recorded text: check still judges by the recorded scopes. A rename alone with the same agent texts is no change, so it gives none. */
 function staleScopeWarnings(repo: string, options: StaleScopeOptions): string[] {
   const current = currentScopeFiles(repo);
-  if (sameAgentTexts(current, options.recorded)) return [];
+  // With no scope files left at all (#396 chose silence for a deleted .scopes/), nothing is named.
+  if (sameAgentTexts(current, options.recorded) || Object.keys(current).length === 0) return [];
   const command = options.keepBase ? "sarhad start --keep-base --replan" : "sarhad start --replan";
-  const warnings: string[] = [];
+  const recordedKeys = new Set(agentTextKeys(options.recorded));
+  const currentAgents = new Set(Object.keys(current).map(agentName));
+  const stale: string[] = [];
   for (const [name, text] of Object.entries(current)) {
-    if (options.recorded[name] !== text) warnings.push(`.scopes/${name} changed since start; check still uses the recorded scopes: run '${command} ${repo}' to use it`);
+    if (!recordedKeys.has(JSON.stringify([agentName(name), text]))) stale.push(name);
   }
-  return warnings;
+  for (const name of Object.keys(options.recorded)) {
+    if (!currentAgents.has(agentName(name))) stale.push(name);
+  }
+  return stale.map((name) => `.scopes/${name} changed since start; check still uses the recorded scopes: run '${command} ${repo}' to use it`);
 }
 
 function sameFiles(left: Record<string, string>, right: Record<string, string>): boolean {
@@ -321,8 +327,13 @@ function sameAgentTexts(files: Record<string, string>, other: Record<string, str
 /** Sorted keys of a scope file set: each file's agent name (extension dropped) and text. */
 function agentTextKeys(files: Record<string, string>): string[] {
   const keys: string[] = [];
-  for (const [name, text] of Object.entries(files)) keys.push(JSON.stringify([name.replace(/\.ya?ml$/, ""), text]));
+  for (const [name, text] of Object.entries(files)) keys.push(JSON.stringify([agentName(name), text]));
   return keys.sort();
+}
+
+/** A scope file's agent name: its file name without the extension. */
+function agentName(file: string): string {
+  return file.replace(/\.ya?ml$/, "");
 }
 
 function unchangedLine(shortBase: string): string {
