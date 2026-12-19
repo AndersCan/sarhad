@@ -139,3 +139,25 @@ test("a scope file renamed a.yaml -> a.yml with the same text gives no stale-sco
   const report = checkJson(dir);
   assert.deepEqual(report.warnings.filter((line) => line.includes("changed since start")), []);
 });
+
+/**
+ * A rename with the same text is no change, even when another scope file is edited in the same check: the renamed file
+ * is not named, the edited one is.
+ */
+test("a scope file renamed a.yaml -> a.yml with the same text gives no WARN for it, when another scope file is edited", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n", ".scopes/b.yaml": "src/b.ts: any\n" });
+  rmSync(join(dir, ".scopes/a.yaml"));
+  write(dir, { ".scopes/a.yml": "src/a.ts: any\n", ".scopes/b.yaml": "src/b.ts: any\ndocs/**: any\n" });
+  const checked = checkText(dir);
+  assert.doesNotMatch(checked.stdout, /\.scopes\/a\.yml changed since start/);
+  assert.match(checked.stdout, /^WARN \.scopes\/b\.yaml changed since start/m);
+});
+
+/** A root scope file deleted after start is named in a WARN on check, as a changed one is (sarhad#403). */
+test("a scope file deleted after start is named in a WARN on check, with the replan hint", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n", ".scopes/b.yaml": "src/b.ts: any\n" });
+  rmSync(join(dir, ".scopes/b.yaml"));
+  const checked = checkText(dir);
+  assert.match(checked.stdout, /^WARN \.scopes\/b\.yaml changed since start; check still uses the recorded scopes: run 'sarhad start --replan [^']+' to use it$/m);
+  assert.doesNotMatch(checked.stdout, /\.scopes\/a\.yaml changed since start/);
+});
