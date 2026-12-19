@@ -1,6 +1,6 @@
 /** End-to-end: check hints when the recorded base is an ancestor of the branch's upstream (main), so sarhad rebase main fixes it. */
 import { after, test } from "node:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -236,6 +236,19 @@ test("a branch that check saw at HEAD, then fast-forwarded into main, gets no al
 
   const { report } = checkJson(dir);
   assert.deepEqual(alsoOnWarnings(report), []);
+});
+
+test("an unwritable seen record does not make check fail", () => {
+  const dir = initRepo();
+  git(dir, { args: ["checkout", "-q", "-b", "feat"] });
+  assert.equal(cli(["start", dir]).status, 0);
+  // A directory where seen.json goes makes its rename fail; check must still succeed.
+  const cache = join(git(dir, { args: ["rev-parse", "--absolute-git-dir"] }), "sarhad", "cache");
+  const [entry] = readdirSync(cache);
+  mkdirSync(join(cache, entry, "seen.json"));
+
+  const { status } = checkJson(dir);
+  assert.equal(status, 0);
 });
 
 test("main gets a commit the branch did not make, after check saw the branch: the also-on hint still fires", () => {

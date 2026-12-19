@@ -305,15 +305,19 @@ interface RecordSeenOptions {
   head: string;
 }
 
-/** Appends head to the branch's list, dropping its older entries past the cap. Written to a temporary file and renamed, like writeRecord. */
+/** Appends head to the branch's list, dropping its older entries past the cap. Written to a temporary file and renamed, like writeRecord. Best effort: an unwritable record only means a later check cannot skip this HEAD. */
 function recordSeen(seenFile: string, options: RecordSeenOptions): void {
   const heads = readSeen(seenFile);
   const kept = (heads[options.branch] ?? []).filter((head) => head !== options.head);
   heads[options.branch] = [...kept, options.head].slice(-SEEN_CAP);
   const file: SeenFile = { version: SEEN_VERSION, heads };
   const temporary = `${seenFile}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(file));
-  renameSync(temporary, seenFile);
+  try {
+    writeFileSync(temporary, JSON.stringify(file));
+    renameSync(temporary, seenFile);
+  } catch {
+    // The cache is not worth failing check for; readSeen already treats a missing or unreadable record as none.
+  }
 }
 
 /** The scope files as they are now; unreadable ones count as none, so every recorded agent is refused or replaced. */
