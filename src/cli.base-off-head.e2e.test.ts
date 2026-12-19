@@ -123,3 +123,24 @@ test("start with uncommitted edits and no commits after adds no not-an-ancestor 
   const { report } = checkJson(dir);
   assert.deepEqual(notAncestorWarnings(report), []);
 });
+
+test("plain start after the recorded base is amended away prints the WARN for the CREEP it drops", () => {
+  const dir = initRepo();
+  const base = startOnFeat(dir);
+  write(dir, { "b.ts": "export const b = 2;\n" });
+  git(dir, { args: ["add", "-A"] });
+  git(dir, { args: ["commit", "-q", "--amend", "--no-edit"] });
+  const amended = git(dir, { args: ["rev-parse", "HEAD"] });
+  assert.notEqual(amended, base);
+
+  const { report } = checkJson(dir);
+  assert.ok(report.changes.some((change) => change.file === "b.ts" && change.creep), "b.ts change should be CREEP");
+  assert.equal(notAncestorWarnings(report).length, 1, `warnings: ${JSON.stringify(report.warnings)}`);
+
+  const start = cli(["start", dir]);
+  assert.equal(start.status, 0, `${start.stdout}${start.stderr}`);
+  const shortBase = base.slice(0, 12);
+  const line = start.stdout.split("\n").find((candidate) => candidate.startsWith("WARN base "));
+  assert.ok(line, `no WARN base line in: ${start.stdout}`);
+  assert.match(line, new RegExp(`^WARN base ${shortBase} replaced: check no longer reports the .*CREEP`));
+});

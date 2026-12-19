@@ -666,7 +666,8 @@ async function start(input: string, options: StartOptions): Promise<number> {
     if (stashed !== undefined) return stashedScopes({ repo, base: previous, scopesFile: previousScopesFile, replan, changed: stashed });
     if (keepBase) return keepRecordedBase({ repo, previous, previousHead, state, replan });
     const movedPast = !headUnmoved && previousHead !== "" && isAncestor(repo, { older: previousHead, newer: "HEAD" });
-    if (movedPast) replaced = { base: previous, scopesFile: previousScopesFile };
+    // A base HEAD no longer holds (amended or rebased away) is replaced too: its CREEP changes are named by the WARN.
+    if (!headUnmoved && previousHead !== "") replaced = { base: previous, scopesFile: previousScopesFile };
     // A replan would record the pending edits in a new base without a check: refuse before anything is written.
     const replanOverPending = movedPast && replan && base !== head;
     if (replanOverPending) {
