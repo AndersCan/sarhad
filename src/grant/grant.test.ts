@@ -116,6 +116,16 @@ const NEW_NAME: Change = {
   exported: true, headerChanged: false, line: 4, fileCreated: false, newSuppressions: [], linesAdded: 1, linesRemoved: 0,
 };
 
+test("a wildcard child glob whose rival wildcard owns a longer add prefix reaches outside the parent", () => {
+  const files = {
+    "a.yaml": 'src/**: {add: ["total*"]}\n',
+    "a.b.yaml": 'src/a*: {add: ["totalX*"]}\n',
+    "c.yaml": 'src/*.ts: {add: ["totalX*"]}\n',
+  };
+  const errors = nestFindings({ agents: ["a", "a.b", "c"], scopes: scopesOf(files) }).filter((finding) => finding.level === "ERROR");
+  assert.deepEqual(errors.map((finding) => finding.message), ["a.b reaches outside a: src/a*"]);
+});
+
 test("a child add pattern that takes names a sibling of its parent owns reaches outside the parent", () => {
   const files = {
     "p.yaml": "src/a.ts: { edit: [], add: true }\n",
