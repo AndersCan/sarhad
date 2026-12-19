@@ -2,7 +2,7 @@
 import { addNamesOf, addPrefixes, parseAdd } from "./grant/add.ts";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { isAlias, isMap, isScalar, parse, parseDocument } from "yaml";
+import { isAlias, isMap, isScalar, isSeq, parse, parseDocument } from "yaml";
 import type { Change } from "./diff.ts";
 
 /** `addPrefixes`: from `add: ["total*"]`, the starts of the new names the rule may add; `addNames`: from `add: ["total"]`, exact new names. Both absent when `add` is a boolean. */
@@ -46,6 +46,11 @@ export type ParsedScopes = { ok: true; scopes: Scope[] } | { ok: false; message:
 
 const NULL_TAG = "tag:yaml.org,2002:null";
 
+/** A YAML 1.1 merge key parses to a scalar whose value is a Symbol described as "<<"; under 1.2 it is a plain "<<" string and is refused elsewhere. */
+function isMergeKeyNode(node: unknown): boolean {
+  return isScalar(node) && typeof node.value === "symbol";
+}
+
 function hasNullTag(node: unknown): boolean {
   return typeof node === "object" && node !== null && "tag" in node && node.tag === NULL_TAG;
 }
@@ -78,11 +83,17 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
         return isAlias(node) ? node.resolve(document) : node;
       }
       // The fields of a rule (edit, add, ...) get the same check, including values reached through an alias.
+      // Under %YAML 1.1 a merge key (<<) is a Symbol-valued scalar; the fields it merges in are read into this rule, so they are checked too.
       function hasNullField(node: unknown): boolean {
         const rule = targetOf(node);
-        return isMap(rule) && rule.items.some((field) => hasNullTag(targetOf(field.key)) || hasNullTag(targetOf(field.value)));
+        return isMap(rule) && rule.items.some((field) => hasNullTag(targetOf(field.key)) || hasNullTag(targetOf(field.value)) || (isMergeKeyNode(field.key) && hasNullMerged(field.value)));
       }
-      if (isMap(contents) && contents.items.some((pair) => hasNullTag(targetOf(pair.key)) || hasNullTag(targetOf(pair.value)) || hasNullField(pair.value))) {
+      // A merge value is one mapping or a sequence of them (<<: [*a, *b]), each possibly an alias.
+      function hasNullMerged(node: unknown): boolean {
+        const merged = targetOf(node);
+        return isSeq(merged) ? merged.items.some(hasNullField) : hasNullField(merged);
+      }
+      if (isMap(contents) && contents.items.some((pair) => hasNullTag(targetOf(pair.key)) || hasNullTag(targetOf(pair.value)) || hasNullField(pair.value) || (isMergeKeyNode(pair.key) && hasNullMerged(pair.value)))) {
         return { ok: false, message: `.scopes/${fileName}: "null" is not a glob or a rule` };
       }
       doc = (parse(text) ?? (isEmptyDocument(text) ? {} : null)) as Record<string, unknown>;
