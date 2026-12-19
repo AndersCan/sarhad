@@ -117,6 +117,8 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
       }
       doc = (parse(text) ?? (isEmptyDocument(text) ? {} : null)) as Record<string, unknown>;
     } catch (error: unknown) {
+      // A cyclic `<<` merge makes the YAML library recurse until the stack overflows: say what that means, not the RangeError text
+      if (error instanceof RangeError) return { ok: false, message: `.scopes/${fileName}: cyclic or too deeply nested \`<<\` merge` };
       const reason = error instanceof Error ? error.message : String(error);
       return { ok: false, message: `.scopes/${fileName}: ${reason}` };
     }
