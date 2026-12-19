@@ -956,7 +956,7 @@ async function signatureHints(options: SignatureHintsOptions): Promise<string[]>
   const candidates = changedSignatures.map((row): HintCandidate => {
     let hits: string[] = [];
     // Run from the root, so every file is searched and every path is root-relative, whatever folder sarhad was given.
-    try { hits = gitFields(top, { args: ["grep", "-z", "-l", "-w", "--untracked", "-F", row.top], input: "" }).filter(Boolean); } catch { /* none */ }
+    try { hits = gitFields(top, { args: ["grep", "--no-color", "-z", "-l", "-w", "--untracked", "-F", row.top], input: "" }).filter(Boolean); } catch { /* none */ }
     const outside = hits.filter((hit) => hit !== row.file && !hit.startsWith(".scopes/") && !inAnyScope(hit, scopes));
     const narrowable = options.narrow && row.type !== "deleted" ? outside.filter((hit) => SCRIPT.test(hit)) : [];
     return { row, outside, narrowable };
@@ -1017,7 +1017,7 @@ function withMentionLines(top: string, options: MentionLinesOptions): string {
   const { name, file } = options;
   let text = "";
   try {
-    text = git(top, ["--literal-pathspecs", "grep", "-z", "-n", "-h", "-w", "-F", "--untracked", "--no-column", "-e", name, "--", file]);
+    text = git(top, ["--literal-pathspecs", "grep", "--no-color", "-z", "-n", "-h", "-w", "-F", "--untracked", "--no-column", "-e", name, "--", file]);
   } catch { /* no line matches */ }
   // With -z and -h each row is `<line>\0<text>`; the text never holds a newline, so rows split on newlines.
   const rows = text.split("\n");

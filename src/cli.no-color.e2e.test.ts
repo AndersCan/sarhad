@@ -52,3 +52,18 @@ test("no-color guard: FORCE_COLOR=1 alone still colours scopes output", () => {
   const scoped = run(["scopes", dir], { cwd: dir, env });
   assert.ok(scoped.stdout.includes(ESC), `stdout: ${JSON.stringify(scoped.stdout)}`);
 });
+
+test("no-color: a signature warning keeps mention lines with color.grep=always and prints no ANSI escapes", () => {
+  const dir = repo({ "a.yaml": "a.ts: any\n" });
+  writeFileSync(join(dir, "a.ts"), `export function total(n: number) { return n; }\n`);
+  writeFileSync(join(dir, "b.ts"), `import { total } from "./a.ts";\nexport const x = total(1);\n`);
+  git(dir, { args: ["-c", "user.email=d@e.x", "-c", "user.name=d", "add", "-A"] });
+  git(dir, { args: ["-c", "user.email=d@e.x", "-c", "user.name=d", "commit", "-qm", "sig"] });
+  git(dir, { args: ["config", "color.grep", "always"] });
+  const started = run(["start", dir], { cwd: dir, env: bothSet });
+  assert.equal(started.status, 0, `start: ${started.stdout}${started.stderr}`);
+  writeFileSync(join(dir, "a.ts"), `export function total(n: number, m: number) { return n + m; }\n`);
+  const checked = run(["check", dir], { cwd: dir, env: bothSet });
+  assert.ok(checked.stdout.includes("b.ts:1,2"), `check stdout: ${JSON.stringify(checked.stdout)}`);
+  assert.ok(!checked.stdout.includes(ESC), `stdout: ${JSON.stringify(checked.stdout)}`);
+});
