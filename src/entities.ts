@@ -115,7 +115,8 @@ interface StatementUnitsOptions {
   tops: Node[]; // outer nodes of the top-level entities
 }
 
-const CONFLICT_MARKER = /^(<{7}|={7}|>{7}|\|{7})(?: .*)?$/m;
+// Git's exact marker forms: `<<<<<<< label`, bare `=======`, `>>>>>>> label`, `||||||| base`.
+const CONFLICT_MARKER = /^(?:<{7}(?: .*)?|={7}|>{7}(?: .*)?|\|{7}(?: .*)?)$/m;
 
 /** Same text with every conflict marker line blanked (spaces, newlines kept), so offsets and rows stay put. */
 function maskConflictMarkers(text: string): string {

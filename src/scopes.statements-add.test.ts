@@ -112,10 +112,17 @@ test("deleting a statement that follows conflict markers is not claimed by an ad
   assert.deepEqual(agentsFor(control, { scopes: "src/p.ts:\n  add: true\n" }), []);
 });
 
-test("conflict marker lines alone make no statement units", async () => {
+test("conflict marker lines leave the statement units equal to the plain file's", async () => {
   const withMarkers = 'register("a");\n<<<<<<< HEAD\nregister("b");\n=======\nregister("c");\n>>>>>>> topic\n';
   const plain = 'register("a");\nregister("b");\nregister("c");\n';
   const unitsOf = async (text: string) => (await extract("src/p.ts", text))?.find((e) => e.path === "<top-level>")?.parts?.statements.units;
   assert.deepEqual(await unitsOf(withMarkers), await unitsOf(plain));
   assert.equal((await unitsOf(withMarkers))?.length, 3);
+});
+
+test("changing a substitution on a template line that looks like a conflict marker is still a change", async () => {
+  const before = "register(`\n======= ${count}\n`);\nregister(\"cart\");\n";
+  const top = await topOf("src/p.ts", { before, after: before.replace("${count}", "${total}") });
+  assert.deepEqual(agentsFor(top, { scopes: "src/p.ts:\n  add: true\n" }), []);
+  assert.deepEqual(agentsFor(top, { scopes: "src/p.ts: any\n" }), ["f"]);
 });
