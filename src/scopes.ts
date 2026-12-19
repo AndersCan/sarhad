@@ -83,22 +83,16 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
         return isAlias(node) ? node.resolve(document) : node;
       }
       // A merged map is read into the map that merges it, so its entries are checked as the entries of that map are.
-      // Each kind of node has its own visited set: a rule reached first as a rule must still be checked when a merge reaches it as globs.
-      // The visited sets stop a cyclic merge (x: &m {<<: *m}) from recursing forever.
-      const rulesSeen = new Set<unknown>();
-      const globsSeen = new Set<unknown>();
       // The fields of a rule (edit, add, ...) get the same check, including values reached through an alias.
       function hasNullRule(node: unknown): boolean {
         const rule = targetOf(node);
-        if (!isMap(rule) || rulesSeen.has(rule)) return false;
-        rulesSeen.add(rule);
+        if (!isMap(rule)) return false;
         return rule.items.some((field) => hasNullTag(targetOf(field.key)) || hasNullTag(targetOf(field.value)) || (isMergeKeyNode(field.key) && hasMergedNull(field.value, hasNullRule)));
       }
       // The globs of the document (or of a merged map) each get the rule check on their value.
       function hasNullGlobs(node: unknown): boolean {
         const globs = targetOf(node);
-        if (!isMap(globs) || globsSeen.has(globs)) return false;
-        globsSeen.add(globs);
+        if (!isMap(globs)) return false;
         return globs.items.some((pair) => hasNullTag(targetOf(pair.key)) || hasNullTag(targetOf(pair.value)) || hasNullRule(pair.value) || (isMergeKeyNode(pair.key) && hasMergedNull(pair.value, hasNullGlobs)));
       }
       // A merge value is one mapping or a sequence of them (<<: [*a, *b]), each possibly an alias.
