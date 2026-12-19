@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `start --replan` now refuses when edits are pending and HEAD no longer descends from the
+  recorded base, which happens after an amend or a rebase. It used to replan over them with
+  no check, so the edits were recorded in the new base unchecked. The refusal exits 2 and
+  changes nothing. Commit or stash the edits, then run `start --replan` again.
+
 ## 0.9.0
 
 - `check`'s `<name> sig changed; mentioned outside every scope in ...` warning now lists
