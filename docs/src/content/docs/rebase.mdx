@@ -48,6 +48,7 @@ Refusals exit 2. `sarhad rebase` refuses when:
 - `<onto>` does not contain the recorded base. The base only moves forward.
 - HEAD does not contain `<onto>`. Run `git rebase <onto>` first.
 - `start` took the base with uncommitted edits. Run `sarhad check`, commit the edits, then run `sarhad start` again before rebasing.
+- A commit that only this branch holds changes a path no scope claims. Such a commit is CREEP the base would absorb, so `sarhad rebase` names each path and exits 2 without moving the base. Commits upstream already has (on `main`, another branch or a remote) are not checked. A planner's own path goes past the check with `--hand-fix <path>`, repeatable; a directory prefix covers the files under it.
 
 When the recorded base is no longer an ancestor of HEAD, as after a rebase that rewrote the commits `start` ran on, `check` prints a `WARN` naming the base. `sarhad rebase` cannot move such a base.
 
@@ -64,7 +65,7 @@ sarhad: base ceb1fb6c09be holds edits that were not committed when start ran, an
 
 ### Take a hand fix out of check
 
-A planner who fixes a file by hand while agents run sees that edit as CREEP, with no suspect, because no scope claims it. Commit only the planner's own paths, then move the base onto that commit.
+A planner who fixes a file by hand while agents run sees that edit as CREEP, with no suspect, because no scope claims it. Commit only the planner's own paths, then move the base onto that commit, naming each of those paths with `--hand-fix`. `rebase` refuses any other unclaimed path a branch-only commit changes, so an agent's CREEP is not taken into the base by accident.
 
 ```sh
 $ sarhad start .
@@ -77,7 +78,7 @@ src/other.ts
 result: 1 CREEP, 0 new errors
 $ git add src/other.ts
 $ git commit -qm 'planner: fix name'
-$ sarhad rebase HEAD .
+$ sarhad rebase HEAD . --hand-fix src/other.ts
 base moved dd9abf9a20ce -> 2feeb0fb44d5 (1 commit brought in), scopes kept from dd9abf9a20ce; run 'sarhad check /home/you/shop'
 $ sarhad check .
 src/money.ts
@@ -89,4 +90,5 @@ The agents' uncommitted edits are still checked against their scopes, so `src/mo
 
 - Commit only files no agent is editing. A commit of a file an agent edits takes that agent's edits into the base, unchecked.
 - Run `sarhad check` first to see which paths are the hand fix.
+- Pass `--hand-fix` only for the planner's own paths. Naming an agent's path there takes its CREEP into the base unchecked.
 - `rebase HEAD` refuses a base that `start` took with uncommitted edits. See the last refusal under [How](#how).

@@ -128,6 +128,25 @@ interface IsAncestorOptions {
   newer: string;
 }
 
+export interface BranchOnlyPathsOptions {
+  base: string;
+  onto: string;
+  /** The checked-out ref, refs/heads/<branch>, or "HEAD" when detached. */
+  head: string;
+}
+
+/**
+ * Repo-root relative paths touched by the commits in base..onto that no other local branch or remote holds, so
+ * upstream's own commits do not count as the branch's, nor do the commits its own upstream tracking ref holds, which
+ * would otherwise hide the branch's commits once pushed. A rename gives its new path.
+ */
+export function branchOnlyPaths(repo: string, options: BranchOnlyPathsOptions): string[] {
+  const own = attempt(git, { repo, args: ["rev-parse", "--symbolic-full-name", "@{u}"] })?.trim();
+  const others = git(repo, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"]).split("\n").filter((ref) => ref !== "" && ref !== options.head && ref !== own);
+  const out = git(repo, ["log", "--format=", "--name-only", "-z", "-M", `${options.base}..${options.onto}`, "--not", ...others]);
+  return [...new Set(out.split("\0").filter((path) => path !== ""))];
+}
+
 /** git exits 1 when `older` is not an ancestor of `newer`; any failure reads as no. */
 export function isAncestor(repo: string, options: IsAncestorOptions): boolean {
   try {

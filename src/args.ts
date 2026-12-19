@@ -8,7 +8,7 @@ export type Command =
   | { kind: "help"; topic?: HelpTopic }
   | { kind: "version" }
   | { kind: "start"; repo: string; replan: boolean; keepBase: boolean }
-  | { kind: "rebase"; onto: string; repo: string }
+  | { kind: "rebase"; onto: string; repo: string; handFix: string[] }
   | { kind: "check"; repo: string; json: boolean }
   | { kind: "scopes"; repo: string; json: boolean }
   | ({ kind: "split" } & SplitCommand);
@@ -16,10 +16,10 @@ export type UsageError = { message: string; usage: string };
 export type Parsed = { ok: true; cmd: Command } | { ok: false; error: UsageError };
 
 export const USAGE = {
-  general: "usage: sarhad start [<repo>] [--replan] [--keep-base] | sarhad check [<repo>] [--json] | sarhad rebase <onto> [<repo>] | sarhad scopes [<repo>] [--json] | sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n>",
+  general: "usage: sarhad start [<repo>] [--replan] [--keep-base] | sarhad check [<repo>] [--json] | sarhad rebase <onto> [<repo>] [--hand-fix <path>]... | sarhad scopes [<repo>] [--json] | sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n>",
   start: "usage: sarhad start [<repo>] [--replan] [--keep-base]",
   check: "usage: sarhad check [<repo>] [--json]",
-  rebase: "usage: sarhad rebase <onto> [<repo>]",
+  rebase: "usage: sarhad rebase <onto> [<repo>] [--hand-fix <path>]...",
   scopes: "usage: sarhad scopes [<repo>] [--json]",
   split: "usage: sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--symbol <file>::<name>] [--path <glob>]... [--match <regex>]... [--out <dir>] [--name <prefix>] [--json]",
   "split review": "usage: sarhad split review [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--path <glob>]... [--out <dir>] [--name <prefix>] [--json]",
@@ -61,7 +61,9 @@ const COMMAND_ENTRIES: { topics: HelpTopic[]; text: string }[] = [
 ` },
   { topics: ["rebase"], text: `  rebase   after the agents' commits were rebased onto <onto> (a commit
            that holds the base), move the base there, keeping the scopes
-           recorded by start, so the commits it brings in are not CREEP
+           recorded by start, so the commits it brings in are not CREEP;
+           refuses when they change a path no scope claims, unless it is
+           passed to --hand-fix
 ` },
   { topics: SPLIT_TOPICS, text: `  split    cut work into chunks of at most --max-tokens (an estimate, not a
            tokenizer count), one per agent:
@@ -90,6 +92,9 @@ const OPTION_ENTRIES: { topics: HelpTopic[]; text: string }[] = [
   { topics: ["start"], text: `  --replan     start: replace the base's recorded scopes (see start)
 ` },
   { topics: ["start"], text: `  --keep-base  start: keep the recorded base though HEAD moved past it (see start)
+` },
+  { topics: ["rebase"], text: `  --hand-fix <path>  rebase: a planner's own edit to <path> (a file, or a
+                     directory prefix) that no scope claims; repeat for more
 ` },
   { topics: SPLIT_TOPICS, text: `  --max-tokens <n>  split: the budget of one chunk, instructions included
 ` },
@@ -195,7 +200,7 @@ type Broken = { word: string | undefined; unknownOption: string | undefined; mes
 
 const NODE_OPTIONS = {
   json: { type: "boolean" }, replan: { type: "boolean" }, "keep-base": { type: "boolean" }, "max-tokens": { type: "string" }, base: { type: "string" },
-  tiers: { type: "string" }, path: { type: "string", multiple: true }, match: { type: "string", multiple: true }, out: { type: "string" }, symbol: { type: "string" }, name: { type: "string" },
+  tiers: { type: "string" }, path: { type: "string", multiple: true }, match: { type: "string", multiple: true }, "hand-fix": { type: "string", multiple: true }, out: { type: "string" }, symbol: { type: "string" }, name: { type: "string" },
 } as const;
 
 // The one unsafe call: node:util throws on an unknown option, and that comes back as a value.
@@ -285,6 +290,7 @@ function commandOf(flags: Flags): Parsed {
   if (!COMMANDS.includes(name)) return { ok: false, error: { message: `unknown command "${name}"`, usage: USAGE.general } };
   if (name !== "start" && flags.replan) return { ok: false, error: { message: `unknown option "--replan" for ${name}`, usage: usageOf(name) } };
   if (name !== "start" && flags.keepBase) return { ok: false, error: { message: `unknown option "--keep-base" for ${name}`, usage: usageOf(name) } };
+  if (name !== "rebase" && flags.values["hand-fix"] !== undefined) return { ok: false, error: { message: `unknown option "--hand-fix" for ${name}`, usage: usageOf(name) } };
   if (name === "split") return splitOf({ ...flags, positionals: rest });
   const splitOption = SPLIT_OPTIONS.find((option) => flags.values[option] !== undefined);
   if (splitOption !== undefined) return { ok: false, error: { message: `unknown option "--${splitOption}" for ${name}`, usage: usageOf(name) } };
@@ -307,7 +313,10 @@ function rebaseOf(flags: Flags): Parsed {
   if (flags.json) return rebaseError(`unknown option "--json" for rebase`);
   if (onto === undefined) return rebaseError("rebase needs <onto>: the commit the branch was rebased onto");
   if (extra !== undefined) return rebaseError(`rebase takes one <repo>; extra argument "${extra}"`);
-  return { ok: true, cmd: { kind: "rebase", onto, repo: repo ?? "." } };
+  const raw = flags.values["hand-fix"];
+  const handFix = Array.isArray(raw) ? raw.filter((path): path is string => typeof path === "string") : [];
+  if (handFix.some((path) => path.replace(/\/+$/, "") === "")) return rebaseError("--hand-fix needs a path");
+  return { ok: true, cmd: { kind: "rebase", onto, repo: repo ?? ".", handFix } };
 }
 
 function splitError(message: string): Parsed {
