@@ -41,11 +41,20 @@ function segmentsOverlap(a: string, b: string): boolean {
   return prefixesOrdered && suffixesOrdered;
 }
 
-/** True when some path could match both glob `a` and glob `b`. A `**` in either glob is treated as overlapping. */
+/** True when some path could match both glob `a` and glob `b`. Conservative: only the segments before a `**` are compared. */
 export function globsOverlap(a: string, b: string): boolean {
-  if (a.includes("**") || b.includes("**")) return true;
   const aSegs = a.split("/");
   const bSegs = b.split("/");
-  if (aSegs.length !== bSegs.length) return false;
-  return aSegs.every((seg, i) => segmentsOverlap(seg, bSegs[i]));
+  const aStar = aSegs.findIndex((seg) => seg.includes("**"));
+  const bStar = bSegs.findIndex((seg) => seg.includes("**"));
+  if (aStar === -1 && bStar === -1) {
+    if (aSegs.length !== bSegs.length) return false;
+    return aSegs.every((seg, i) => segmentsOverlap(seg, bSegs[i]));
+  }
+  const compared = Math.min(aStar === -1 ? Infinity : aStar, bStar === -1 ? Infinity : bStar);
+  for (let i = 0; i < compared; i++) {
+    if (i >= aSegs.length || i >= bSegs.length) return true;
+    if (!segmentsOverlap(aSegs[i], bSegs[i])) return false;
+  }
+  return true;
 }

@@ -31,7 +31,14 @@ test("globs with different segment counts do not overlap without **", () => {
   assert.equal(globsOverlap("src/*", "src/a/b"), false);
 });
 
-test("** overlaps anything, conservatively", () => {
-  assert.equal(globsOverlap("src/**", "lib/x.ts"), true);
+test("** compares only the segments before it", () => {
+  assert.equal(globsOverlap("src/**", "lib/x.ts"), false);
+  assert.equal(globsOverlap("lib/x.ts", "src/**"), false);
+  assert.equal(globsOverlap("src/**", "lib/**"), false);
+  assert.equal(globsOverlap("src/**", "src/a/*.ts"), true);
   assert.equal(globsOverlap("**", "a*"), true);
+});
+
+test("** overlaps when the other glob runs out of segments before it", () => {
+  assert.equal(globsOverlap("src/a/**", "src"), true);
 });
