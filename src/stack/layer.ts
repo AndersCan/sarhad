@@ -3,6 +3,7 @@ import type { Change } from "../diff.ts";
 import { outsideGlobs } from "../grant/grant.ts";
 import { agentsOf, containersOf, isAncestorAgent, MAX_LEVELS, parentOf } from "../nest/names.ts";
 import { claims, parseScopes, type Scope } from "../scopes.ts";
+import { shellQuote } from "../shell.ts";
 
 
 export type Refusal = { agent: string; why: string };
@@ -233,7 +234,8 @@ export function refusalLine(refused: Refusal[], options: RefusalLineOptions): st
   const refusalItems = refused.map((entry) => `${entry.agent} (${entry.why})`);
   const refusalList = refusalItems.join("; ");
   const flags = options.flags ?? "";
-  return `sarhad: scopes differ from the plan recorded on base ${options.base}: ${refusalList}; undo or narrow those scope changes, then run 'sarhad start ${flags}${options.repo}' again, or replace the plan with 'sarhad start ${flags}--replan ${options.repo}'`;
+  const repo = shellQuote(options.repo);
+  return `sarhad: scopes differ from the plan recorded on base ${options.base}: ${refusalList}; undo or narrow those scope changes, then run 'sarhad start ${flags}${repo}' again, or replace the plan with 'sarhad start ${flags}--replan ${repo}'`;
 }
 
 export function addedLine(added: string[], options: AddedLineOptions): string {
