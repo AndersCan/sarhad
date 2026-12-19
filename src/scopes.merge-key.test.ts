@@ -33,3 +33,15 @@ test("a rule with plain fields and no merge key still reads add: true", () => {
   assert.equal(result.ok, true);
   assert.equal(result.ok ? result.scopes[0]?.rule.add : undefined, true);
 });
+
+test("a !!null field in a glob merged by a %YAML 1.1 merge key is refused, as it is when written out", () => {
+  const result = parseScopes({ "alpha.yaml": "%YAML 1.1\n---\ng: &g {src/**: {edit: !!null a}}\n<<: *g\n" });
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? "" : result.message, /"null" is not a glob or a rule/);
+});
+
+test("a cyclic merge key in a scope file is refused without recursing forever", () => {
+  const result = parseScopes({ "alpha.yaml": "x: &m {edit: [a], <<: *m}\n" });
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? "" : result.message, /<</);
+});
