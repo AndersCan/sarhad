@@ -96,3 +96,18 @@ test("a plain start after a scope file is only renamed is accepted, records the 
   assert.equal(report.replans, 0);
   assert.deepEqual(report.changes.find((change) => change.file === "src/a.ts")?.agents, ["a"]);
 });
+
+test("a start --keep-base after a scope file is only renamed is accepted, records the new name, and is not refused as removed", () => {
+  const dir = startedRepo();
+  write(dir, { "src/a.ts": "export function a(x: number){return 1;}\n" });
+  renameSync(join(dir, ".scopes/a.yaml"), join(dir, ".scopes/a.yml"));
+  const kept = cli(["start", "--keep-base", dir]);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.doesNotMatch(kept.stderr, /removed since recorded/);
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).stdout.trim();
+  const shortHead = head.slice(0, 12);
+  assert.ok(kept.stdout.startsWith(`scope files renamed on base ${shortHead}: a.yaml -> a.yml; nothing replaced\n`), kept.stdout);
+  const report = check(dir);
+  assert.equal(report.replans, 0);
+  assert.deepEqual(report.changes.find((change) => change.file === "src/a.ts")?.agents, ["a"]);
+});
