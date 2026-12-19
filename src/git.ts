@@ -158,7 +158,7 @@ function isOwnBranch(options: OwnBranchOptions): boolean {
 
 /**
  * The first candidate (upstream, origin's default branch, main, master) whose merge-base with HEAD lies past `base`.
- * A candidate named like the current branch is skipped: that ref holds the branch's own commits, so the hint would fold them into the base.
+ * A candidate named like the current branch, or one that already contains HEAD (after a fast-forward), is skipped: the hint would fold the branch's own commits into the base.
  */
 export function upstreamOf(repo: string, options: UpstreamOptions): Upstream | undefined {
   const { base } = options;
@@ -182,6 +182,8 @@ export function upstreamOf(repo: string, options: UpstreamOptions): Upstream | u
     if (commit === undefined) continue;
     const mergeBase = attempt(run, { repo, args: ["merge-base", "HEAD", ref] });
     if (mergeBase === undefined || mergeBase === base) continue;
+    // Exit 0 (HEAD is an ancestor, so the ref already holds it) returns "" and skips the candidate.
+    if (attempt(run, { repo, args: ["merge-base", "--is-ancestor", "HEAD", ref] }) !== undefined) continue;
     if (attempt(run, { repo, args: ["merge-base", "--is-ancestor", base, mergeBase] }) === undefined) continue;
     const count = attempt(run, { repo, args: ["rev-list", "--count", `${base}..${mergeBase}`] });
     if (count === undefined) continue;
