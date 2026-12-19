@@ -1,5 +1,25 @@
 # Changelog
 
+
+## 0.10.0
+<sub>2026-12-19</sub>
+
+- *(minor)*
+  `rebase HEAD` now refuses to absorb the branch's own commits that touch paths no scope claims; only `rebase HEAD` (onto = current commit) checks them, and it names the paths and moves nothing, so claim them in a scope and rerun.
+- *(patch)* The signature warning is kept when a class implements a changed interface that gained an optional member.
+- *(patch)* A rival wildcard glob that overlaps a child's add prefix is now reported instead of being missed.
+- *(patch)* `check` no longer suggests a ref that already contains the branch's commits after a fast-forward merge into main.
+- *(patch)*
+  Breaking: `start --replan` now refuses pending edits after HEAD was amended, as it already did when HEAD moved forward. Commit or stash the edits, then run `start --replan` again. See BREAKING.md.
+- *(patch)* Conflict marker lines no longer confuse the search for top-level statements.
+- *(patch)*
+  `start --keep-base` now accepts a scope file that is only renamed (for example `.yaml` to `.yml`) instead of refusing it as removed.
+- *(patch)*
+  A cyclic or too deeply nested YAML `<<` merge in a scope file is refused with a clear message instead of "Maximum call stack size exceeded".
+- *(patch)*
+  `sarhad check` now names two scope files for one agent (such as `a.yaml` and `a.yml`) instead of advising `sarhad start --replan`, which refuses them.
+- *(patch)* rebase HEAD checks commits merged in from another branch, and treats a rename's old path as CREEP too.
+
 ## 0.9.1
 <sub>2026-12-19</sub>
 
