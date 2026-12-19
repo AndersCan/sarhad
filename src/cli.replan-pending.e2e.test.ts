@@ -92,7 +92,8 @@ test("start --replan with uncommitted edits after HEAD was amended past the base
   const before = recordedBase(dir);
   const replanned = cli(["start", "--replan", dir]);
   assert.equal(replanned.status, 2, replanned.stdout + replanned.stderr);
-  assert.match(replanned.stderr, /HEAD moved past base .* --keep-base/);
+  assert.match(replanned.stderr, /HEAD moved past base /);
+  assert.doesNotMatch(replanned.stderr, /--keep-base/);
   assert.equal(recordedBase(dir), before);
   assert.doesNotMatch(replanned.stdout, /recorded/);
 });
