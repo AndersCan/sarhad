@@ -87,8 +87,10 @@ function hintFor(options: FileHintOptions): PlanHint | undefined {
   const agent = creepRows[0]?.suspect;
   if (agent === undefined || creepRows.some((row) => row.suspect !== agent)) return undefined;
   if (agent.includes(".")) return undefined;
-  const scopeFile = plan.scopeFiles.find((name) => name === `${agent}.yaml` || name === `${agent}.yml`);
-  if (scopeFile === undefined) return undefined;
+  const agentScopeFiles = new Set(plan.scopeFiles.filter((name) => name === `${agent}.yaml` || name === `${agent}.yml`));
+  // Both x.yaml and x.yml name agent x, and start refuses that, so no file is safe to hint.
+  if (agentScopeFiles.size !== 1) return undefined;
+  const [scopeFile] = agentScopeFiles;
   const matching = plan.scopes.filter((scope) => scope.agent === agent && scope.re.test(file));
   const recorded = matching[0];
   if (matching.length !== 1 || recorded === undefined) return undefined;

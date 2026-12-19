@@ -87,3 +87,14 @@ test("a container scope that already edits the file drops the case-1 hint", () =
   const withContainer = planHints(rows, { scopes: parsed.scopes, scopeFiles: Object.keys(files), containers: containerScopes.scopes });
   assert.deepEqual(withContainer, []);
 });
+
+test("no hint when the agent has both .yaml and .yml scope files, since start reads neither reliably", () => {
+  const parsed = parseScopes({ "fill-cart.yaml": '"src/cart.ts": { edit: [total] }' });
+  if (!parsed.ok) assert.fail(parsed.message);
+  const hints = planHints([creepRow("src/cart.ts", { path: "Line", suspect: "fill-cart" })], {
+    scopes: parsed.scopes,
+    scopeFiles: ["fill-cart.yaml", "fill-cart.yml"],
+    containers: [],
+  });
+  assert.deepEqual(hints, []);
+});
