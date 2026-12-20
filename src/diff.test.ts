@@ -100,9 +100,27 @@ test("a comment-only file moved is one whole-file moved row", async () => {
   assert.equal(changes[0].oldFile, "src/note.ts");
 });
 
-test("a comment-only file edited in place with no old name is no change", async () => {
+test("a comment-only file edited in place with no old name is one whole-file change", async () => {
   const changes = await diffChanges([{ file: "src/note.ts", before: "// a note\n", after: "// a new note\n" }]);
+  assert.deepEqual(changes.map((c) => [c.path, c.type]), [["<file>", "modified"]]);
+});
+
+test("sarhad#1828: a comment line appended outside every entity is a whole-file change, and no scope claims it", async () => {
+  const changes = await diffChanges([{ file: "src/b.ts", before: RUN, after: `${RUN}// trailing note\n` }]);
+  assert.deepEqual(changes.map((c) => [c.path, c.type]), [["<file>", "modified"]]);
+  assert.deepEqual(claims(changes[0], scopesOf({ "alpha.yaml": "src/other.ts: any\n" })).agents, []);
+  assert.deepEqual(claims(changes[0], scopesOf({ "alpha.yaml": "src/**:\n  edit: [run]\n" })).agents, ["alpha"]);
+});
+
+test("sarhad#1828: a blank line outside every entity is no change", async () => {
+  const changes = await diffChanges([{ file: "src/b.ts", before: RUN, after: `${RUN}\n` }]);
   assert.deepEqual(changes, []);
+});
+
+test("sarhad#1828: a comment inside an entity is that entity's change only, no whole-file change", async () => {
+  const after = "export function run() {\n  // note\n  return 1;\n}\n";
+  const changes = await diffChanges([{ file: "src/b.ts", before: RUN, after }]);
+  assert.deepEqual(changes.map((c) => c.path), ["run"]);
 });
 
 test("a comment-only file with no before text is no moved row", async () => {

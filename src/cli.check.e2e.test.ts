@@ -243,6 +243,19 @@ test("rename in scope: one change, renamed, not CREEP", () => {
   checked.exitIs(0);
 });
 
+test("sarhad#1828: a comment line added outside every entity is CREEP when no scope claims the file; a claiming scope takes it", () => {
+  const dir = repo({ m: "src/other.ts: any\n" });
+  edit(dir, { file: "src/a.ts", before: 'import { x } from "./b.js";\n', after: 'import { x } from "./b.js";\n// note\n' });
+  const unclaimed = check(dir);
+  assert.equal(unclaimed.row("src/a.ts::<file>").creep, true);
+  unclaimed.exitIs(1);
+  const claimed = repo({ m: "src/a.ts: any\n" });
+  edit(claimed, { file: "src/a.ts", before: 'import { x } from "./b.js";\n', after: 'import { x } from "./b.js";\n// note\n' });
+  const owned = check(claimed);
+  assert.deepEqual(owned.row("src/a.ts::<file>").agents, ["m"]);
+  assert.equal(owned.row("src/a.ts::<file>").creep, false);
+});
+
 test("move in scope: one change, moved from a.ts, not CREEP", () => {
   const dir = repo({ m: "src/a.ts:\n  edit: [foo]\nsrc/b.ts: append\n" });
   edit(dir, { file: "src/a.ts", before: FOO + "\n", after: "" });

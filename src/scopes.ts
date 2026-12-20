@@ -300,6 +300,11 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
       ? { kind: "other", agent: scope.agent, name, text: "scope is append-only" }
       : { kind: "edit", agent: scope.agent, name, text: `${name} not in ${scope.agent}'s edit list` };
   }
+  if (c.path === "<file>" && c.type === "modified") {
+    // Lines no entity covers: any scope that grants something on the file takes them, so only an unclaimed file is CREEP.
+    for (const scope of scopes) if (scope.re.test(c.file) && grantsSomething(scope)) agents.add(scope.agent);
+    return { agents: [...agents], why: agents.size ? "" : why };
+  }
   if (c.path === "<top-level>") {
     // Import lines go to any scope on the file that grants something; statements need add, append or any, and add/append only for new ones.
     const statementsTouched = !c.statements || c.statements.changed;
