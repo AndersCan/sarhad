@@ -100,13 +100,17 @@ function hintFor(options: FileHintOptions): PlanHint | undefined {
   if (recorded.rule.any || recorded.rule.append) return undefined;
   if (creepRows.some(blocksWidening)) return undefined;
 
-  const gains = gainsOf(rows, recorded.rule);
+  // A new test file takes `any`: its exports are the tests' own, and a name list would flag each new export as CREEP.
+  const newTest = isNewTestFile({ file, rows });
+  const gains = newTest ? { edit: [], add: [] } : gainsOf(rows, recorded.rule);
   if (gains === undefined) return undefined;
   const gainCount = gains.edit.length + gains.add.length;
-  if (gainCount === 0 || gainCount > MAX_GAINED) return undefined;
+  const narrow = gainCount > 0 && gainCount <= MAX_GAINED;
+  if (!newTest && !narrow) return undefined;
 
   const action = recorded.glob === file ? "set" : "add";
-  const entry = scopeYaml({ [file]: entryRule({ action, rule: recorded.rule, gains }) }).replace(/\n$/, "");
+  const rule: ScopeRule = newTest ? "any" : entryRule({ action, rule: recorded.rule, gains });
+  const entry = scopeYaml({ [file]: rule }).replace(/\n$/, "");
   const parsed = parseScopes({ [scopeFile]: entry });
   if (!parsed.ok || parsed.scopes.length !== 1) return undefined;
   const parsedRule = parsed.scopes[0]?.rule;
@@ -150,6 +154,19 @@ function addsError(options: AddsErrorOptions): boolean {
   const { file, before, after, containers } = options;
   const earlier = errorMessages({ file, scopes: [...before, ...containers] });
   return errorMessages({ file, scopes: [...after, ...containers] }).some((message) => !earlier.includes(message));
+}
+
+const TEST_FILE = /\.(test|spec)\.[^/]+$/;
+
+interface IsNewTestFileOptions {
+  file: string;
+  rows: HintRow[];
+}
+
+/** A test file created in this change: its rows say the file was created, and its name is a test file's. */
+function isNewTestFile(options: IsNewTestFileOptions): boolean {
+  const { file, rows } = options;
+  return TEST_FILE.test(file) && rows.some((row) => row.fileCreated);
 }
 
 function blocksWidening(row: HintRow): boolean {

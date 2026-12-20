@@ -112,3 +112,17 @@ test("a recorded x.yaml renamed to x.yml keeps the hint, naming x.yml", () => {
   assert.equal(hints.length, 1);
   assert.equal(hints[0].scopeFile, "fill-cart.yml");
 });
+
+test("a new test file's hint is the bare any form, not a name list", () => {
+  const hints = hintsFor({
+    rows: [
+      { ...creepRow("src/new.test.ts", { path: "one", suspect: "fill-cart" }), type: "added", fileCreated: true },
+      { ...creepRow("src/new.test.ts", { path: "two", suspect: "fill-cart" }), type: "added", fileCreated: true },
+    ],
+    files: { "fill-cart.yaml": '"src/*.test.ts": { edit: [helper] }' },
+  });
+  assert.deepEqual(
+    hints.map((hint) => [hint.file, hint.action, hint.entry]),
+    [["src/new.test.ts", "add", "src/new.test.ts: any"]],
+  );
+});
