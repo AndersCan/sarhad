@@ -134,3 +134,38 @@ test("a moved file whose new text has no entities but old text did is deleted, n
   assert.equal(changes[0].type, "deleted");
   assert.equal(changes[0].path, "run");
 });
+
+interface FillerRange { fromLine: number; toLine: number }
+
+function fillerLines(range: FillerRange): string[] {
+  return Array.from({ length: range.toLine - range.fromLine + 1 }, (_, index) => {
+    const lineNumber = range.fromLine + index;
+    return `// filler ${lineNumber}`;
+  });
+}
+
+test("sarhad#1828: a 2100-line file edited at its ends has no whole-file row for an unchanged banner in the middle", async () => {
+  const head = ["export function a() {", "  return 1;", "}", ...fillerLines({ fromLine: 4, toLine: 999 }), "// banner", ...fillerLines({ fromLine: 1001, toLine: 2097 })];
+  const tail = ["export function b() {", "  return 2;", "}"];
+  const before = [...head, ...tail].join("\n") + "\n";
+  const after = before.replace("  return 1;", "  return 11;").replace("  return 2;", "  return 22;");
+  const changes = await diffChanges([{ file: "src/big.ts", before, after }]);
+  assert.deepEqual(changes.map((c) => [c.path, c.type]), [["a", "modified"], ["b", "modified"]]);
+});
+
+test("sarhad#1828: a moved file with entities and an uncovered comment appended is only its moved entity", async () => {
+  const changes = await diffChanges([{ file: "src/b.ts", oldFile: "src/old.ts", before: RUN, after: `${RUN}// trailing note\n` }]);
+  assert.deepEqual(changes.map((c) => [c.path, c.type]), [["run", "moved"]]);
+});
+
+test("sarhad#1828: a comment between top-level statements, inside the top-level range, is a whole-file change", async () => {
+  const before = `console.log("a");\n// note\n${RUN}console.log("b");\n`;
+  const after = `console.log("a");\n// note edited\n${RUN}console.log("b");\n`;
+  const changes = await diffChanges([{ file: "src/b.ts", before, after }]);
+  assert.deepEqual(changes.map((c) => [c.path, c.type]), [["<file>", "modified"]]);
+});
+
+test("sarhad#1828: a scope on the file that grants nothing does not claim an uncovered change", async () => {
+  const changes = await diffChanges([{ file: "src/b.ts", before: RUN, after: `${RUN}// trailing note\n` }]);
+  assert.deepEqual(claims(changes[0], scopesOf({ "alpha.yaml": "src/b.ts: { edit: [] }\n" })).agents, []);
+});

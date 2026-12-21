@@ -75,10 +75,14 @@ export function changedRows(texts: Texts): { before: number[]; after: number[] }
   while (end < old.length - start && end < now.length - start && old.at(-1 - end) === now.at(-1 - end)) end++;
   const oldRows = Array.from({ length: old.length - start - end }, (_, offset) => start + offset);
   const nowRows = Array.from({ length: now.length - start - end }, (_, offset) => start + offset);
-  if (oldRows.length * nowRows.length > MAX_CELLS) return { before: oldRows, after: nowRows };
-  // Longest common subsequence of the middles, then the rows it does not keep.
   const oldMiddle = old.slice(start, old.length - end);
   const nowMiddle = now.slice(start, now.length - end);
+  // Past the cap no table fits: a row counts as changed only when its text is absent from the other middle.
+  if (oldRows.length * nowRows.length > MAX_CELLS) {
+    const inNow = new Set(nowMiddle), inOld = new Set(oldMiddle);
+    return { before: oldRows.filter((row) => !inNow.has(old[row])), after: nowRows.filter((row) => !inOld.has(now[row])) };
+  }
+  // Longest common subsequence of the middles, then the rows it does not keep.
   const table = Array.from({ length: oldMiddle.length + 1 }, () => new Array<number>(nowMiddle.length + 1).fill(0));
   for (let oldAt = 1; oldAt <= oldMiddle.length; oldAt++) {
     for (let nowAt = 1; nowAt <= nowMiddle.length; nowAt++) {
