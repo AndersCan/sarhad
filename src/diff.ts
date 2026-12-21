@@ -1,7 +1,7 @@
 // Entity diff of a set of file changes. Matches by qualified path, then pairs leftover
 // deletes and adds with the same shape as renames (same file) or moves (other file).
 import { extract, type Entity } from "./entities.ts";
-import { lineDelta } from "./lines.ts";
+import { changedRows, lineDelta } from "./lines.ts";
 
 export type FileChange = { file: string; oldFile?: string; before: string | null; after: string | null };
 export type ChangeType = "added" | "modified" | "deleted" | "renamed" | "moved" | "cosmetic";
@@ -20,6 +20,43 @@ export type Change = {
   imports?: TopLevelPart;    // `<top-level>` only: the import lines
   statements?: TopLevelPart; // `<top-level>` only: every other top-level statement
 };
+
+/** The 1-based lines some entity of a file covers: a `<top-level>` entity holds its own rows, every other one its whole range. */
+function coveredLines(found: Map<string, Entity>): Set<number> {
+  const covered = new Set<number>();
+  for (const entity of found.values()) {
+    if (entity.lines) for (const line of entity.lines) covered.add(line);
+    else for (let line = entity.startLine; line <= entity.endLine; line++) covered.add(line);
+  }
+  return covered;
+}
+
+interface UncoveredOptions {
+  afterEntities: Map<string, Entity>;
+  beforeEntities: Map<string, Entity>;
+}
+
+/** Whether a changed line with text lies outside every entity on its side of the edit; spacing alone (a blank line) does not count. */
+interface UncoveredTexts {
+  before: string;
+  after: string;
+}
+
+function hasUncoveredText(texts: UncoveredTexts, options: UncoveredOptions): boolean {
+  const rows = changedRows(texts);
+  return uncoveredRow(texts.after, { changed: rows.after, covered: coveredLines(options.afterEntities) })
+    || uncoveredRow(texts.before, { changed: rows.before, covered: coveredLines(options.beforeEntities) });
+}
+
+interface UncoveredRowOptions {
+  changed: number[];
+  covered: Set<number>;
+}
+
+function uncoveredRow(text: string, options: UncoveredRowOptions): boolean {
+  const lines = text.split("\n");
+  return options.changed.some((row) => !options.covered.has(row + 1) && lines[row].trim() !== "");
+}
 
 function wholeFile(text: string): Entity {
   return {
@@ -105,6 +142,11 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
       else out.push(mk(p, be.tokens === ae.tokens ? "cosmetic" : "modified", be, ae));
     }
     for (const [p, be] of b) if (!a.has(p)) dels.push(mk(p, "deleted", be));
+    // A changed line with text that no entity covers (a comment, code no entity holds) is one whole-file change, so a file no scope claims still reports CREEP.
+    const hasBothTexts = !movedFile && oldText !== null && newText !== null;
+    if (hasBothTexts && hasUncoveredText({ before: oldText, after: newText }, { afterEntities: a, beforeEntities: b })) {
+      out.push(mk("<file>", "modified", wholeFile(oldText), wholeFile(newText)));
+    }
   }
   // Rename / move: a deleted and an added entity with the same shape (name blanked).
   for (const add of adds) {

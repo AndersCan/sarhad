@@ -64,3 +64,40 @@ export function countRepeats(lines: string[]): string[] {
   for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
   return [...counts].map(([line, count]) => (count > 1 ? `${line} (×${count})` : line));
 }
+
+/** The 0-based rows of each text that a line diff does not keep: the lines an edit touched. Past the cap the middle counts as replaced whole. */
+export function changedRows(texts: Texts): { before: number[]; after: number[] } {
+  const old = linesOf(texts.before);
+  const now = linesOf(texts.after);
+  let start = 0;
+  while (start < old.length && start < now.length && old[start] === now[start]) start++;
+  let end = 0;
+  while (end < old.length - start && end < now.length - start && old.at(-1 - end) === now.at(-1 - end)) end++;
+  const oldRows = Array.from({ length: old.length - start - end }, (_, offset) => start + offset);
+  const nowRows = Array.from({ length: now.length - start - end }, (_, offset) => start + offset);
+  const oldMiddle = old.slice(start, old.length - end);
+  const nowMiddle = now.slice(start, now.length - end);
+  // Past the cap no table fits: a row counts as changed only when its text is absent from the other middle.
+  if (oldRows.length * nowRows.length > MAX_CELLS) {
+    const inNow = new Set(nowMiddle), inOld = new Set(oldMiddle);
+    return { before: oldRows.filter((row) => !inNow.has(old[row])), after: nowRows.filter((row) => !inOld.has(now[row])) };
+  }
+  // Longest common subsequence of the middles, then the rows it does not keep.
+  const table = Array.from({ length: oldMiddle.length + 1 }, () => new Array<number>(nowMiddle.length + 1).fill(0));
+  for (let oldAt = 1; oldAt <= oldMiddle.length; oldAt++) {
+    for (let nowAt = 1; nowAt <= nowMiddle.length; nowAt++) {
+      table[oldAt][nowAt] = oldMiddle[oldAt - 1] === nowMiddle[nowAt - 1] ? table[oldAt - 1][nowAt - 1] + 1 : Math.max(table[oldAt - 1][nowAt], table[oldAt][nowAt - 1]);
+    }
+  }
+  const keptOld = new Set<number>(), keptNow = new Set<number>();
+  let lastOld = oldMiddle.length, lastNow = nowMiddle.length;
+  while (lastOld > 0 && lastNow > 0) {
+    if (oldMiddle[lastOld - 1] === nowMiddle[lastNow - 1]) { keptOld.add(lastOld - 1); keptNow.add(lastNow - 1); lastOld--; lastNow--; }
+    else if (table[lastOld - 1][lastNow] >= table[lastOld][lastNow - 1]) lastOld--;
+    else lastNow--;
+  }
+  return {
+    before: oldRows.filter((_, index) => !keptOld.has(index)),
+    after: nowRows.filter((_, index) => !keptNow.has(index)),
+  };
+}
