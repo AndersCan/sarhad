@@ -28,6 +28,9 @@ export default defineConfig({
             "4. `sarhad check .` after. Exit 1 means a CREEP (an edit no scope allows), a new compiler error, or a scope ERROR on a file still to be created.",
             "5. `sarhad split review . --max-tokens <n>` cuts the diff into review chunks by tier; `sarhad split conflict` cuts merge conflicts; `sarhad rebase <onto> .` moves the base after a rebase.",
           ].join("\n"),
+          /** Pages sort by name otherwise, which puts "What sarhad is" and the workflow last. */
+          promote: ["what", "getting-started", "workflow", "scopes", "report", "rebase", "split", "how-it-works"],
+          customSelectors: { all: [".sl-anchor-link"] },
         }),
       ],
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/AndersCan/sarhad" }],

@@ -19,7 +19,7 @@ Install the latest release with `npm install -g sarhad`. It needs Node 22.18 or 
 
 ```sh
 $ sarhad --version
-sarhad 0.7.0
+sarhad 0.10.0
 ```
 
 ```ts
@@ -132,6 +132,7 @@ src/cart.test.ts
 src/cart.ts
   ~ addItem            body +1/-1
   ~ total              body +1/-1         CREEP (total not in a's edit list) suspect: a
+  plan hint (planner only; an editing agent must not edit .scopes or run start): if a's recorded scope was too narrow, set src/cart.ts: { edit: [addItem, total] } in .scopes/a.yaml, then run 'sarhad start --replan .'
 tsc: +0 errors  (221 ms)
 result: 1 CREEP, 0 new errors
 ```
@@ -140,6 +141,7 @@ result: 1 CREEP, 0 new errors
 - `<top-level>` is code outside any function: imports and statements.
 - `imports +a/-r` and `statements +a/-r` on `<top-level>`, and `body +1/-1`, count the lines added and removed in the parts that changed.
 - `CREEP` means an edit no scope allowed.
+- `plan hint` is for whoever writes the scopes. An agent that edits does not act on it.
 
 `check` exits 1 on any CREEP, new compiler error, or a scope ERROR on a file the base does not hold yet. `suspect: a` names the one agent whose scope covers the file: a hint, since the report shows what changed, not who changed it. [The report](/sarhad/report/) explains each line of `check` output.
 

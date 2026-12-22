@@ -76,6 +76,10 @@ src/money.ts
 src/other.ts
   ~ name               body +1/-1         CREEP (no scope claims it)
 result: 1 CREEP, 0 new errors
+$ echo 'src/other.ts: { edit: [name] }' > .scopes/planner.yaml
+$ sarhad start --replan .
+scopes replaced on base dd9abf9a20ce (replan 1): dropped none; added planner; changed none
+  src/other.ts::name: CREEP -> planner
 $ git add src/other.ts
 $ git commit -qm 'planner: fix name'
 $ sarhad rebase HEAD .
@@ -83,6 +87,7 @@ base moved dd9abf9a20ce -> 2feeb0fb44d5 (1 commit brought in), scopes kept from 
 $ sarhad check .
 src/money.ts
   ~ add                body +1/-1
+WARN scopes of base 2feeb0fb44d5 were replaced by 'sarhad start --replan' once; changes are judged by the last plan
 result: clean; 1 change since base 2feeb0fb44d5
 ```
 
@@ -90,4 +95,3 @@ The agents' uncommitted edits are still checked against their scopes, so `src/mo
 
 - Commit only files no agent is editing. A commit of a file an agent edits takes that agent's edits into the base, unchecked.
 - Run `sarhad check` first to see which paths are the hand fix.
-- `rebase HEAD` refuses a base that `start` took with uncommitted edits. See the last refusal under [How](#how).

@@ -49,7 +49,7 @@ export function main(): string {
 }
 ```
 
-The base has `src/parse.ts` (`export interface Options { trim: boolean }` and `parseHeader`), `src/util.ts` (`pad`), `src/app.ts` (`main`, with `{ trim: true }`) and `tests/parse.test.ts` (`parsesEmptyCase`). The agents add `strict?: boolean` to `Options`, a `// @ts-ignore` line in `parseHeader`, a `" "` argument to `pad`, and in the test file a `raw?: boolean` parameter and a `parsesSpaces` export.
+The base has `src/parse.ts` (`export interface Options { trim: boolean }` and `parseHeader`), `src/util.ts` (`pad`), `src/app.ts` (`main`, with `{ trim: true }`) and `tests/parse.test.ts` (`parsesEmptyCase`). The agents add `strict?: boolean` to `Options`, a `// @ts-ignore` line in `parseHeader`, a `" "` argument to `pad`, and in the test file a `raw?: boolean` parameter and a `parsesSpaces` export. The sample needs a `tsconfig.json` at the repo root (TypeScript need not be installed there); without it there is no `tsc` pass, and `Options` shows as `~ body`, not `! sig`.
 
 `start` prints a scope collision and still records the base, exiting 0. Scope files that do not parse are refused instead: `start` exits 2 and records nothing until they read.
 
