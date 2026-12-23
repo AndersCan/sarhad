@@ -3,7 +3,7 @@ import { type Change, diffChanges } from "../diff.ts";
 import { type ConflictRegion, conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
 import { type Entity, extract, supported } from "../entities.ts";
 import { baseMarkdown, type BlockBase, blockBases } from "./conflict/base.ts";
-import { conflictTopLevel } from "./conflict/top-level.ts";
+import { conflictTopLevel, type Misread } from "./conflict/top-level.ts";
 import { fileChanges, git, gitFields, ignored, type StageEntry, workingPatch, zdiff3Conflict } from "../git.ts";
 import { headerSpan } from "../implement/header.ts";
 import { matchedUnits } from "../implement/match.ts";
@@ -412,8 +412,28 @@ async function fileConflictUnits(top: string, options: FileConflictUnitsOptions)
   });
   if (blanked === null) return units;
   const names = units.flatMap((unit) => (unit.claims === undefined || unit.claims === "any" ? [] : unit.claims.edit));
-  const { statementLines, isEdited } = await conflictTopLevel(file, { text, regions, rule: { edit: uniqueNames(names), add: hidden } });
-  return units.map((unit) => ({ ...unit, statementLines, ...(isEdited ? { editsTopLevel: true as const } : {}) }));
+  const { statementLines, isEdited, misread } = await conflictTopLevel(file, { text, regions, rule: { edit: uniqueNames(names), add: hidden } });
+  const added = units.map((): string[] => []);
+  for (const definition of misread) added[blockOf(definition, { regions, units })].push(definition.name);
+  return units.map((unit, index) => {
+    const claims = unit.claims === undefined || unit.claims === "any" ? unit.claims : { ...unit.claims, edit: uniqueNames([...unit.claims.edit, ...added[index]]) };
+    return { ...unit, claims, statementLines, ...(isEdited ? { editsTopLevel: true as const } : {}) };
+  });
+}
+
+interface BlockOfOptions {
+  regions: ConflictRegion[];
+  /** One per region, in the same order. */
+  units: Unit[];
+}
+
+/** The index of the block whose resolution changes a misread definition: the one naming what it reads as a member of, else the last one above it, else the first. */
+function blockOf(definition: Misread, options: BlockOfOptions): number {
+  const { regions, units } = options;
+  const { inside, line } = definition;
+  const holder = units.findIndex((unit) => typeof unit.claims === "object" && inside !== undefined && unit.claims.edit.includes(inside));
+  if (holder >= 0) return holder;
+  return Math.max(0, regions.findLastIndex((region) => region.start <= line));
 }
 
 interface ClaimedNamesOptions {

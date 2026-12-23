@@ -141,3 +141,24 @@ test("each side added a function: add: true still lets the chunk keep both", () 
   assert.deepEqual(startFromChunks({ repo, maxTokens: 8000 }).scopes, ["app.ts: { edit: [fromFeature, fromMain], add: true }\n"]);
   assert.equal(checkResolved({ repo, text: KEEP + added.join("") }).status, 0);
 });
+
+test("a conflict in the comment above a function names the function, which check reads otherwise below a marker", () => {
+  const texts = ["one", "two", "three"].map((word) => `${FAR}/** ${word} */\n${KEEP}`);
+  const repo = midMerge({ base: texts[0], main: texts[1], feature: texts[2] });
+  assert.deepEqual(startFromChunks({ repo, maxTokens: 8000 }).scopes, ['app.ts: { edit: [keep, "<top-level>"] }\n']);
+  const resolved = checkResolved({ repo, text: texts[2] });
+  assert.equal(resolved.status, 0, resolved.stdout);
+  const strayed = checkResolved({ repo, text: texts[2].replace("return 2;", "return 9;") });
+  assert.match(strayed.stdout, /near .*CREEP/);
+});
+
+test("a block that cuts a function's first line from its closing brace names the functions check reads inside it, and no edit to them", () => {
+  const texts = [1, 2, 3].map((count) => `console.log(${count});\nexport function run(): number {\n  return ${count};\n}\n${FAR}`);
+  const repo = midMerge({ base: texts[0], main: texts[1], feature: texts[2] });
+  assert.deepEqual(startFromChunks({ repo, maxTokens: 8000 }).scopes, ['app.ts: { edit: [run, near, middle, "<top-level>"] }\n']);
+  const resolved = checkResolved({ repo, text: texts[1] });
+  assert.equal(resolved.status, 0, resolved.stdout);
+  const strayed = checkResolved({ repo, text: texts[1].replace("return 2;\n}\n\nexport function middle", "return 9;\n}\n\nexport function middle") });
+  assert.equal(strayed.status, 1);
+  assert.match(strayed.stdout, /near .*CREEP/);
+});

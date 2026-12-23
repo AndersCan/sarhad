@@ -89,3 +89,14 @@ test("conflictTopLevel: a one-line declaration has no statement line, but its ma
   const lines = ["<<<<<<< HEAD", "export const a = 1;", "=======", "export const a = 2;", ">>>>>>> feature"];
   assert.deepEqual(await read(lines, { edit: ["a"] }), { statementLines: [], isEdited: true });
 });
+
+test("conflictTopLevel names what the markers misread: the function under a comment, and the members of one cut open", async () => {
+  async function misread(lines: string[], options: ReadOptions): Promise<unknown> {
+    const text = [...lines, ""].join("\n");
+    return (await conflictTopLevel("src/a.ts", { text, regions: conflictRegions(text), rule: { edit: options.edit ?? [], add: false } })).misread;
+  }
+  const comment = ["<<<<<<< HEAD", "// one", "=======", "// two", ">>>>>>> feature", "export function keep() {", "  return 1;", "}"];
+  assert.deepEqual(await misread(comment, {}), [{ name: "keep", line: 6 }]);
+  const cut = ["<<<<<<< HEAD", "one();", "export function run() {", "  return 1;", "=======", "two();", "export function run() {", "  return 2;", ">>>>>>> feature", "}", "export function near() {", "  return 3;", "}"];
+  assert.deepEqual(await misread(cut, { edit: ["run"] }), [{ name: "near", line: 11, inside: "run" }]);
+});

@@ -29,6 +29,9 @@
   entity names, and its resolution was CREEP. It no longer gets `append`, so a new function that no
   side of the conflict has is CREEP there. A file's blocks with top-level statements stay in one
   chunk, over the budget or not, so chunks can differ.
+- `split conflict` also names the definitions outside a block that its markers make `check` read
+  otherwise, such as the function under a comment in conflict. That chunk used to get `append`, and
+  its resolution was CREEP.
 
 ## 0.10.0
 
