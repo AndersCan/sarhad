@@ -52,23 +52,39 @@ function isComment(node: Node): boolean {
   return node.type === "comment" || node.type.endsWith("_comment");
 }
 
-interface LeafOptions {
-  keep?: RegExp; // comments matching it are tokens: a suppression is code, not commentary
+interface Token {
+  node: Node;
+  /** Its text with its place in the tree: a statement moved to another block (a Python dedent) is an edit, not formatting. */
+  key: string;
 }
 
-/** Leaf tokens under `root`; comments are dropped unless they match `options.keep`. */
-function leaves(root: Node, options: LeafOptions): Node[] {
-  const out: Node[] = [];
-  function walk(node: Node): void {
-    if (isComment(node)) {
-      if (options.keep?.test(node.text)) out.push(node);
+/** Where a node sits: how deep below the root, and its parent's type. */
+interface Place {
+  depth: number;
+  parent: string;
+}
+
+/** Leaf tokens under `root`; comments are dropped unless they are the language's suppressions, and so is Python's `\` at a line end. */
+function leaves(root: Node, spec: LangSpec): Token[] {
+  const out: Token[] = [];
+  function walk(node: Node, place: Place): void {
+    const comment = isComment(node);
+    if (comment && !spec.suppression?.test(node.text)) return;
+    if (node.type === "line_continuation") return;
+    const isLeaf = comment || node.childCount === 0 || spec.textNodes?.has(node.type);
+    if (isLeaf) {
+      out.push({ node, key: `${place.depth} ${place.parent} ${node.text}` });
       return;
     }
-    if (node.childCount === 0) out.push(node);
-    for (const child of node.children) if (child) walk(child);
+    for (const child of node.children) walk(child, { depth: place.depth + 1, parent: node.type });
   }
-  walk(root);
+  walk(root, { depth: 0, parent: "" });
   return out;
+}
+
+function hashOf(tokens: Token[]): string {
+  const keys = tokens.map((token) => token.key);
+  return h(keys.join("\u0001"));
 }
 
 /** Titles of the `describe("…", …)` calls around a test case, outermost first. */
@@ -86,9 +102,9 @@ function suiteTitles(node: Node): string[] {
   return titles;
 }
 
-function suppressionsOf(tokens: Node[]): string[] {
+function suppressionsOf(tokens: Token[]): string[] {
   const found: string[] = [];
-  for (const token of tokens) if (isComment(token)) found.push(token.text.trim());
+  for (const { node } of tokens) if (isComment(node)) found.push(node.text.trim());
   return found;
 }
 
@@ -97,17 +113,15 @@ interface PartOfOptions {
 }
 
 /** The text lines a top-level token list sits on (every row each token spans), and the hash of its token texts. */
-function partOf(tokens: Node[], options: PartOfOptions): EntityPart {
+function partOf(tokens: Token[], options: PartOfOptions): EntityPart {
   if (!tokens.length) return { text: "", tokens: "" };
   const codeRows = new Set<number>();
-  for (const token of tokens) for (let row = token.startPosition.row; row <= token.endPosition.row; row++) codeRows.add(row);
+  for (const { node } of tokens) for (let row = node.startPosition.row; row <= node.endPosition.row; row++) codeRows.add(row);
   const textLines = options.text.split("\n");
   const rows = [...codeRows].sort((a, b) => a - b);
   const rowTexts: string[] = [];
   for (const row of rows) rowTexts.push(textLines[row]);
-  const tokenTexts: string[] = [];
-  for (const token of tokens) tokenTexts.push(token.text);
-  return { text: rowTexts.join("\n"), tokens: h(tokenTexts.join("\u0001")) };
+  return { text: rowTexts.join("\n"), tokens: hashOf(tokens) };
 }
 
 interface StatementUnitsOptions {
@@ -116,8 +130,8 @@ interface StatementUnitsOptions {
   markerRows: Set<number>; // rows holding a conflict marker
 }
 
-// Git's exact marker forms: `<<<<<<< label`, bare `=======`, `>>>>>>> label`, `||||||| base`.
-const CONFLICT_MARKER = /^(?:<{7}(?: .*)?|={7}|>{7}(?: .*)?|\|{7}(?: .*)?)$/m;
+// Git's marker forms: `<<<<<<< label`, bare `=======`, `>>>>>>> label`, `||||||| base`; longer under a conflict-marker-size attribute.
+const CONFLICT_MARKER = /^(?:<{7,}(?: .*)?|={7,}|>{7,}(?: .*)?|\|{7,}(?: .*)?)$/m;
 
 /** Same text with every conflict marker line blanked (spaces, newlines kept), so offsets and rows stay put. */
 function maskConflictMarkers(text: string): string {
@@ -125,13 +139,13 @@ function maskConflictMarkers(text: string): string {
 }
 
 /** One hash per root child that holds statement tokens and no top-level entity or syntax error; any other root child gives none. */
-function statementUnits(tokens: Node[], options: StatementUnitsOptions): string[] {
+function statementUnits(tokens: Token[], options: StatementUnitsOptions): string[] {
   const groups = new Map<number, string[]>();
   let root = 0;
   for (const token of tokens) {
-    while (root < options.roots.length - 1 && options.roots[root].endIndex < token.endIndex) root++;
+    while (root < options.roots.length - 1 && options.roots[root].endIndex < token.node.endIndex) root++;
     const texts = groups.get(root) ?? [];
-    texts.push(token.text);
+    texts.push(token.key);
     groups.set(root, texts);
   }
   const units: string[] = [];
@@ -149,6 +163,8 @@ function statementUnits(tokens: Node[], options: StatementUnitsOptions): string[
 export async function extract(file: string, text: string): Promise<Entity[] | null> {
   const spec = langFor(file);
   if (!spec) return null;
+  // The root of a blank file is a leaf itself, and no code.
+  if (text.trim() === "") return [];
   const { parser, query } = await load(spec);
   const tree = parser.parse(text)!;
   const defs: { def: Node; outer: Node; name: Node; kind: string }[] = [];
@@ -165,6 +181,7 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
   defs.sort((a, b) => a.outer.startIndex - b.outer.startIndex || b.outer.endIndex - a.outer.endIndex);
 
   const out: Entity[] = [];
+  const tops: Node[] = [];
   const stack: { end: number; e: Entity }[] = [];
   const seen = new Map<string, number>();
   for (const d of defs) {
@@ -180,7 +197,7 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
     let path = parent ? `${parent.path}::${scoped}` : scoped;
     const n = (seen.get(path) ?? 0) + 1; seen.set(path, n);
     if (n > 1) path += `#${n}`; // overloads, duplicate tests
-    const toks = leaves(d.outer, { keep: spec.suppression });
+    const toks = leaves(d.outer, spec);
     const body = d.def.childForFieldName("body");
     const initializer = d.def.childForFieldName("value");
     const fnBody = initializer && FUNCTION_VALUE_TYPES.has(initializer.type) ? initializer.childForFieldName("body") : undefined;
@@ -189,45 +206,51 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
       exported: spec.exported(d.outer, { name, parent: parent ? parent.exported : undefined }),
       text: d.outer.text,
       startLine: d.outer.startPosition.row + 1, endLine: d.outer.endPosition.row + 1,
-      tokens: h(toks.map((t) => t.text).join("\u0001")),
+      tokens: hashOf(toks),
       suppressions: suppressionsOf(toks),
-      shape: h(toks.map((t) => (t.startIndex === d.name.startIndex ? "<name>" : t.text)).join("\u0001")),
+      shape: hashOf(toks.map((token) => (token.node.startIndex === d.name.startIndex ? { node: token.node, key: "<name>" } : token))),
       header: (body ? text.slice(d.outer.startIndex, body.startIndex) : d.outer.text).replace(/\s+/g, " ").trim(),
     };
     if (fnBody) e.initializerHeader = text.slice(d.outer.startIndex, fnBody.startIndex).replace(/\s+/g, " ").trim();
     out.push(e);
+    if (!parent) tops.push(d.outer);
     stack.push({ end: d.outer.endIndex, e });
   }
   // Code outside every definition (imports, top-level statements) is one pseudo-entity per file,
   // so a changed import or side effect is never invisible.
-  const tops = out.filter((e) => !e.parent).map((e) => defs.find((d) => d.outer.startPosition.row + 1 === e.startLine)!.outer);
-  const rest = leaves(tree.rootNode, { keep: spec.suppression }).filter((token) => !tops.some((o) => token.startIndex >= o.startIndex && token.endIndex <= o.endIndex));
+  function outsideTops(token: Token): boolean {
+    const { node } = token;
+    return !tops.some((top) => node.startIndex >= top.startIndex && node.endIndex <= top.endIndex);
+  }
+  const rest = leaves(tree.rootNode, spec).filter(outsideTops);
   if (rest.length) {
-    const toks = rest.map((t) => t.text).join("\u0001");
+    const tokens = hashOf(rest);
     // Every row a top-level token spans, not only where it starts or ends: a multi-line string is one token.
     const codeRows = new Set<number>();
-    for (const token of rest) for (let row = token.startPosition.row; row <= token.endPosition.row; row++) codeRows.add(row);
+    for (const { node } of rest) for (let row = node.startPosition.row; row <= node.endPosition.row; row++) codeRows.add(row);
     const rows = [...codeRows].sort((a, b) => a - b);
     const textLines = text.split("\n");
     const rowTexts = rows.map((row) => textLines[row]);
     const importNodes = tree.rootNode.children.filter((node) => spec.importStatement(node));
-    function isImport(token: Node): boolean {
-      return importNodes.some((o) => token.startIndex >= o.startIndex && token.endIndex <= o.endIndex);
+    function isImport(token: Token): boolean {
+      const { node } = token;
+      return importNodes.some((statement) => node.startIndex >= statement.startIndex && node.endIndex <= statement.endIndex);
     }
     const statementTokens = rest.filter((t) => !isImport(t));
     // Units come from a parse with conflict markers blanked: a marker glued to the next statement is a syntax error there.
     const masked = maskConflictMarkers(text);
-    const maskedRoots = masked === text ? tree.rootNode.children : parser.parse(masked)!.rootNode.children;
+    const maskedTree = masked === text ? tree : parser.parse(masked);
+    const maskedRoot = (maskedTree ?? tree).rootNode;
+    const unitTokens = leaves(maskedRoot, spec).filter((token) => outsideTops(token) && !isImport(token));
     const markerRows = new Set(text.split("\n").flatMap((line, row) => (CONFLICT_MARKER.test(line) ? [row] : [])));
-    const unitTokens = statementTokens.filter((t) => !markerRows.has(t.startPosition.row));
     out.push({ path: "<top-level>", name: "<top-level>", kind: "module", parent: null, exported: false,
       text: rowTexts.join("\n"), startLine: rows[0] + 1, endLine: rows[rows.length - 1] + 1,
       lines: rows.map((r) => r + 1),
       parts: {
         imports: partOf(rest.filter(isImport), { text }),
-        statements: { ...partOf(statementTokens, { text }), units: statementUnits(unitTokens, { roots: maskedRoots, tops, markerRows }) },
+        statements: { ...partOf(statementTokens, { text }), units: statementUnits(unitTokens, { roots: maskedRoot.children, tops, markerRows }) },
       },
-      tokens: h(toks), shape: h(toks), header: "", suppressions: suppressionsOf(rest) });
+      tokens, shape: tokens, header: "", suppressions: suppressionsOf(rest) });
   }
   return out;
 }

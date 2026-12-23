@@ -69,6 +69,8 @@ export type LangSpec = {
   importStatement(node: Node): boolean;
   // Comments that silence a checker. They count as code, so adding one is never a cosmetic edit.
   suppression?: RegExp;
+  // Nodes whose own text sits between their children, so the whole node is one token.
+  textNodes?: Set<string>;
 };
 
 export interface ExportedOptions {
@@ -155,6 +157,8 @@ export const LANGS: LangSpec[] = [
     importStatement: (node) => ["import_statement", "import_from_statement", "future_import_statement"].includes(node.type),
     // flake8 reads `# NOQA` in any case, so the pattern does too.
     suppression: /\btype:\s*ignore\b|\bnoqa\b|\bpyright:\s*ignore\b|\bpylint:\s*disable\b/i,
+    // An escape is a child of string_content, a nested field one of format_specifier; the text around them is not.
+    textNodes: new Set(["string_content", "format_specifier"]),
   },
   {
     id: "zig",
