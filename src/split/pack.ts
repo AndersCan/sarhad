@@ -142,7 +142,7 @@ function namesAt(unit: Unit, options: { places: number[] }): Map<number, string[
 /**
  * Cuts a unit over the budget into consecutive parts by rows; a single row (with the hunk header before it), or a
  * unit with no rows, over the budget stays one part. A part names, and costs, only the entities its rows sit in and
- * those with no span, so a hunk naming many entities is not cut row by row.
+ * those with no span, so a hunk naming many entities is not cut row by row. A part of blank rows only is left out.
  */
 export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
   if (unit.tokens <= options.budget || unit.rows.length === 0) return [unit];
@@ -196,12 +196,15 @@ export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
     for (const name of names) current.shown.add(name);
   }
   parts.push({ ...current, end: unit.rows.length });
-  if (parts.length === 1) return [unit];
-  return parts.map((bound, index) => {
+  // A part of blank rows only shows nothing and names nothing: leave it out.
+  const kept = parts.filter((bound) => unit.rows.slice(bound.start, bound.end).some((row) => row.text.trim() !== ""));
+  if (parts.length === 1 || kept.length === 0) return [unit];
+  return kept.map((bound, index) => {
     const rows = unit.rows.slice(bound.start, bound.end);
     const entities = unit.entities.filter((name) => always(name) || bound.shown.has(name));
     const part = unitOf({ ...unit, rows, entities });
-    return { ...part, tokens: part.tokens + extra, part: { index: index + 1, count: parts.length }, whole: unit };
+    const numbered = kept.length === 1 ? {} : { part: { index: index + 1, count: kept.length } };
+    return { ...part, tokens: part.tokens + extra, ...numbered, whole: unit };
   });
 }
 
