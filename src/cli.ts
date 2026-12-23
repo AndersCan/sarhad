@@ -19,7 +19,7 @@ import { sameApi } from "./api-order.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { nestFindings } from "./grant/grant.ts";
 import { agentsOf, containersOf } from "./nest/names.ts";
-import { unsafeCopyProjectFiles } from "./plugins/project-files.ts";
+import { copyProjectFiles } from "./plugins/project-files.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { tscChannel, typescript } from "./plugins/typescript.ts";
 import { config } from "./config.ts";
@@ -880,7 +880,7 @@ async function snapshotOfCommit(at: CommitSnapshot): Promise<Snapshot[]> {
       // Snapshot the same folder of the commit that the base's plugins ran in, so paths line up; absent there means an empty base.
       const folder = join(worktree, at.prefix);
       if (!existsSync(folder)) return at.plugins.map((p) => emptySnapshot(p));
-      const added = at.plugins.every((p) => p.applies(folder)) ? [] : unsafeCopyProjectFiles(join(root, at.prefix), { to: folder });
+      const added = at.plugins.every((p) => p.applies(folder)) ? [] : copyProjectFiles(join(root, at.prefix), { to: folder });
       const applying = at.plugins.filter((p) => p.applies(folder));
       const taken = await snapshotAll(folder, applying);
       return at.plugins.map((p) => {
