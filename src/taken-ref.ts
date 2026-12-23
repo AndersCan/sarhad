@@ -61,10 +61,31 @@ function sourceOf(move: Move, options: SourceOfOptions): string | undefined {
   return started?.message.slice("rebase (start): checkout ".length);
 }
 
+/** A move that made a commit, rather than went to one. */
+const MADE_COMMIT = /^(?:commit\b|cherry-pick\b|revert\b|am\b|merge .*: Merge made|rebase \((?!start|finish|abort))/;
+
+interface MadeOffRefOptions {
+  /** The commits past the base. */
+  past: Set<string>;
+  ref: string;
+}
+
+/** Whether this worktree made one of the commits off the ref's own branch: work the ref got from here, whatever branch took it back. */
+function madeOffRef(headMoves: Move[], options: MadeOffRefOptions): boolean {
+  const { past, ref } = options;
+  let branch: string | undefined;
+  for (const { commit, message } of headMoves.toReversed()) {
+    branch = /^checkout: moving from \S+ to (\S+)$/.exec(message)?.[1] ?? branch;
+    const isOnRef = branch !== undefined && (ref === branch || ref.endsWith(`/${branch}`));
+    if (past.has(commit) && !isOnRef && MADE_COMMIT.test(message)) return true;
+  }
+  return false;
+}
+
 /**
  * True when every reflog move that put the branch on a commit past `base` took in `ref`. False when one did anything
- * else (a commit, an amend, a replayed rebase, another ref), and when the reflog is missing or does not reach back to
- * before the first of them.
+ * else (a commit, an amend, a replayed rebase, another ref), when this worktree made one of the commits on another
+ * branch, and when the reflog is missing or does not reach back to before the first of them.
  */
 export function tookRef(options: TookRefOptions): boolean {
   const { branch, base, ref, upstream, run } = options;
@@ -73,6 +94,7 @@ export function tookRef(options: TookRefOptions): boolean {
   const oldest = moves.at(-1);
   if (oldest === undefined || past.has(oldest.commit)) return false;
   const headMoves = movesOf({ ref: "HEAD", run });
+  if (madeOffRef(headMoves, { past, ref })) return false;
   const pastMoves = moves.filter((move) => past.has(move.commit));
   return pastMoves.length > 0 && pastMoves.every((move) => sourceOf(move, { upstream, headMoves }) === ref);
 }

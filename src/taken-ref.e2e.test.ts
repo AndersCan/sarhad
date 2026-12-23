@@ -145,6 +145,20 @@ test("own commits in main, then reset to main: still no hint", () => {
   assert.equal(upstreamOf(repo.dir, { base: repo.base }), undefined);
 });
 
+const MADE_HERE: Record<string, string> = { "another branch": "checkout -q -b side", "a detached HEAD": "checkout -q --detach" };
+
+for (const [name, leave] of Object.entries(MADE_HERE)) {
+  test(`main set to a commit made here on ${name}, then taken in by reset: no hint`, () => {
+    const repo = repoOnFeat();
+    repo.run(leave);
+    commit(repo, { file: "own" });
+    repo.run("branch -f main HEAD");
+    repo.run("checkout -q feat");
+    repo.run("reset -q --hard main");
+    assert.equal(upstreamOf(repo.dir, { base: repo.base }), undefined);
+  });
+}
+
 test("a branch in a linked worktree is read by its own reflog, not by the other worktree's commits", () => {
   const repo = repoOnFeat();
   const linked = join(mkdtempSync(join(tmpdir(), "sarhad-taken-linked-")), "tree");
