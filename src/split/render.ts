@@ -22,6 +22,8 @@ export interface SplitResult {
   notes: Partial<Record<"high" | "mid" | "low", string>>;
   chunks: Chunk[];
   warnings: string[];
+  /** `--path` globs that would find something, when the ones given match nothing; printed, not part of `--json`. */
+  pathsToTry?: string[];
   pathMatchedNone?: true; // nothing to split only because --path left out what the mode found
   match?: true; // implement --match: only the matching entities are work
 }
@@ -124,7 +126,7 @@ export function renderText(result: SplitResult): string {
   const over = result.chunks.filter((chunk) => chunk.tokens > result.maxTokens).length;
   const budget = over === 0 ? `at most ${result.maxTokens} per chunk` : `budget ${result.maxTokens} per chunk, ${over} over`;
   if (result.chunks.length === 0) {
-    const reason = emptyReason(result);
+    const reason = `${emptyReason(result)}${pathHint(result)}`;
     out.push(`result: nothing to split (${reason})`);
   } else {
     const chunkWord = result.chunks.length === 1 ? "chunk" : "chunks";
@@ -133,6 +135,14 @@ export function renderText(result: SplitResult): string {
     out.push(`result: ${result.chunks.length} ${chunkWord}, ~${tokens} tokens in ${units} ${unitWord}, ${budget}`);
   }
   return `${out.join("\n")}\n`;
+}
+
+function pathHint(result: SplitResult): string {
+  const { pathsToTry = [] } = result;
+  if (pathsToTry.length === 0) return "";
+  const quoted = pathsToTry.map((glob) => `'${glob}'`);
+  const globs = quoted.join(", ");
+  return `; globs match the whole path from the repository's top, try ${globs}`;
 }
 
 function emptyReason(result: SplitResult): string {

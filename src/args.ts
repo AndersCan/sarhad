@@ -103,7 +103,9 @@ const OPTION_ENTRIES: { topics: HelpTopic[]; text: string }[] = [
   { topics: ["split", "split callers"], text: `  --symbol <file>::<name>  split callers: the top-level entity whose call
                     sites to cut; <file> is a path from the repository's top
 ` },
-  { topics: SPLIT_TOPICS, text: `  --path <glob>     split: only files matching; repeat for more
+  { topics: SPLIT_TOPICS, text: `  --path <glob>     split: only files matching; the glob matches the whole
+                    path from the repository's top ('**/*.ts' for every
+                    folder); repeat for more
 ` },
   { topics: ["split", "split implement"], text: `  --match <regex>   split implement: only top-level entities whose text
                     matches (a JavaScript regex, ^ and $ at line ends,
