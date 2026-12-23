@@ -1,5 +1,5 @@
 // What a moved HEAD means for a recorded base: what check would still report on it, and what a layer on it may claim.
-import type { Change } from "../diff.ts";
+import { type Change, isMember } from "../diff.ts";
 import { agentsOf, containersOf } from "../nest/names.ts";
 import { claims, parseScopes } from "../scopes.ts";
 import type { Scope } from "../scopes.ts";
@@ -86,10 +86,6 @@ function leafScopesOf(options: LeafScopesOptions): Scope[] | undefined {
   if (!parsed.ok) return undefined;
   const containers = containersOf(agentsOf(options.files));
   return parsed.scopes.filter((scope) => !containers.has(scope.agent));
-}
-
-function isMember(change: Change): boolean {
-  return change.path.includes("::");
 }
 
 function rowKey(options: RowOptions): string {

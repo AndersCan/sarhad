@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { type Document, isScalar } from "yaml";
 import { type Field, fieldsOf, loadYaml, yamlFailure } from "./yaml/load.ts";
-import type { Change } from "./diff.ts";
+import { type Change, isMember } from "./diff.ts";
 
 /** `addPrefixes`: from `add: ["total*"]`, the starts of the new names the rule may add; `addNames`: from `add: ["total"]`, exact new names. Both absent when `add` is a boolean. */
 type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean; addPrefixes?: string[]; addNames?: string[] };
@@ -332,13 +332,13 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
     }
     return { agents: [...agents], why: agents.size ? "" : why };
   }
-  const newTop = c.type === "added" && !c.path.includes("::");
+  const newTop = c.type === "added" && !isMember(c);
   const created = (r: Rule) => c.fileCreated && r.add;
 
   if (c.type === "moved") {
     // A move inside one agent's scope is that agent's own rename: the scope must allow the old and the new name.
     const oldFile = c.oldFile ?? c.file;
-    const oldTop = (c.oldPath ?? c.path).split("::")[0];
+    const oldTop = c.oldTop ?? c.top;
     for (const scope of scopes) {
       const ownsBoth = scope.re.test(oldFile) && scope.re.test(c.file);
       const allowsBoth = grantsSomething(scope) && allowsName(scope.rule, { top: oldTop }) && allowsName(scope.rule, { top: c.top });
@@ -364,7 +364,7 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
     const noAgentAtBothEnds = from.size && arriving.size && !agents.size;
     if (noAgentAtBothEnds) why = "move needs one agent allowed at both ends";
   } else {
-    const names = c.type === "renamed" ? [c.oldPath!.split("::")[0], c.top] : [c.top];
+    const names = c.type === "renamed" ? [c.oldTop ?? c.top, c.top] : [c.top];
     // A new name in a created file still goes by the longest add pattern, so `add: true` does not share it with a pattern's owner.
     for (const a of allows(file, {
       test: (r) => (!newTop && created(r)) || (newTop && addsNewName(r, { file: c.file, name: c.top, scopes })) || (!newTop && names.every((n) => r.edit.includes(n))),

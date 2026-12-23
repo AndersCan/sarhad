@@ -20,7 +20,7 @@ test("fileCallerUnits: a last line with no final newline is still shown", async 
   ]);
 });
 
-test("fileCallerUnits: two tests whose suite title holds :: merge into one unit naming both", async () => {
+test("fileCallerUnits: two tests whose suite title holds :: stay two units", async () => {
   const text = [
     `describe("Repo::log", () => {`,
     `  test("one", () => { git(["a"]); });`,
@@ -29,11 +29,8 @@ test("fileCallerUnits: two tests whose suite title holds :: merge into one unit 
     "",
   ].join("\n");
   assert.deepEqual(await fileCallerUnits("src/repo.test.ts", { text, lines: [2, 3] }), [
-    unitOf({
-      file: "src/repo.test.ts",
-      entities: ["describe Repo::log > test one", "describe Repo::log > test two"],
-      rows: [mention(2)('  test("one", () => { git(["a"]); });'), mention(3)('  test("two", () => { git(["b"]); });')],
-    }),
+    unitOf({ file: "src/repo.test.ts", entities: ["describe Repo::log > test one"], rows: [mention(2)('  test("one", () => { git(["a"]); });')] }),
+    unitOf({ file: "src/repo.test.ts", entities: ["describe Repo::log > test two"], rows: [mention(3)('  test("two", () => { git(["b"]); });')] }),
   ]);
 });
 

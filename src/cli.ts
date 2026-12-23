@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { branchOnlyPaths, fileChanges, filesMentioning, git, gitFields, GREP_ALONE, isAncestor, SNAPSHOT_MESSAGE, snapshotCommit, stateDir, upstreamOf } from "./git.ts";
-import { diffChanges, type Change } from "./diff.ts";
+import { type Change, diffChanges, isMember } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
 import { shellQuote } from "./shell.ts";
 import { sameApi } from "./api-order.ts";
@@ -1291,7 +1291,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const structural = changes.filter((c) => c.type !== "cosmetic");
   const rows = structural.map((c) => {
     const verdict = claims(c, claimingScopes);
-    const api = c.path.includes("::") ? undefined : apiChanges.find((a) => a.file === c.file && a.path === c.top);
+    const api = isMember(c) ? undefined : apiChanges.find((a) => a.file === c.file && a.path === c.top);
     /** A body-only edit of a function initializer changes the header text, not the API the tsc plugin lists on both sides. */
     // A member's API belongs to its container's declaration, so the container decides.
     const top = { file: c.file, path: c.top };
@@ -1304,10 +1304,14 @@ async function check(input: string, asJson: boolean): Promise<number> {
   });
   const shown = new Set(rows.filter((r) => r.api).map((r) => `${r.file}|${r.top}`));
   // A rename or move removes the old declaration from the API; that is the same change, not a second one.
-  for (const r of rows) if (r.oldPath) shown.add(`${r.oldFile ?? r.file}|${r.oldPath.split("::")[0]}`);
+  for (const { file, oldFile = file, oldTop } of rows) if (oldTop) shown.add(`${oldFile}|${oldTop}`);
   // A member's CREEP is already its container's CREEP: report it once.
-  const creepTops = new Set(rows.filter((r) => r.creep && !r.path.includes("::")).map((r) => `${r.file}|${r.top}`));
-  for (const r of rows) if (r.creep && r.path.includes("::") && creepTops.has(`${r.file}|${r.top}`)) { r.creep = false; r.why = "see container"; }
+  const creepTops = new Set<string>();
+  for (const row of rows) if (row.creep && !isMember(row)) creepTops.add(`${row.file}|${row.top}`);
+  for (const row of rows) {
+    const isRepeat = isMember(row) && creepTops.has(`${row.file}|${row.top}`);
+    if (row.creep && isRepeat) Object.assign(row, { creep: false, why: "see container" });
+  }
   /** A guess, not attribution: when exactly one agent was scoped to a CREEP's file, or to either end of a move, it most likely strayed there. */
   const suspects = new Map<string, string>();
   for (const row of rows) {
@@ -1391,7 +1395,8 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const exit = creep || errors.length || scopeErrors.length ? 1 : 0;
 
   if (asJson) {
-    console.log(JSON.stringify({ base, replans, changes: reported, planHints: hints, cosmetic, apiChanges, newErrors: errors, scopeErrors, warnings,
+    const changeRows = reported.map((row) => ({ ...row, oldTop: undefined }));
+    console.log(JSON.stringify({ base, replans, changes: changeRows, planHints: hints, cosmetic, apiChanges, newErrors: errors, scopeErrors, warnings,
       timings: Object.fromEntries(nowSnaps.map((s) => [s.plugin, s.ms])), exit }, null, 2));
     return exit;
   }

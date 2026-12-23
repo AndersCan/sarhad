@@ -17,8 +17,7 @@ interface FileCallerUnitsOptions {
 /**
  * The caller units of one file, ascending by first line; `[]` when no grammar covers it or no line is given. Each
  * given line is marked; a given line no top-level code holds adds nothing. Two enclosures merge into one unit, from
- * the least start to the greatest end, when their lines overlap or when a name of each has the same text before its
- * first `::` (the name a scope gives both, so no two chunks share it).
+ * the least start to the greatest end, when their lines overlap.
  */
 export async function fileCallerUnits(file: string, options: FileCallerUnitsOptions): Promise<Unit[]> {
   const entities = await extract(file, options.text);
@@ -49,8 +48,7 @@ function linesOf(text: string): string[] {
 }
 
 /**
- * Enclosures in ascending start order. Two merge when their lines overlap or a name of each has the same scope name
- * (the text before its first `::`); a merged range is compared again, so it may pull in further enclosures.
+ * Enclosures in ascending start order. Two merge when their lines overlap; a merged range is compared again, so it may pull in further enclosures.
  */
 function mergeAreas(enclosures: Enclosure[]): Enclosure[] {
   const sorted = [...enclosures].sort((left, right) => left.start - right.start);
@@ -77,15 +75,6 @@ function firstMergeable(areas: Enclosure[]): [Enclosure, Enclosure] | undefined 
 }
 
 function mergesWith(left: Enclosure, right: Enclosure): boolean {
-  if (Math.max(left.start, right.start) <= Math.min(left.end, right.end)) return true;
-  return left.names.some((name) => {
-    const scope = scopeName(name);
-    return scope !== "<top-level>" && right.names.some((other) => scopeName(other) === scope);
-  });
+  return Math.max(left.start, right.start) <= Math.min(left.end, right.end);
 }
 
-/** The text before the first `::`, as a scope names an entity (the same cut `callerScope` makes). */
-function scopeName(entity: string): string {
-  const cut = entity.indexOf("::");
-  return cut === -1 ? entity : entity.slice(0, cut);
-}

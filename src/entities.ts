@@ -12,11 +12,20 @@ type EntityPart = {
   lines?: number[];
 };
 
+type TopSource = Pick<Entity, "path" | "top">;
+
+/** The path of the top-level entity an entity is in: its own for a top-level one. */
+export function topOf(entity: TopSource): string {
+  return entity.top ?? entity.path.split("::")[0];
+}
+
 export type Entity = {
   path: string;       // qualified name inside the file: "Options::strict"
   name: string;
   kind: string;
   parent: string | null;
+  /** The path of the top-level entity it is in, its own for a top-level one; absent when that is the path itself up to the first `::`. A test title may hold a `::` too. */
+  top?: string;
   exported: boolean;
   text: string;       // definition including wrappers (export, decorators)
   startLine: number;  // 1-based
@@ -213,6 +222,8 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
       shape: hashOf(toks.map((token) => (token.node.startIndex === d.name.startIndex ? { node: token.node, key: "<name>" } : token))),
       header: (body ? text.slice(d.outer.startIndex, body.startIndex) : d.outer.text).replace(/\s+/g, " ").trim(),
     };
+    const top = parent ? topOf(parent) : path;
+    if (top !== topOf({ path })) e.top = top;
     if (fnBody) e.initializerHeader = text.slice(d.outer.startIndex, fnBody.startIndex).replace(/\s+/g, " ").trim();
     out.push(e);
     if (!parent) tops.push(d.outer);

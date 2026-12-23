@@ -56,8 +56,8 @@ export function packCallers(units: Unit[], options: PackCallersOptions): Chunk[]
 }
 
 /**
- * The `.scopes` edit list for one chunk: each file its units name, with the entity names it may change. A name is
- * the text before its first `::`; `<top-level>` stands for the file's top-level statements. Only `edit` is written,
+ * The `.scopes` edit list for one chunk: each file its units name, with the top-level names it may change;
+ * `<top-level>` stands for the file's top-level statements. Only `edit` is written,
  * never `any` or `add`, so no new entity is allowed.
  */
 export function callerScope(chunk: Chunk): Record<string, { edit: string[] }> {
@@ -66,14 +66,8 @@ export function callerScope(chunk: Chunk): Record<string, { edit: string[] }> {
     if (!Object.hasOwn(scope, one.file)) scope[one.file] = { edit: [] };
     const edit = scope[one.file].edit;
     for (const entity of one.entities) {
-      const name = checkName(entity);
-      if (!edit.includes(name)) edit.push(name);
+      if (!edit.includes(entity)) edit.push(entity);
     }
   }
   return scope;
-}
-
-function checkName(entity: string): string {
-  const cut = entity.indexOf("::");
-  return cut === -1 ? entity : entity.slice(0, cut);
 }
