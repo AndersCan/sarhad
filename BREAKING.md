@@ -1,6 +1,6 @@
 # Breaking changes
 
-## Unreleased
+## 0.10.0
 
 - `start --replan` now refuses when edits are pending and HEAD was amended or rebased off the
   recorded base. It used to replan over them with no check, so the edits were recorded in the
