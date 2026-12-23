@@ -36,7 +36,7 @@ test("cutUnit: a blank line between two parts is left out of the count", () => {
 });
 
 test("cutUnit: one line of text with blank lines around it is one unlabelled part within the budget", () => {
-  assert.deepEqual(partsOf(["", LONG, ""], { budget: ONE_LINE }), [{ lines: ["", LONG], part: undefined }]);
+  assert.deepEqual(partsOf(["", LONG, ""], { budget: ONE_LINE }), [{ lines: [LONG], part: undefined }]);
 });
 
 test("cutUnit: a removed or added blank line of a diff is kept", () => {

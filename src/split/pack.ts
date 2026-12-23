@@ -197,7 +197,10 @@ export function cutUnit(unit: Unit, options: { budget: number }): Unit[] {
   }
   parts.push({ ...current, end: unit.rows.length });
   // A part of blank rows only shows nothing and names nothing: leave it out.
-  const kept = parts.filter((bound) => unit.rows.slice(bound.start, bound.end).some((row) => row.text.trim() !== ""));
+  const kept = parts.filter((bound) => {
+    const rows = unit.rows.slice(bound.start, bound.end);
+    return rows.some((row) => row.text.trim() !== "");
+  });
   if (parts.length === 1 || kept.length === 0) return [unit];
   return kept.map((bound, index) => {
     const rows = unit.rows.slice(bound.start, bound.end);
