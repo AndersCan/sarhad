@@ -102,7 +102,7 @@ old.txt
   - <file>             deleted            CREEP (no scope claims it)
 ```
 
-It is CREEP when created outside an `add`, `append` or `any` scope, or deleted outside an `any` scope. `append` does not allow a deletion.
+It is CREEP when created outside an `add`, `append` or `any` scope, or edited or deleted outside an `any` scope. `"<file>"` in `edit` allows an edit and a deletion too.
 
 A changed top-level part gets a `<top-level>` row, with its import and statement line counts in the size column:
 
@@ -121,6 +121,7 @@ This sample is from the page's scopes: nothing claims `src/app.ts`, so a top-lev
   - `top-level statements need add in <agent>'s scope`: a new top-level statement in a file where that scope has only `edit`, without `<top-level>` in it. Import lines alone need only some right on the file.
   - `changing existing top-level statements needs <top-level> in edit, or any, in <agent>'s scope`: a top-level statement changed, moved within the file or gone. `add` and `append` allow only new ones.
   - `<agent>'s scope grants nothing on <file>`: a `<top-level>` row (an import or statement) in a file where that agent's scope grants no right, such as an empty `{}`. An entity in that file gets the next reason instead.
+  - `<file> is not parsed, so an edit to it needs any in <agent>'s scope`: an existing file sarhad does not parse was edited, and that scope has only `edit` names, `add` or `append`.
   - `scope is append-only`: an existing entity changed under `append`.
   - `<name> not in <agent>'s edit list`: the existing entity, or `<file>` for a whole-file row, is not named in that agent's `edit`. An agent with `add: true` may add new top-level entities without naming them.
   - `<name> matches none of <agent>'s add patterns`: a new top-level entity whose name starts none of that agent's `add` patterns. With `add: ["total*"]`, a new `helper` gets `+ helper new CREEP (helper matches none of cart's add patterns)`.

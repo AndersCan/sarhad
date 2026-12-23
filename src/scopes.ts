@@ -3,11 +3,12 @@ import { addNamesOf, addPrefixes, parseAdd } from "./grant/add.ts";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { type Document, isScalar } from "yaml";
+import { holdsWholeFile, isParsed, WHOLE_FILE } from "./grant/unparsed.ts";
 import { type Field, fieldsOf, loadYaml, yamlFailure } from "./yaml/load.ts";
 import { type Change, isMember } from "./diff.ts";
 
 /** `addPrefixes`: from `add: ["total*"]`, the starts of the new names the rule may add; `addNames`: from `add: ["total"]`, exact new names. Both absent when `add` is a boolean. */
-type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean; addPrefixes?: string[]; addNames?: string[] };
+export type Rule = { edit: string[]; add: boolean; any: boolean; append: boolean; addPrefixes?: string[]; addNames?: string[] };
 export type Scope = { agent: string; glob: string; re: RegExp; rule: Rule };
 
 type GlobOptions = { glob: string; fileName: string };
@@ -207,7 +208,14 @@ interface NameCheck { top: string }
 
 /** Whether a scope's rule lets its owner touch the top-level entity `options.top` (a whole file is `<file>`). */
 function allowsName(rule: Rule, options: NameCheck): boolean {
-  return rule.any || options.top === "<file>" || rule.edit.includes(options.top);
+  return rule.any || options.top === WHOLE_FILE || rule.edit.includes(options.top);
+}
+
+/** Whether a change edits an existing file sarhad does not parse: its text or mode, or its text in a move. */
+function editsUnparsedFile(change: Change): boolean {
+  const { before, after, file, path, type } = change;
+  const isEdit = type === "modified" || (type === "moved" && before?.text !== after?.text);
+  return isEdit && path === WHOLE_FILE && !isParsed(file);
 }
 
 interface AllowsOptions {
@@ -298,12 +306,21 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
     if (refusals.length) why = mergedWhy(refusals);
     return ok;
   }
+  function needsAny(scope: Scope): Refusal {
+    return { kind: "other", agent: scope.agent, name: c.path, text: `${c.file} is not parsed, so an edit to it needs any in ${scope.agent}'s scope` };
+  }
   function notListed(name: string) {
     return (scope: Scope): Refusal => scope.rule.append
       ? { kind: "other", agent: scope.agent, name, text: "scope is append-only" }
       : { kind: "edit", agent: scope.agent, name, text: `${name} not in ${scope.agent}'s edit list` };
   }
-  if (c.path === "<file>" && c.type === "modified") {
+  const wholeEdit = editsUnparsedFile(c);
+  if (wholeEdit && c.type === "modified") {
+    // No name can cover part of such a file, and add and append allow only a new one.
+    for (const agent of allows(c.file, { test: holdsWholeFile, whyNot: needsAny })) agents.add(agent);
+    return { agents: [...agents], why: agents.size ? "" : why };
+  }
+  if (c.path === WHOLE_FILE && c.type === "modified") {
     // Lines no entity covers: any scope that grants something on the file takes them, so only an unclaimed file is CREEP.
     for (const scope of scopes) if (scope.re.test(c.file) && grantsSomething(scope)) agents.add(scope.agent);
     return { agents: [...agents], why: agents.size ? "" : why };
@@ -341,6 +358,7 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
     const oldTop = c.oldTop ?? c.top;
     for (const scope of scopes) {
       const ownsBoth = scope.re.test(oldFile) && scope.re.test(c.file);
+      if (wholeEdit && !holdsWholeFile(scope.rule)) continue;
       const allowsBoth = grantsSomething(scope) && allowsName(scope.rule, { top: oldTop }) && allowsName(scope.rule, { top: c.top });
       if (ownsBoth && allowsBoth) agents.add(scope.agent);
     }
