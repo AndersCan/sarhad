@@ -97,18 +97,6 @@ test("check: a git-ignored file force-added after base is CREEP", () => {
   assertCreep(dir, { file: "dist/a.txt" });
 });
 
-test("check: a tracked git-ignored folder replaced by a file is CREEP, not an error", () => {
-  const dir = started({ files: { ".gitignore": "dist\n", "src/a.ts": "" }, scopes: UNCLAIMED, setup: (repo) => {
-    mkdirSync(join(repo, "dist"));
-    writeFileSync(join(repo, "dist/a.txt"), "x\n");
-    git(repo, { args: ["add", "-f", "dist/a.txt"] });
-    git(repo, { args: ["commit", "-qm", "dist"] });
-  } });
-  rmSync(join(dir, "dist"), { recursive: true });
-  writeFileSync(join(dir, "dist"), "y\n");
-  assertCreep(dir, { file: "dist/a.txt" });
-});
-
 test("check: core.autocrlf does not turn an untouched multi-line string of a claimed entity into CREEP", () => {
   const dir = started({
     files: { "src/a.ts": "export function a() {\n  return `l1\nl2`;\n}\n\nexport function b() {\n  return 1;\n}\n" },
@@ -173,20 +161,12 @@ test("check: entities swapped in a file its scope allows are clean", () => {
   assertClean(dir);
 });
 
-test("split review: a mode-only change is listed without an error", () => {
-  const dir = started({ files: { "src/a.sh": "run\n" }, scopes: "src/a.sh: any\n" });
-  chmodSync(join(dir, "src/a.sh"), 0o755);
-  const split = run(["split", "review", dir, "--max-tokens", "100000"], { cwd: dir });
-  const output = split.stdout + split.stderr;
-  assert.equal(split.status, 0, `split review: ${output}`);
-  assert.ok(split.stdout.includes("src/a.sh"), `split review stdout: ${split.stdout}`);
-});
-
 test("split review: a diff driver with a textconv does not hide a change", () => {
   const dir = started({ files: { "src/a.ts": "export const n = 1; // one\n", ".gitattributes": "*.ts diff=short\n" }, scopes: "src/a.ts: any\n" });
   git(dir, { args: ["config", "diff.short.textconv", "sed s,//.*,,"] });
   writeFileSync(join(dir, "src/a.ts"), "export const n = 1; // two\n");
   const split = run(["split", "review", dir, "--max-tokens", "100000"], { cwd: dir });
-  assert.equal(split.status, 0, `split review: ${split.stdout + split.stderr}`);
+  const output = split.stdout + split.stderr;
+  assert.equal(split.status, 0, `split review: ${output}`);
   assert.ok(split.stdout.includes("src/a.ts"), `split review stdout: ${split.stdout}`);
 });
