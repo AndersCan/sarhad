@@ -4,7 +4,7 @@
 // sarhad scopes [repo] [--json] check scopes against each other; exit 1 on an ERROR
 // sarhad split <mode> [repo] --max-tokens <n>  cut a review, conflicts or an implementation into chunks
 // sarhad --help | --version
-import { claims, grantsSomething, inAnyScope, parseScopes, readScopeFiles, scopeFileNames, type Scope } from "./scopes.ts";
+import { claims, grantsSomething, inAnyScope, parseScopes, readScopeFiles, scopeFileNames, sharesTopLevel, TOP_LEVEL, type Scope } from "./scopes.ts";
 import { type Command, helpText, parseArgs } from "./args.ts";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
@@ -1291,8 +1291,9 @@ async function check(input: string, asJson: boolean): Promise<number> {
     const containerApi = apiChanges.some((a) => a.file === c.file && a.path === c.top);
     const bodyOnly = !!c.initializerBodyOnly && !containerApi && apiListed(baseSnaps, top) && apiListed(nowSnaps, top);
     const sig = c.exported && c.type !== "added" && ((c.headerChanged && !bodyOnly) || !!api || c.type !== "modified");
+    const overlap = c.path === TOP_LEVEL ? sharesTopLevel(c, { agents: verdict.agents, scopes: claimingScopes }) : verdict.agents.length > 1;
     return { ...c, before: undefined, after: undefined, agents: verdict.agents, why: verdict.why,
-      creep: verdict.agents.length === 0, overlap: verdict.agents.length > 1 && c.path !== "<top-level>", sig, api };
+      creep: verdict.agents.length === 0, overlap, sig, api };
   });
   const shown = new Set(rows.filter((r) => r.api).map((r) => `${r.file}|${r.top}`));
   // A rename or move removes the old declaration from the API; that is the same change, not a second one.

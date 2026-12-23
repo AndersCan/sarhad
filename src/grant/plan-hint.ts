@@ -1,7 +1,7 @@
 // `check`'s hint to the planner: the smallest widening of a suspect's recorded scope that would claim a file's CREEP.
 import type { Change } from "../diff.ts";
 import { scopeFindings } from "../overlap.ts";
-import { claims, parseScopes, type Scope } from "../scopes.ts";
+import { claims, parseScopes, type Scope, TOP_LEVEL } from "../scopes.ts";
 import { scopeYaml } from "../split/render.ts";
 
 /** A `check` row: the change and its verdict. `suspect` is set only on a CREEP row whose file one claiming agent covers. */
@@ -63,7 +63,7 @@ const ADD_NAME = /^[^*?\s]+$/;
 
 /**
  * Plans at most one hint per file. One agent named by every CREEP row, with a scope file, no dot in its name, no `*` or
- * `?` in the file's path, and one non-any, non-append scope on the file. No CREEP row moved, deleted, or at `<top-level>` or `<file>`. Gains: 1 to
+ * `?` in the file's path, and one non-any, non-append scope on the file. No CREEP row moved, deleted, or at `<file>`. Gains: 1 to
  * `MAX_GAINED` names. Kept only if `claims` then gives those rows exactly that agent and the rest unchanged.
  */
 export function planHints(rows: HintRow[], options: PlanHintsOptions): PlanHint[] {
@@ -171,7 +171,7 @@ function isNewTestFile(options: IsNewTestFileOptions): boolean {
 }
 
 function blocksWidening(row: HintRow): boolean {
-  return row.type === "moved" || row.type === "deleted" || row.path === "<top-level>" || row.path === "<file>";
+  return row.type === "moved" || row.type === "deleted" || row.path === "<file>";
 }
 
 /** The names and patterns the rows would add to `rule`, each once and not already held; undefined on an invalid name. */
@@ -187,7 +187,10 @@ function gainsOf(rows: HintRow[], rule: Rule): Gains | undefined {
   for (const row of rows) {
     if (!row.creep && row.why !== "see container") continue;
     const addsNestedName = row.type === "added" && row.path.includes("::");
-    if (row.type === "renamed") {
+    if (row.path === TOP_LEVEL) {
+      // Import lines need no name: any right on the file claims them.
+      if (row.statements?.changed !== false) addEdit(TOP_LEVEL);
+    } else if (row.type === "renamed") {
       addEdit(topOf(row.oldPath ?? row.path));
       addEdit(row.top);
     } else if (row.type === "modified" || addsNestedName) {
