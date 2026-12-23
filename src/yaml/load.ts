@@ -59,8 +59,8 @@ export function loadYaml(text: string): LoadedYaml {
   return { document, value: document.toJS() };
 }
 
-/** Why a text does not load. The yaml package recurses, so a document that nests too deeply runs out of stack. */
+/** Why a text does not load. The yaml package recurses, so a document that nests too deeply runs out of stack: a RangeError, or a SyntaxError when that happens in a regex. */
 export function yamlFailure(error: unknown): string {
-  if (error instanceof RangeError) return "nests too deeply";
-  return error instanceof Error ? error.message : String(error);
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes("Maximum call stack size exceeded") ? "nests too deeply" : message;
 }
