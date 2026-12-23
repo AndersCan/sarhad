@@ -93,6 +93,27 @@ function lastLine(text: string): number {
   return text.replace(/\n$/, "").split("\n").length;
 }
 
+interface RenameSourcesOptions {
+  /** The deleted entities; one paired with an added entity is taken out. */
+  dels: Change[];
+}
+
+/** The deleted entity each added one came from. The shape blanks the name, so twins pair by name first, then inside one file. */
+function renameSources(adds: Change[], options: RenameSourcesOptions): Map<Change, Change> {
+  const { dels } = options;
+  const sources = new Map<Change, Change>();
+  // Every pair has one kind, so the last pass takes any twin that is left.
+  for (const shared of ["path", "file", "kind"] as const) {
+    for (const add of adds) {
+      if (sources.has(add)) continue;
+      const at = dels.findIndex((del) => del.before?.shape === add.after?.shape && del.kind === add.kind && del[shared] === add[shared]);
+      const [del] = at < 0 ? [] : dels.splice(at, 1);
+      if (del) sources.set(add, del);
+    }
+  }
+  return sources;
+}
+
 export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
   const out: Change[] = [];
   const dels: Change[] = [], adds: Change[] = [];
@@ -108,15 +129,12 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
         ...(fc.oldFile && be ? { oldFile: fc.oldFile } : {}),
       };
     };
-    // A moved file with no entities (comment-only) is one whole-file move, so its scope still claims it.
     const { before: oldText, after: newText } = fc;
     const movedFile = !!fc.oldFile && fc.oldFile !== fc.file;
     const noEntities = a.size === 0 && b.size === 0;
-    const commentOnlyMove = movedFile && oldText !== null && newText !== null && noEntities;
-    if (commentOnlyMove) {
-      out.push({ ...mk("<file>", "moved", wholeFile(oldText), wholeFile(newText)), oldPath: "<file>" });
-      continue;
-    }
+    // A file moved with no entities before (comment-only) is one whole-file move, so its old path is judged too.
+    const commentOnlyMove = movedFile && oldText !== null && newText !== null && b.size === 0;
+    if (commentOnlyMove) out.push({ ...mk("<file>", "moved", wholeFile(oldText), wholeFile(newText)), oldPath: "<file>" });
     // A created or deleted comment-only file that git did not pair (a heavy edit makes a move look like delete plus add).
     const unpairedComment = !movedFile && noEntities;
     const createdComment = unpairedComment && oldText === null;
@@ -132,11 +150,11 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
     for (const [p, ae] of a) {
       const be = b.get(p);
       if (!be) adds.push(mk(p, "added", undefined, ae));
+      // The file was moved, so the entity moved with it, edited or not: it left the old path.
+      else if (movedFile) out.push({ ...mk(p, "moved", be, ae), oldPath: p });
       else if (be.text === ae.text) {
-        // Same text in another file: the file was moved, so the entity moved with it.
-        if (fc.oldFile && fc.oldFile !== fc.file) out.push({ ...mk(p, "moved", be, ae), oldPath: p });
         // The newline after the last line is no entity's text, yet it changes that line: a cosmetic edit of the entity there.
-        else if (finalNewlineChanged(fc) && ae.endLine === lastLine(fc.after ?? "")) out.push(mk(p, "cosmetic", be, ae));
+        if (finalNewlineChanged(fc) && ae.endLine === lastLine(fc.after ?? "")) out.push(mk(p, "cosmetic", be, ae));
         continue;
       }
       else out.push(mk(p, be.tokens === ae.tokens ? "cosmetic" : "modified", be, ae));
@@ -149,10 +167,10 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
     }
   }
   // Rename / move: a deleted and an added entity with the same shape (name blanked).
+  const sources = renameSources(adds, { dels });
   for (const add of adds) {
-    const i = dels.findIndex((d) => d.before!.shape === add.after!.shape && d.kind === add.kind);
-    if (i < 0) { out.push(add); continue; }
-    const [del] = dels.splice(i, 1);
+    const del = sources.get(add);
+    if (del === undefined) { out.push(add); continue; }
     out.push({ ...add, type: del.file === add.file ? "renamed" : "moved", before: del.before,
       oldFile: del.file, oldPath: del.path, exported: add.exported || del.exported });
   }
