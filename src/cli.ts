@@ -11,7 +11,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { branchOnlyPaths, fileChanges, filesMentioning, git, gitFields, GREP_ALONE, isAncestor, SNAPSHOT_MESSAGE, snapshotCommit, stateDir, upstreamOf } from "./git.ts";
+import { branchOnlyPaths, type BranchOnlyPathsOptions, commitChanges, fileChanges, filesMentioning, git, gitFields, GREP_ALONE, isAncestor, isHeldElsewhere, ownWorkStart, SNAPSHOT_MESSAGE, snapshotCommit, stateDir, upstreamOf } from "./git.ts";
 import { type Change, diffChanges, isMember } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
 import { shellQuote } from "./shell.ts";
@@ -30,7 +30,7 @@ import { QUERY_REVISION } from "./lang.ts";
 import { split } from "./split/command.ts";
 import { styleText } from "node:util";
 import { colourLine, type Paint } from "./colour/colour.ts";
-import { creepClaims, unreportedOf } from "./stack/kept-base.ts";
+import { absorbedCreep, creepClaims, type CreepRow, unreportedOf } from "./stack/kept-base.ts";
 import { addedLine, addLayer, type LayerOutcome, refusalLine } from "./stack/layer.ts";
 import { replanLines, replanOf } from "./stack/replan.ts";
 import { apiDelta } from "./report/api-delta.ts";
@@ -929,6 +929,22 @@ async function snapshotOfCommit(at: CommitSnapshot): Promise<Snapshot[]> {
   } finally { rmSync(worktree, { recursive: true, force: true }); }
 }
 
+interface AbsorbedByOptions extends BranchOnlyPathsOptions {
+  /** The base's recorded scope files, file name -> text. */
+  recorded: Record<string, string>;
+}
+
+/** What the branch's own commits in base..onto change in the end, and which of it is CREEP check would stop reporting. */
+async function absorbedBy(repo: string, options: AbsorbedByOptions): Promise<{ files: string[]; creep: CreepRow[] }> {
+  const { base, onto, recorded } = options;
+  const ownStart = ownWorkStart(repo, options);
+  const changed = commitChanges(repo, { base: ownStart, to: onto });
+  const files = changed.flatMap(({ file, oldFile = file }) => [file, oldFile]);
+  const own = await diffChanges(changed);
+  const sinceBase = ownStart === base ? own : await diffChanges(commitChanges(repo, { base, to: onto }));
+  return { files, creep: absorbedCreep(own, { sinceBase, recorded }) ?? [] };
+}
+
 interface Rebase {
   onto: string;
   repo: string;
@@ -993,7 +1009,13 @@ async function rebase(cmd: Rebase): Promise<number> {
     console.error(unreadableScopes(root, { base: baseShort }));
     return 2;
   }
-  if (onto === git(repo, ["rev-parse", "HEAD"])) {
+  const range = { base, onto, head: git(repo, ["rev-parse", "--symbolic-full-name", "HEAD"]), ontoName: cmd.onto };
+  const taken = upstreamOf(repo, { base });
+  // The reflog shows the branch took all of its commits from the ref named: none is its own.
+  const tookOnto = taken !== undefined && [taken.ref, taken.onto].includes(cmd.onto);
+  let absorbedWarning: string | undefined;
+  if (tookOnto) absorbedWarning = undefined;
+  else if (onto === git(repo, ["rev-parse", "HEAD"])) {
     const parsedScopes = parseScopes(recordedFiles);
     if (!parsedScopes.ok) {
       console.error(`sarhad: ${parsedScopes.message}; the scopes recorded for base ${baseShort} do not parse, so rebase cannot tell CREEP from the commits it brings in`);
@@ -1002,15 +1024,37 @@ async function rebase(cmd: Rebase): Promise<number> {
     // A container claims nothing, as in check: its leaves do. Nor does a scope that grants nothing.
     const containers = containersOf(agentsOf(recordedFiles));
     const claiming = parsedScopes.scopes.filter((scope) => !containers.has(scope.agent) && grantsSomething(scope));
-    const head = git(repo, ["rev-parse", "--symbolic-full-name", "HEAD"]);
-    const unclaimed = branchOnlyPaths(repo, { base, onto, head, ontoName: cmd.onto }).filter((path) => !claiming.some((scope) => scope.re.test(path)));
+    const absorbed = await absorbedBy(repo, { ...range, recorded: recordedFiles });
+    const own = new Set(absorbed.files);
+    const unclaimed = branchOnlyPaths(repo, range).filter((path) => own.has(path) && !claiming.some((scope) => scope.re.test(path)));
+    const listed = new Set(unclaimed);
+    const refused = absorbed.creep.filter(({ change }) => !listed.has(change.file) && !listed.has(change.oldFile ?? change.file));
     if (unclaimed.length > 0) {
       const count = counted(unclaimed.length, { noun: "path" });
       console.error(`sarhad: rebase would move the base over ${count} no scope claims: CREEP it would absorb`);
       for (const path of unclaimed) console.error(`  ${path}`);
       console.error(`sarhad: nothing moved; add each path to the agent's scope in .scopes/ and run 'sarhad start ${repo} --replan' (rebase keeps the scopes start recorded), or revert the commit`);
+    }
+    if (refused.length > 0) {
+      const count = counted(refused.length, { noun: "change" });
+      console.error(`sarhad: rebase would move the base over ${count} no scope allows: CREEP it would absorb`);
+      for (const { change, why } of refused) console.error(`  ${change.file}::${change.path} (${why})`);
+      console.error(`sarhad: nothing moved; fix or revert the change in a new commit, or widen the scope in .scopes/ and run 'sarhad start ${repo} --keep-base --replan', then rebase again; a plain 'sarhad start ${repo}' accepts the change as it is`);
+    }
+    if (unclaimed.length > 0 || refused.length > 0) {
+      if (taken !== undefined) {
+        const [commits, those] = taken.count === 1 ? ["1 commit", "it is"] : [`${taken.count} commits`, "they are"];
+        console.error(`sarhad: ${commits} since base ${baseShort} also on ${taken.ref}: run 'sarhad rebase ${taken.onto}' first if ${those} not this branch's own`);
+      }
       return 2;
     }
+  } else if (!isHeldElsewhere(repo, range)) {
+    // No other branch holds onto, so the commits are this branch's own, as with HEAD; the base still moves.
+    const { creep } = await absorbedBy(repo, { ...range, recorded: recordedFiles });
+    const names = creep.map(({ change }) => `${change.file}::${change.path}`);
+    const listed = names.join(", ");
+    const count = counted(creep.length, { noun: "CREEP change" });
+    if (creep.length > 0) absorbedWarning = `WARN base ${baseShort} replaced: check no longer reports the ${count} since it: ${listed}`;
   }
   const cacheDir = baseCacheDir(state, onto);
   mkdirSync(cacheDir, { recursive: true });
@@ -1036,6 +1080,7 @@ async function rebase(cmd: Rebase): Promise<number> {
   writeFileSync(baseFile, onto + "\n");
   const brought = git(repo, ["rev-list", "--count", `${base}..${onto}`]);
   const commitNoun = Number(brought) === 1 ? "commit" : "commits";
+  if (absorbedWarning !== undefined) say(absorbedWarning);
   console.log(`base moved ${baseShort} -> ${ontoShort} (${brought} ${commitNoun} brought in), scopes kept from ${baseShort}; run 'sarhad check ${repo}'`);
   return 0;
 }

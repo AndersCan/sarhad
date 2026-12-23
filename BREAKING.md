@@ -6,6 +6,11 @@
   (`{}`) matches a path, and when a merge commit holds an edit made by hand. It used to move the
   base over those edits, so `check` no longer reported them. Claim the paths in a scope and run
   `start --replan`, or revert the commit.
+- `rebase HEAD` now exits 2 when the branch's own commits hold any change `check` reports as CREEP,
+  one in a claimed file included, and names it as `<file>::<entity>`. It used to look only at paths
+  no scope claims, so the base moved over the rest and `check` was clean. Fix the change in a new
+  commit, widen the scope and run `start --keep-base --replan`, or run `start` to accept it. An
+  unclaimed path whose change was reverted, and a commit of `.scopes/`, no longer stop it.
 - `check` now exits 1 on a scope ERROR on a file added since the base, and lists it in
   `scopeErrors`, as the docs say. It used to miss a new file that only two globs match, such as
   `src/*.ts` in both scopes, and exit 0. Run `sarhad scopes`, separate the two agents' scopes on

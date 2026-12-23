@@ -206,5 +206,7 @@ test("rebase HEAD refuses a rename of an unclaimed file into a claimed path, nam
   const refused = cli(["rebase", "HEAD", dir]);
   assert.equal(refused.status, 2, refused.stdout + refused.stderr);
   assert.match(refused.stderr, /^ {2}src\/other\.ts$/m);
-  assert.doesNotMatch(refused.stderr, /src\/money\.ts/);
+  assert.doesNotMatch(refused.stderr, /^ {2}src\/money\.ts$/m);
+  // The first commit also deleted a function of the claimed file that the scope does not name.
+  assert.match(refused.stderr, /^ {2}src\/money\.ts::zero \(zero not in fill-01's edit list\)$/m);
 });
