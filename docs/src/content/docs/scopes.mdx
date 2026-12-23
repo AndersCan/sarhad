@@ -120,7 +120,7 @@ A third agent, `gamma`, adds the glob behind the WARN below:
 
 ```yaml
 # .scopes/gamma.yaml
-src/missing/*.ts: any
+scr/*.ts: any
 ```
 
 `scopes --json` for one ERROR and one glob WARN:
@@ -139,11 +139,11 @@ src/missing/*.ts: any
     },
     {
       "level": "WARN",
-      "glob": "src/missing/*.ts",
+      "glob": "scr/*.ts",
       "agents": [
         "gamma"
       ],
-      "message": "gamma's glob src/missing/*.ts matches no tracked file"
+      "message": "gamma's glob scr/*.ts matches no tracked file"
     }
   ],
   "exit": 1
