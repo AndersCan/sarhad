@@ -136,13 +136,12 @@ function pairFindings(file: string, options: PairFindingsOptions): Finding[] {
 
 /**
  * One WARN per distinct edit name with a `*` in it: edit names are exact, so such a name matches nothing.
- * A name starting with `test ` or `describe ` is a test case's exact name, whose title may hold a `*`, so it is not warned.
+ * A test case's title may hold a `*`, so its name is not warned.
  */
 function starredEditFindings(scope: Scope): Finding[] {
   const findings: Finding[] = [];
   for (const name of new Set(scope.rule.edit)) {
-    if (!name.includes("*")) continue;
-    if (name.startsWith("test ") || name.startsWith("describe ")) continue;
+    if (!name.includes("*") || isTestName(name)) continue;
     findings.push({
       level: "WARN",
       glob: scope.glob,
@@ -153,11 +152,32 @@ function starredEditFindings(scope: Scope): Finding[] {
   return findings;
 }
 
-/** Findings for every edit name with a `*`, then every tracked file two agents' scopes share, then every glob that matches no tracked file. */
+/** Whether an edit name is a test case's exact name, whose title may hold a `*` or a `::`. */
+function isTestName(name: string): boolean {
+  return name.startsWith("test ") || name.startsWith("describe ");
+}
+
+/** One WARN per distinct edit name with a `::` in it: it names a member, and `edit` names only top-level entities, so it matches nothing. */
+function memberEditFindings(scope: Scope): Finding[] {
+  const findings: Finding[] = [];
+  for (const name of new Set(scope.rule.edit)) {
+    if (!name.includes("::") || isTestName(name)) continue;
+    const [top] = name.split("::");
+    findings.push({
+      level: "WARN",
+      glob: scope.glob,
+      agents: [scope.agent],
+      message: `${scope.agent}'s edit name "${name}" has a ::, so it matches nothing; edit names a top-level entity, members included: write "${top}"`,
+    });
+  }
+  return findings;
+}
+
+/** Findings for every edit name with a `*` or a `::`, then every tracked file two agents' scopes share, then every glob that matches no tracked file. */
 export function scopeFindings(check: ScopeCheck): Finding[] {
   const { scopes, files } = check;
   const findings: Finding[] = [];
-  for (const scope of scopes) findings.push(...starredEditFindings(scope));
+  for (const scope of scopes) findings.push(...starredEditFindings(scope), ...memberEditFindings(scope));
   const matched = new Set<Scope>();
   for (const file of files) {
     for (const scope of scopes) if (scope.re.test(file)) matched.add(scope);
