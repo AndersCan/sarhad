@@ -14,7 +14,7 @@ Agents that share one checkout can edit the same function without knowing it. Th
 skeleton -> split implement -> scopes -> start -> agents -> check -> start --replan -> commit -> split review -> git rebase main -> split conflict -> sarhad rebase
 ```
 
-`git rebase main` is git's rebase onto `main`; `sarhad rebase` is the last step. The commands need a sarhad with `split --match` and `start --replan`. Output is from sarhad 0.7.0. Commit hashes differ in your run; the commands that name them (`--base`, the refused `rebase`) take your own hashes. Timings and paths differ too.
+`git rebase main` is git's rebase onto `main`; `sarhad rebase` is the last step. The commands need a sarhad with `split --match` and `start --replan`. Output is from sarhad 0.10.0. Commit hashes differ in your run; the commands that name them (`--base`, the refused `rebase`) take your own hashes. Timings and paths differ too.
 
 ### 1. Commit the skeleton
 ```sh
@@ -65,14 +65,14 @@ export function render(items: Item[]): string {
 ### 2. Split the stubs into agent units
 ```sh
 $ sarhad split implement . --match skeleton-notimplemented --name fill --max-tokens 400 --out ../plan
-chunk 1 ~307 tokens
+chunk 1 ~327 tokens
   src/cart.ts:11-13  addItem  ~150
   src/money.ts:5-7  dollars  ~94
-chunk 2 ~167 tokens
-  src/report.ts:4-6  render  ~96
-result: 2 chunks, ~474 tokens in 3 units, at most 400 per chunk
-wrote ../plan/fill-01.md
-wrote ../plan/fill-02.md
+chunk 2 ~226 tokens
+  src/report.ts:4-6  render  ~136
+result: 2 chunks, ~553 tokens in 3 units, at most 400 per chunk
+wrote .../plan/fill-01.md
+wrote .../plan/fill-02.md
 $ cat ../plan/fill-01.yaml
 src/cart.ts: { edit: [addItem], add: ["addItem*"] }
 src/money.ts: { edit: [dollars], add: ["dollars*"] }
@@ -149,12 +149,13 @@ src/cart.ts
 src/money.ts
   ~ dollars            body +1/-1
   + tax                new                CREEP (tax matches none of fill-01's add patterns) suspect: fill-01
+  plan hint (planner only; an editing agent must not edit .scopes or run start): if fill-01's recorded scope was too narrow, set src/money.ts: { edit: [dollars], add: ["dollars*", "tax*"] } in .scopes/fill-01.yaml, then run 'sarhad start --replan .'
 src/report.ts
   ~ render             body +2/-1
 result: 1 CREEP, 0 new errors
 ```
 
-`check` exits 1 on a CREEP. The fix deletes `tax` from `src/money.ts`; this diff shows the removal:
+`check` exits 1 on a CREEP. The `plan hint` is for whoever writes the scopes; step 6 does it. The fix here deletes `tax` from `src/money.ts`; this diff shows the removal:
 
 ```diff
 --- a/src/money.ts
@@ -180,7 +181,7 @@ src/report.ts
 result: clean; 3 changes since base d02a4e084250
 ```
 
-A fix you make by hand mid-run is CREEP too; commit it alone and run `sarhad rebase HEAD` ([rebase](/sarhad/rebase/#commit-a-planners-fix)).
+A fix you make by hand mid-run is CREEP too: give it a scope, commit it alone and run `sarhad rebase HEAD` ([rebase](/sarhad/rebase/#commit-a-planners-fix)).
 
 The full row format and exit codes are in [report](/sarhad/report/).
 
@@ -309,7 +310,7 @@ $ sarhad split conflict . --max-tokens 1000 --out ../conflict
 chunk 1 ~401 tokens
   src/report.ts:2-11  render  ~234
 result: 1 chunk, ~401 tokens in 1 unit, at most 1000 per chunk
-wrote ../conflict/chunk-01.md
+wrote .../conflict/chunk-01.md
 $ cat ../conflict/chunk-01.md
 ```
 

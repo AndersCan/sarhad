@@ -120,7 +120,7 @@ A third agent, `gamma`, adds the glob behind the WARN below:
 
 ```yaml
 # .scopes/gamma.yaml
-src/missing/*.ts: any
+scr/*.ts: any
 ```
 
 `scopes --json` for one ERROR and one glob WARN:
@@ -139,11 +139,11 @@ src/missing/*.ts: any
     },
     {
       "level": "WARN",
-      "glob": "src/missing/*.ts",
+      "glob": "scr/*.ts",
       "agents": [
         "gamma"
       ],
-      "message": "gamma's glob src/missing/*.ts matches no tracked file"
+      "message": "gamma's glob scr/*.ts matches no tracked file"
     }
   ],
   "exit": 1
@@ -192,7 +192,7 @@ The nesting errors are these ERROR lines, and `scopes` exits 1 on each:
 `start` records the scope files once per base. A later `start` on the same base may add scope files as layers, but only when they widen nothing already recorded. Widen nothing means:
 
 - No recorded scope file has changed or been removed. Either one is refused.
-- No changed file matches any glob of a new top-level agent, granting or not. A new child may match one its parent already claims.
+- No changed file matches any glob of a new top-level agent, granting or not. So a new file that an agent already wrote needs [`start --replan`](#replacing-the-plan), not a layer. A new child may match one its parent already claims.
 - A new agent's globs could share no file with a recorded agent that is not its ancestor or descendant. Globs are compared with each other, so files not created yet count.
 - A new child's parent has a scope file that is not refused, and the child stays inside it.
 - No pending change is left unclaimed. A new child makes its parent a container, which claims nothing, so each change `check` gave the parent must be claimed by a leaf after the layer. A move must still have one leaf at both ends.

@@ -185,13 +185,13 @@ sarhad split implement . --match skeleton-notimplemented --max-tokens 300 --out 
 ```
 
 ```
-chunk 1 ~219 tokens
+chunk 1 ~239 tokens
   src/cart.ts:6-9  lineTotal  ~149
-chunk 2 ~219 tokens
+chunk 2 ~239 tokens
   src/cart.ts:11-14  total  ~149
-chunk 3 ~207 tokens
+chunk 3 ~227 tokens
   src/money.ts:3-6  add  ~137
-result: 3 chunks, ~645 tokens in 3 units, at most 300 per chunk
+result: 3 chunks, ~705 tokens in 3 units, at most 300 per chunk
 wrote ../impl/chunk-01.md
 wrote ../impl/chunk-02.md
 wrote ../impl/chunk-03.md
@@ -208,7 +208,7 @@ wrote ../impl/chunk-03.md
 
 Callers are found by binding, with TypeScript's language server (`tsc --lsp --stdio` from the installed TypeScript 7). It is asked for the symbol's references and incoming calls, so a caller through an alias, a namespace import or a re-export counts, and so does a line that passes the symbol as a value. A function of the same name in another file does not. Every TypeScript file the repository lists is opened, including files outside the `tsconfig.json` `include`. Each unit is the top-level entity holding such a line. The symbol's own definition, comments, `import` lines and re-exports (`export { f }`, `export default f;`) are not callers.
 
-The symbol's file must be TypeScript (`.ts`, `.mts`, `.cts` or `.tsx`). When the server does not start, does not answer within a minute, or does not resolve the symbol, `callers` exits 2 with one line saying it could not resolve callers. It never reports "nothing to split" for a symbol it could not resolve. A file with no top-level entity of that name exits 2 with `--symbol <file>::<name>: <file> has no top-level <name>`.
+The symbol's file must be TypeScript (`.ts`, `.mts`, `.cts` or `.tsx`). When the server does not start, does not answer within a minute, or does not resolve the symbol, `callers` exits 2 with one line saying it could not resolve callers. It never reports "nothing to split" for a symbol it could not resolve. A file with no top-level entity of that name exits 2 with `sarhad: --symbol <file>::<name>: <file> has no top-level <name>`.
 
 Files whose path holds `*` or `?` are not opened.
 
@@ -270,17 +270,17 @@ sarhad scopes .
 ```
 
 ```
-ERROR src/b.ts: calls-01 and fixer both edit g
+ERROR src/a.ts: calls-01 and fixer both edit g
 result: 1 ERROR, 0 WARN
 ```
 
-This error means the plan gives one entity to two agents. Here `.scopes/fixer.yaml` already gives `g` in `src/b.ts` to `fixer`. Drop `g` from one of the two scope files, or hand that chunk to the agent that already owns it. Then run `sarhad scopes` again before `sarhad start`. A chunk set added after `start` joins as a layer when it widens nothing ([scopes](/sarhad/scopes/#adding-scopes-mid-run)).
+This error means the plan gives one entity to two agents. Here `.scopes/fixer.yaml` already gives `g` in `src/a.ts` to `fixer`. Drop `g` from one of the two scope files, or hand that chunk to the agent that already owns it. Then run `sarhad scopes` again before `sarhad start`. A chunk set added after `start` joins as a layer when it widens nothing ([scopes](/sarhad/scopes/#adding-scopes-mid-run)).
 
 Chunk names are flat, so each chunk is its own top-level agent and no parent scope file is needed. A dotted prefix such as `impl.calls` nests the chunks under an existing `impl` agent instead.
 
 ### Budget and token estimate
 
-`--max-tokens` covers the whole chunk file: its instructions, headings and code. A file that fits stays in one chunk. A larger file is split between its units. A unit larger than the budget is cut into parts, shown as `part 1/3`. `implement`, `review` and `conflict` fill each part to the budget and back up to the last entity start inside it when there is one; a part of only removed lines prints no line range. `callers` never cuts a unit: an over-budget caller is a chunk of its own. A chunk still over the budget gets a `WARN`, and a `WARN` is printed for each entity that spreads over chunks. In `implement --out`, the chunk holding a cut entity's first part gets `edit: [name]` (plus `add: true` when it is also the file's first chunk), later parts add nothing, and a chunk with no entries writes `{}`. A `--max-tokens` too small for the instructions and code exits 2, for example `sarhad: --max-tokens 60 leaves no room for code after the chunk's instructions; use at least 132` for `implement` The minimum depends on the mode and on the instructions the chunk carries: `review` needs 113, or 126 with the `--tiers` file above, since the budget reserves room for the largest tier note; `callers` needs 152. A chunk at the minimum can still be over budget: `callers --max-tokens 152` writes three chunks of ~160 tokens, each with a `WARN`.
+`--max-tokens` covers the whole chunk file: its instructions, headings and code. A file that fits stays in one chunk. A larger file is split between its units. A unit larger than the budget is cut into parts, shown as `part 1/3`. `implement`, `review` and `conflict` fill each part to the budget and back up to the last entity start inside it when there is one; a part of only removed lines prints no line range. `callers` never cuts a unit: an over-budget caller is a chunk of its own. A chunk still over the budget gets a `WARN`, and a `WARN` is printed for each entity that spreads over chunks. In `implement --out`, the chunk holding a cut entity's first part gets `edit: [name]` (plus `add: true` when it is also the file's first chunk), later parts add nothing, and a chunk with no entries writes `{}`. A `--max-tokens` too small for the instructions and code exits 2, for example `sarhad: --max-tokens 60 leaves no room for code after the chunk's instructions; use at least 152` for `implement`. The minimum depends on the mode and on the instructions the chunk carries: `review` needs 113, or 126 with the `--tiers` file above, since the budget reserves room for the largest tier note; `callers` needs 152. A chunk at the minimum can still be over budget: `callers --max-tokens 152` writes three chunks of ~160 tokens, each with a `WARN`.
 
 Chunks fill in path order. Each file goes to the first chunk with room, and a file spread over chunks keeps its line order. A tier's note counts only against that tier's chunks.
 
