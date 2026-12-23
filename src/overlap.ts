@@ -153,11 +153,27 @@ function starredEditFindings(scope: Scope): Finding[] {
   return findings;
 }
 
-/** Findings for every edit name with a `*`, then every tracked file two agents' scopes share, then every glob that matches no tracked file. */
+/** One WARN per distinct edit name with a `::` in it: names are compared by their text before it, so such a name matches nothing. */
+function memberEditFindings(scope: Scope): Finding[] {
+  const findings: Finding[] = [];
+  for (const name of new Set(scope.rule.edit)) {
+    if (!name.includes("::")) continue;
+    const [top] = name.split("::");
+    findings.push({
+      level: "WARN",
+      glob: scope.glob,
+      agents: [scope.agent],
+      message: `${scope.agent}'s edit name "${name}" has a ::, so it matches nothing; edit names a top-level entity, members included: write "${top}"`,
+    });
+  }
+  return findings;
+}
+
+/** Findings for every edit name with a `*` or a `::`, then every tracked file two agents' scopes share, then every glob that matches no tracked file. */
 export function scopeFindings(check: ScopeCheck): Finding[] {
   const { scopes, files } = check;
   const findings: Finding[] = [];
-  for (const scope of scopes) findings.push(...starredEditFindings(scope));
+  for (const scope of scopes) findings.push(...starredEditFindings(scope), ...memberEditFindings(scope));
   const matched = new Set<Scope>();
   for (const file of files) {
     for (const scope of scopes) if (scope.re.test(file)) matched.add(scope);
