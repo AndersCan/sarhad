@@ -120,7 +120,7 @@ Each row below is its own scope set, checked on the same repo:
 | WARN | Two agents may both `add` or `append` to a file, or hold one add pattern | `WARN src/parse.ts: alpha and beta may both add here; new names may collide` |
 | WARN | A glob matches no tracked file | `WARN scr/*.ts: beta's glob scr/*.ts matches no tracked file` |
 | WARN | An `edit` name contains `*` (a name starting with `test ` or `describe ` is exempt) | `WARN src/parse.ts: alpha's edit name "stageAll*" has a *; edit names are exact, not globs (a test case is "test <title>", or "describe <suite> > test <title>" inside a describe)` |
-| WARN | An `edit` name contains `::` | `WARN src/parse.ts: alpha's edit name "Foo::bar" has a ::, so it matches nothing; edit names a top-level entity, members included: write "Foo"` |
+| WARN | An `edit` name contains `::` (a name starting with `test ` or `describe ` is exempt) | `WARN src/parse.ts: alpha's edit name "Foo::bar" has a ::, so it matches nothing; edit names a top-level entity, members included: write "Foo"` |
 | WARN | Two agents may both add to a planned file | `WARN src/new.ts: alpha and beta may both add here; new names may collide` |
 
 Any other `edit` name that matches no entity gets no WARN: a plan may name an entity that is still to be written, or the new name of a rename. `check` then flags the change as CREEP, `<name> not in <agent>'s edit list`.

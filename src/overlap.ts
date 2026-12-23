@@ -136,13 +136,12 @@ function pairFindings(file: string, options: PairFindingsOptions): Finding[] {
 
 /**
  * One WARN per distinct edit name with a `*` in it: edit names are exact, so such a name matches nothing.
- * A name starting with `test ` or `describe ` is a test case's exact name, whose title may hold a `*`, so it is not warned.
+ * A test case's title may hold a `*`, so its name is not warned.
  */
 function starredEditFindings(scope: Scope): Finding[] {
   const findings: Finding[] = [];
   for (const name of new Set(scope.rule.edit)) {
-    if (!name.includes("*")) continue;
-    if (name.startsWith("test ") || name.startsWith("describe ")) continue;
+    if (!name.includes("*") || isTestName(name)) continue;
     findings.push({
       level: "WARN",
       glob: scope.glob,
@@ -153,11 +152,16 @@ function starredEditFindings(scope: Scope): Finding[] {
   return findings;
 }
 
-/** One WARN per distinct edit name with a `::` in it: names are compared by their text before it, so such a name matches nothing. */
+/** Whether an edit name is a test case's exact name, whose title may hold a `*` or a `::`. */
+function isTestName(name: string): boolean {
+  return name.startsWith("test ") || name.startsWith("describe ");
+}
+
+/** One WARN per distinct edit name with a `::` in it: it names a member, and `edit` names only top-level entities, so it matches nothing. */
 function memberEditFindings(scope: Scope): Finding[] {
   const findings: Finding[] = [];
   for (const name of new Set(scope.rule.edit)) {
-    if (!name.includes("::")) continue;
+    if (!name.includes("::") || isTestName(name)) continue;
     const [top] = name.split("::");
     findings.push({
       level: "WARN",

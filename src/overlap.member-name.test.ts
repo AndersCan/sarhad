@@ -20,9 +20,8 @@ test("an edit name that names a member gets one WARN with the name to write", ()
   assert.deepEqual(messagesFor('["Foo::bar", "Foo::bar", run]'), [warning]);
 });
 
-test("a test title that holds :: gets the WARN too, since check compares only the text before it", () => {
-  const warning = `WARN alpha's edit name "test a::b" has a ::, so it matches nothing; edit names a top-level entity, members included: write "test a"`;
-  assert.deepEqual(messagesFor('["test a::b"]'), [warning]);
+test("a test title that holds :: gets no WARN: the title names a test, not a member", () => {
+  assert.deepEqual(messagesFor('["test a::b", "describe a::b > test c"]'), []);
 });
 
 test("names with no :: get no WARN, whether or not such an entity exists", () => {
