@@ -13,6 +13,11 @@
 - `start` now exits 2 when edits are pending and a scope file was only renamed, as it does without
   the rename. It used to record the new name and exit 0. Commit or discard the edits first, or run
   `start --replan`, which records the new name.
+- `check` no longer calls it a move when a declaration under 10 tokens, such as
+  `export const a = 1;`, is gone from one file and one with another name but the same code is new
+  in another. It shows a `deleted` and an `added` row. Two agents that each made one of them in
+  their own scope used to get CREEP. One agent that moves and renames such a declaration now needs
+  `add` for the new name.
 
 - `edit: ["<top-level>"]` in a scope now lets the agent add, change, delete and reorder that
   file's top-level statements. The name used to grant only what any other edit name does: import

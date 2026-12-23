@@ -115,14 +115,22 @@ interface RenameSourcesOptions {
   dels: Change[];
 }
 
-/** The deleted entity each added one came from. The shape blanks the name, so twins pair by name first, then inside one file. */
+/** A declaration under this many tokens, such as `export const a = 1;` (6), says too little for another name in another file to be the same one. */
+const MOVE_AND_RENAME_TOKENS = 10;
+
+/** Whether a declaration is too short to call a move when both its name and its file differ; a member goes with its container. */
+function isTooShort(entity: Entity | undefined): boolean {
+  return entity?.size !== undefined && entity.size < MOVE_AND_RENAME_TOKENS && !entity.path.includes("::");
+}
+
+/** The deleted entity each added one came from. The shape blanks the name, so twins pair by name first, then inside one file, then any that is long enough. */
 function renameSources(adds: Change[], options: RenameSourcesOptions): Map<Change, Change> {
   const { dels } = options;
   const sources = new Map<Change, Change>();
-  // Every pair has one kind, so the last pass takes any twin that is left.
   for (const shared of ["path", "file", "kind"] as const) {
     for (const add of adds) {
       if (sources.has(add)) continue;
+      if (shared === "kind" && isTooShort(add.after)) continue;
       const at = dels.findIndex((del) => del.before?.shape === add.after?.shape && del.kind === add.kind && del[shared] === add[shared]);
       const [del] = at < 0 ? [] : dels.splice(at, 1);
       if (del) sources.set(add, del);

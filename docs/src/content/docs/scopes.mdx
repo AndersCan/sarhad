@@ -49,6 +49,8 @@ A child's pattern needs a parent glob with `add: true`, `append`, or a pattern t
 
 ### Renames and moves
 
+`check` pairs a declaration that is gone with a new one of the same kind whose code is the same apart from the name: a rename in one file, a move in another. Nothing else tells it so, and two unrelated changes can look like that. So a declaration under 10 tokens, such as `export const a = 1;`, is paired across files only when it keeps its name; with another name it is one deletion and one addition, each judged alone.
+
 A rename needs the old and new names in `edit`. A move needs an `edit` entry naming the moved entity in the old file, and `add` or `append` on the new one, both held by the same agent. A move between two files that one scope of one agent covers, such as `src/**` with `edit: [run]` for `run` moved from `src/b.ts` to `src/c.ts`, is that agent's own rename: that scope's `edit` list, or `any`, is enough.
 
 ### Imports and statements
