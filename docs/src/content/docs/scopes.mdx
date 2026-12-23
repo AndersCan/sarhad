@@ -27,7 +27,7 @@ Each agent gets one file, `.scopes/<agent>.yaml`. Every path the file does not n
 
 ### The four forms
 
-Each entry is a glob and one of four forms. `edit` lists the top-level entities the agent may change, members included. Edit names are exact, with no wildcards: a test case is named `test <title>`, as in `edit: ["test adds a line"]`, or `describe <suite> > test <title>` inside a describe, as in `edit: ["describe suite > test adds a line"]`. `add: true` lets it add new ones. `append` allows additions only. `any` allows everything under the glob. A glob with no value grants nothing.
+Each entry is a glob and one of four forms. `edit` lists the top-level entities the agent may change, members included. Edit names are exact, with no wildcards: a test case is named `test <title>`, as in `edit: ["test adds a line"]`, or `describe <suite> > test <title>` inside a describe, as in `edit: ["describe suite > test adds a line"]`. The name `"<top-level>"` stands for the file's [top-level statements](#imports-and-statements). `add: true` lets it add new ones. `append` allows additions only. `any` allows everything under the glob. A glob with no value grants nothing.
 
 Files an agent creates under an `add` or `any` scope belong to that agent.
 
@@ -53,7 +53,17 @@ A rename needs the old and new names in `edit`. A move needs an `edit` entry nam
 
 ### Imports and statements
 
-Imports and other top-level statements are one `<top-level>` entity per file. Import and re-export lines are claimed by any scope on that file that grants something; new top-level statements need `add`, `append` or `any`; changing, deleting or reordering an existing one needs `any` (a statement that holds an entity, such as a `describe` holding tests, or that does not parse, may still change under `add` or `append`); a scope that grants nothing claims neither. Git conflict marker lines (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`) are ignored when finding statements, so a statement right after them is judged like any other, and a statement that a conflict block cuts counts as an edit, never as claimed under `add` or `append`. In Zig an import is a declaration (`const std = @import("std");`), so adding one needs `add` like any new declaration.
+Imports and other top-level statements are one `<top-level>` entity per file. Import and re-export lines are claimed by any scope on that file that grants something; new top-level statements need `add`, `append`, `any` or `<top-level>` in `edit`; changing, deleting or reordering an existing one needs `any` or `<top-level>` in `edit` (a statement that holds an entity, such as a `describe` holding tests, or that does not parse, may still change under `add` or `append`); a scope that grants nothing claims neither. Git conflict marker lines (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`) are ignored when finding statements, so a statement right after them is judged like any other, and a statement that a conflict block cuts counts as an edit, never as claimed under `add` or `append`. In Zig an import is a declaration (`const std = @import("std");`), so adding one needs `add` like any new declaration.
+
+```yaml
+src/main.ts: { edit: [run, "<top-level>"] }   # run, and every top-level statement in the file
+```
+
+`<top-level>` in `edit` covers all of a file's statements as one unit, so only one agent per file can hold it: two agents that name it are an `ERROR` (`alpha and beta both edit <top-level>`), as is one that names it beside another's `any`. Agents that hold `add` or `append` on the file may still add statements. It belongs in `edit`: `add: ["<top-level>"]` still allows no change to an existing statement. No declaration has this name: a test case with that title is `test <top-level>`.
+
+`<top-level>` does not cover declarations. A `const`, `let`, function, class or type declared at file level, or a Python `X = 1`, is an entity of its own: name it in `edit`, or use `add` for a new one. A destructuring declaration, such as `const { a, b } = f();`, is a statement.
+
+A statement moved to another file needs `any` or `<top-level>` on the old file and the right to add statements on the new one, both held by the same agent.
 
 ### Globs
 
@@ -277,7 +287,7 @@ base d2fa72c4edba kept for /home/you/shop (HEAD is 1 commit past it); run 'sarha
 
 ### Overlap after the fact
 
-`check` runs after the work and judges each edit against the scope files as `start` recorded them, layers included; a `.scopes` file edited or added after `start` counts only once `start` runs again. A change that two agents' scopes both allow is flagged `OVERLAP`, with the agents named, except a `<top-level>` change, which is never flagged `OVERLAP`. A change no scope allows is flagged `CREEP`.
+`check` runs after the work and judges each edit against the scope files as `start` recorded them, layers included; a `.scopes` file edited or added after `start` counts only once `start` runs again. A change that two agents' scopes both allow is flagged `OVERLAP`, with the agents named, except that a `<top-level>` change is flagged only when two agents may change its existing statements and at least one names `<top-level>` in `edit`. A change no scope allows is flagged `CREEP`.
 
 ### Refused starts
 

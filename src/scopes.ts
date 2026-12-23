@@ -164,6 +164,9 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
   return { ok: true, scopes };
 }
 
+/** A file's imports and top-level statements, one unit per file; an `edit` list names it as `check` prints it. No declaration can have this name. */
+export const TOP_LEVEL = "<top-level>";
+
 export type Verdict = { agents: string[]; why: string };
 
 /** A rule's `add` value, whatever its type; undefined for a scalar rule (`any`, `append`). */
@@ -256,6 +259,27 @@ function statementsEdited(c: Change): boolean {
   return matched < before.length;
 }
 
+/** Whether a rule may change every top-level statement of its files. */
+function holdsTopLevel(rule: Rule): boolean {
+  return rule.any || rule.edit.includes(TOP_LEVEL);
+}
+
+interface SharesTopLevelOptions {
+  /** The agents that claim the change. */
+  agents: string[];
+  scopes: Scope[];
+}
+
+/**
+ * Whether two of the agents hold a `<top-level>` change's statements and one names them in its edit list. Agents that
+ * claim it only through an import line or a new statement, or `any` scopes alone, do not collide there.
+ */
+export function sharesTopLevel(change: Change, options: SharesTopLevelOptions): boolean {
+  const holding = options.scopes.filter((scope) => scope.re.test(change.file) && holdsTopLevel(scope.rule) && options.agents.includes(scope.agent));
+  const holders = new Set(holding.map((scope) => scope.agent));
+  return holders.size > 1 && holding.some((scope) => scope.rule.edit.includes(TOP_LEVEL));
+}
+
 /** Which agents' scopes allow this change. Scopes name top-level entities; a member edit is an edit of its container. */
 export function claims(c: Change, scopes: Scope[]): Verdict {
   const agents = new Set<string>();
@@ -284,25 +308,25 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
     for (const scope of scopes) if (scope.re.test(c.file) && grantsSomething(scope)) agents.add(scope.agent);
     return { agents: [...agents], why: agents.size ? "" : why };
   }
-  if (c.path === "<top-level>") {
-    // Import lines go to any scope on the file that grants something; statements need add, append or any, and add/append only for new ones.
+  if (c.path === TOP_LEVEL) {
+    // Import lines go to any scope on the file that grants something; statements need `<top-level>` in edit, or any; add and append take only new ones.
     const statementsTouched = !c.statements || c.statements.changed;
     const edited = statementsTouched && statementsEdited(c);
     why = "no scope covers this file";
     for (const scope of scopes) {
       if (!scope.re.test(file)) continue;
       const addsNew = scope.rule.add || scope.rule.append;
-      const lacksStatementRight = !(scope.rule.any || addsNew);
-      const changesExisting = edited && !scope.rule.any && addsNew;
+      const lacksStatementRight = !(holdsTopLevel(scope.rule) || addsNew);
+      const changesExisting = edited && !holdsTopLevel(scope.rule);
       if (!grantsSomething(scope)) why = `${scope.agent}'s scope grants nothing on ${file}`;
-      else if (changesExisting) why = `changing existing top-level statements needs any in ${scope.agent}'s scope`;
+      else if (changesExisting) why = `changing existing top-level statements needs ${TOP_LEVEL} in edit, or any, in ${scope.agent}'s scope`;
       else if (statementsTouched && lacksStatementRight) why = `top-level statements need add in ${scope.agent}'s scope`;
       else agents.add(scope.agent);
     }
     if (c.type === "moved" && agents.size > 0) {
-      // The code left the old file, an edit there: a statement needs any, unless one scope holds both files (the agent's own rename).
+      // The code left the old file, an edit there: a statement needs `<top-level>` in edit, or any, unless one scope holds both files (the agent's own rename).
       const oldFile = c.oldFile ?? c.file;
-      const leaving = scopes.filter((scope) => scope.re.test(oldFile) && grantsSomething(scope) && (scope.rule.any || !statementsTouched || scope.re.test(file)));
+      const leaving = scopes.filter((scope) => scope.re.test(oldFile) && grantsSomething(scope) && (holdsTopLevel(scope.rule) || !statementsTouched || scope.re.test(file)));
       for (const agent of agents) if (!leaving.some((scope) => scope.agent === agent)) agents.delete(agent);
       if (agents.size === 0) why = "move needs one agent allowed at both ends";
     }
