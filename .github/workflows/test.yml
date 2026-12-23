@@ -1,4 +1,4 @@
-# Runs the typecheck and the test suite on every pull request and on every push to main.
+# Runs the typecheck and the test suite on every push to main, and on a pull request that is not a draft and changes more than markdown.
 name: test
 on:
   pull_request:
