@@ -64,12 +64,13 @@ interface Place {
   parent: string;
 }
 
-/** Leaf tokens under `root`; comments are dropped unless they are the language's suppressions. */
+/** Leaf tokens under `root`; comments are dropped unless they are the language's suppressions, and so is Python's `\` at a line end. */
 function leaves(root: Node, spec: LangSpec): Token[] {
   const out: Token[] = [];
   function walk(node: Node, place: Place): void {
     const comment = isComment(node);
     if (comment && !spec.suppression?.test(node.text)) return;
+    if (node.type === "line_continuation") return;
     const isLeaf = comment || node.childCount === 0 || spec.textNodes?.has(node.type);
     if (isLeaf) {
       out.push({ node, key: `${place.depth} ${place.parent} ${node.text}` });

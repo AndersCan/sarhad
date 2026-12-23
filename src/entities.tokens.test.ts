@@ -45,6 +45,10 @@ test("re-indenting Python from 4 to 2 spaces is cosmetic", async () => {
   assert.deepEqual(await typesOf({ file: "a.py", before, after }), ["cosmetic"]);
 });
 
+test("breaking a Python line with a backslash is cosmetic", async () => {
+  assert.deepEqual(await typesOf({ file: "a.py", before: "x = a + b\n", after: "x = a + \\\n    b\n" }), ["cosmetic"]);
+});
+
 test("a comment or blank line added to Python or TypeScript is cosmetic", async () => {
   const python = "def a(x):\n    return x\n";
   assert.deepEqual(await typesOf({ file: "a.py", before: python, after: "\n\ndef a(x):\n    # inline\n    return x\n" }), ["cosmetic"]);
