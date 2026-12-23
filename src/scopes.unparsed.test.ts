@@ -37,14 +37,19 @@ test("an empty unparsed file that gets its first text is an edit too", async () 
   assert.deepEqual(await verdictOf(filled, { scope: "app/Main.kt: { add: true }" }), { agents: [], why: NOT_PARSED });
 });
 
-test("any, or <file> in edit, claims an edit to an unparsed file", async () => {
-  for (const scope of ["app/Main.kt: any", 'app/Main.kt: { edit: ["<file>"] }']) assert.deepEqual((await verdictOf(EDITED, { scope })).agents, ["alpha"]);
-});
+for (const scope of ["app/Main.kt: any", 'app/Main.kt: { edit: ["<file>"] }']) {
+  test(`an edit to an unparsed file is claimed by ${scope}`, async () => {
+    assert.deepEqual((await verdictOf(EDITED, { scope })).agents, ["alpha"]);
+  });
+}
 
-test("add and append still claim a new unparsed file", async () => {
-  const created = { ...EDITED, before: null };
-  for (const scope of ["app/Main.kt: append", "app/Main.kt: { add: true }"]) assert.deepEqual((await verdictOf(created, { scope })).agents, ["alpha"]);
-});
+for (const scope of ["app/Main.kt: append", "app/Main.kt: { add: true }"]) {
+  test(`a new unparsed file is claimed by ${scope}`, async () => {
+    const [row] = await diffChanges([{ file: EDITED.file, before: null, after: EDITED.after }]);
+    assert.equal(row.type, "added");
+    assert.deepEqual(claims(row, scopesOf(scope)).agents, ["alpha"]);
+  });
+}
 
 test("an unparsed file moved with edits needs any at both ends; moved as it is, it does not", async () => {
   const scope = '"app/**": { edit: [greet] }';
