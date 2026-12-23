@@ -934,13 +934,14 @@ interface AbsorbedByOptions extends BranchOnlyPathsOptions {
   recorded: Record<string, string>;
 }
 
-/** What the branch's own commits in base..onto change in the end, and which of it is CREEP check would stop reporting. */
+/** The files the branch's own commits in base..onto change in the end, formatting aside, and which of it is CREEP check would stop reporting. */
 async function absorbedBy(repo: string, options: AbsorbedByOptions): Promise<{ files: string[]; creep: CreepRow[] }> {
   const { base, onto, recorded } = options;
   const ownStart = ownWorkStart(repo, options);
   const changed = commitChanges(repo, { base: ownStart, to: onto });
-  const files = changed.flatMap(({ file, oldFile = file }) => [file, oldFile]);
   const own = await diffChanges(changed);
+  const structural = own.filter((change) => change.type !== "cosmetic");
+  const files = structural.flatMap(({ file, oldFile = file }) => [file, oldFile]);
   const sinceBase = ownStart === base ? own : await diffChanges(commitChanges(repo, { base, to: onto }));
   return { files, creep: absorbedCreep(own, { sinceBase, recorded }) ?? [] };
 }

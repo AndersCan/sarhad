@@ -121,6 +121,13 @@ test("a CREEP that a later commit reverted does not stop rebase HEAD, in a claim
   assertMoves(dir, { onto: "HEAD" });
 });
 
+test("a commit that only reformats a file no scope claims does not stop rebase HEAD, as check ignores it", () => {
+  const dir = startedRepo();
+  commit(dir, { file: "src/other.ts", text: "export const other  =  1;\n" });
+  assert.equal(sarhad(dir, { args: ["check"] }).status, 0);
+  assertMoves(dir, { onto: "HEAD" });
+});
+
 test("both ways the message names work: widen the scope and replan, or start to accept", () => {
   const widened = startedRepo();
   commit(widened, { file: "src/m.ts", text: moduleOf({ b: 2 }) });
