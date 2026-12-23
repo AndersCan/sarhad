@@ -29,10 +29,11 @@ const EXACT_NAME_PATTERN = /^(?!.*::)[^*?\s<>]+$/;
  * the scope; nothing is thrown. An empty list reads as `add: false` with no `addPrefixes` key.
  */
 export function parseAdd(value: unknown, options: AddOptions): ParsedAdd {
+  if (options.plainWord) return shapeError(options);
   const isAbsent = value === undefined || value === null;
   if (isAbsent || value === false) return { ok: true, add: false };
   if (value === true) return { ok: true, add: true };
-  if (typeof value === "string") return options.plainWord ? shapeError(options) : parsePatterns([value], options);
+  if (typeof value === "string") return parsePatterns([value], options);
   if (Array.isArray(value)) {
     if (!value.every(isString)) return shapeError(options);
     return parsePatterns(value, options);

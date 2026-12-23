@@ -1,7 +1,7 @@
 // Review tiers: how much care a changed piece of code needs, and what the reviewer is told to do with it.
-import { parse } from "yaml";
 import type { Change } from "../diff.ts";
 import { globRe } from "../scopes.ts";
+import { loadYaml, yamlFailure } from "../yaml/load.ts";
 import type { Tier } from "./pack.ts";
 
 export interface TierRule {
@@ -33,9 +33,9 @@ export function parseTierPolicy(text: string, options: { fileName: string }): Pa
   const { fileName } = options;
   let document: unknown;
   try {
-    document = parse(text) ?? {};
+    document = loadYaml(text).value ?? {};
   } catch (error: unknown) {
-    const reason = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    const [reason] = yamlFailure(error).split("\n");
     return { ok: false, message: `${fileName}: ${reason}` };
   }
   if (!isRecord(document)) return { ok: false, message: `${fileName}: expected a map of high, mid and low` };
