@@ -254,7 +254,7 @@ HEAD moves past the recorded base when you commit. A plain `start` then records 
 WARN base 223eb13d87df replaced: check no longer reports the 2 changes since it, 1 of them CREEP; 'sarhad start --keep-base /home/you/shop' keeps the recorded base instead
 ```
 
-`sarhad start --keep-base <repo>` keeps the recorded base. It adds new scope files as layers against every change since that base, committed or not. The layer refusals apply. A new child can also be refused with `claims <file>::<entity>, which the recorded scopes leave CREEP`, when its parent left that change `CREEP`.
+`sarhad start --keep-base <repo>` keeps the recorded base. It adds new scope files as layers against every change since that base, committed or not. Pending edits do not stop it: it exits 0 where a plain `start` exits 2 with `working tree changed since base`. The layer refusals apply. A new child can also be refused with `claims <file>::<entity>, which the recorded scopes leave CREEP`, when its parent left that change `CREEP`.
 
 On a moved HEAD every file changed since the base counts. So a new top-level scope on such a file is refused with `matches changed file`. A scope on files not changed since the base still works. A child is refused when its parent has changes since the base, because the committed work turns the parent into a container and leaves its changes unclaimed (`leaves <file> unclaimed`).
 
@@ -284,7 +284,7 @@ base d2fa72c4edba kept for /home/you/shop (HEAD is 1 commit past it); run 'sarha
 `sarhad start <repo>` refuses with exit 2 in five cases, and prints the reason:
 
 - A recorded base cannot be read: `recorded base <sha> cannot be read; ...`
-- Edits are pending, HEAD has not moved since the last `start`, and the tree differs from the recorded base: `working tree changed since base <sha>; ...`
+- Edits are pending, HEAD has not moved since the last `start`, the tree differs from the recorded base, and no new scope file is added as a layer: `working tree changed since base <sha>; ...`. A scope file that is only renamed is not a new one.
 - The scope files do not read, whether or not edits are pending: `sarhad: scopes do not read: <reason>; fix .scopes, then run 'sarhad start <repo>' again`. Nothing is recorded.
 - Uncommitted edits touch files no scope covers: `uncommitted edits outside every scope: <files>; ...`
 - A later start on the same base would change the recorded scopes in a way a layer may not: `sarhad: scopes differ from the plan recorded on base <sha>: <agent> (<reason>); undo or narrow those scope changes, then run 'sarhad start <repo>' again, or replace the plan with 'sarhad start --replan <repo>'`. The reasons are listed under [Adding scopes mid-run](#adding-scopes-mid-run). Nothing is recorded.

@@ -233,10 +233,10 @@ interface LayerRecordOptions {
 }
 
 /** The decided layer step: "added" carries the write that records it, so a caller can defer the write past later steps. */
-type LayerStep = { step: "refused" } | { step: "unchanged" } | { step: "added"; write: () => void };
+type LayerStep = { step: "refused" } | { step: "unchanged" } | { step: "added" | "renamed"; write: () => void };
 
 /** The decided `start --replan` step; "replaced" carries the write and the report lines, printed once the snapshots exist. */
-type ReplanStep = { step: "added"; write: () => void } | { step: "same" } | { step: "replaced"; write: () => void; lines: string[] };
+type ReplanStep = { step: "added" | "renamed"; write: () => void } | { step: "same" } | { step: "replaced"; write: () => void; lines: string[] };
 
 interface ReplanStepOptions {
   repo: string;
@@ -466,7 +466,7 @@ interface RenamedStepOptions {
 }
 
 /** Scope files renamed with the same agents and texts: the record takes the current names and says what moved. Not a replan. */
-function renamedStep(options: RenamedStepOptions): { step: "added"; write: () => void } {
+function renamedStep(options: RenamedStepOptions): { step: "renamed"; write: () => void } {
   const { base, scopesFile, recorded, current } = options;
   const pairs: string[] = [];
   for (const oldName of Object.keys(recorded.files).sort()) {
@@ -477,7 +477,7 @@ function renamedStep(options: RenamedStepOptions): { step: "added"; write: () =>
   const shortBase = base.slice(0, 12);
   const renamedList = pairs.join(", ");
   const line = `scope files renamed on base ${shortBase}: ${renamedList}; nothing replaced`;
-  return { step: "added", write: () => { writeRecord(scopesFile, { files: current, replans: recorded.replans }); console.log(line); } };
+  return { step: "renamed", write: () => { writeRecord(scopesFile, { files: current, replans: recorded.replans }); console.log(line); } };
 }
 
 /**
@@ -517,7 +517,8 @@ interface ApplyReplanOptions {
 /** Prints and writes the decided replan step; a replaced record prints its lines once written. */
 function applyReplan(step: ReplanStep, options: ApplyReplanOptions): void {
   switch (step.step) {
-    case "added": step.write(); break;
+    case "added":
+    case "renamed": step.write(); break;
     case "same": console.log(unchangedLine(options.shortBase)); break;
     case "replaced":
       step.write();
@@ -598,6 +599,7 @@ function stashedScopes(options: StashedOptions): number {
   switch (layered.step) {
     case "refused": return 2;
     case "added":
+    case "renamed":
       layered.write();
       return 0;
     case "unchanged":
@@ -788,6 +790,8 @@ async function start(input: string, options: StartOptions): Promise<number> {
         case "added":
           layered.write();
           return 0;
+        // A rename adds no scope, so the pending edits are refused as they are without it.
+        case "renamed":
         case "unchanged": break;
         default: return isNever(layered);
       }
@@ -831,6 +835,7 @@ async function start(input: string, options: StartOptions): Promise<number> {
   switch (layers.step) {
     case "refused": return 2;
     case "added":
+    case "renamed":
     case "unchanged": break;
     default: return isNever(layers);
   }
@@ -856,7 +861,8 @@ async function start(input: string, options: StartOptions): Promise<number> {
   writeFileSync(join(cacheDir, "project.json"), JSON.stringify(project));
   recordScopes({ repo, scopesFile: join(cacheDir, "scopes.json") });
   switch (layers.step) {
-    case "added": layers.write(); break;
+    case "added":
+    case "renamed": layers.write(); break;
     case "unchanged": break;
     default: isNever(layers);
   }
@@ -1210,7 +1216,8 @@ async function check(input: string, asJson: boolean): Promise<number> {
    */
   const prefix = pluginPrefix(root, { prefix: project.prefix ?? git(repo, ["rev-parse", "--show-prefix"]) });
 
-  const changes = await diffChanges(fileChanges(repo, base));
+  const changedFiles = fileChanges(repo, base);
+  const changes = await diffChanges(changedFiles);
   const scopesFile = join(cacheDir, "scopes.json");
   const baseShort = base.slice(0, 12);
   if (!existsSync(scopesFile)) throw new Error(`no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again`);
@@ -1366,14 +1373,24 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const warnings = [...replanWarnings, ...staleScopeWarnings(repo, { now: planNow, recorded: recorded.files, keepBase: keptPastHead }), ...countRepeats(warns)];
   const cosmetic = changes.filter((c) => c.type === "cosmetic").map((c) => `${c.file}::${c.path}`);
   const creep = rows.filter((r) => r.creep).length;
-  // Two scopes on one file planned at the base are an ERROR, as `scopes` reports; overlap on files the base holds stays a scopes-only finding.
+  // Two scopes on one file the base lacks, planned or added since, are an ERROR, as `scopes` reports; overlap on files the base holds stays a scopes-only finding.
   const baseFiles = git(repo, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", base]).split("\0").filter(Boolean);
   const atBase = new Set(baseFiles);
-  const planned = scopeFindings({ scopes, files: baseFiles }).filter((finding) => finding.level === "ERROR" && finding.file !== undefined && !atBase.has(finding.file));
-  const exit = creep || errors.length || planned.length ? 1 : 0;
+  const added = new Set<string>();
+  for (const change of changedFiles) if (!atBase.has(change.file)) added.add(change.file);
+  const scopeErrors: Finding[] = [];
+  for (const finding of scopeFindings({ scopes, files: baseFiles })) {
+    const isPlanned = finding.file !== undefined && !atBase.has(finding.file) && !added.has(finding.file);
+    if (finding.level === "ERROR" && isPlanned) scopeErrors.push(finding);
+  }
+  for (const finding of scopeFindings({ scopes, files: [...baseFiles, ...added] })) {
+    const isAdded = finding.file !== undefined && added.has(finding.file);
+    if (finding.level === "ERROR" && isAdded) scopeErrors.push(finding);
+  }
+  const exit = creep || errors.length || scopeErrors.length ? 1 : 0;
 
   if (asJson) {
-    console.log(JSON.stringify({ base, replans, changes: reported, planHints: hints, cosmetic, apiChanges, newErrors: errors, scopeErrors: planned, warnings,
+    console.log(JSON.stringify({ base, replans, changes: reported, planHints: hints, cosmetic, apiChanges, newErrors: errors, scopeErrors, warnings,
       timings: Object.fromEntries(nowSnaps.map((s) => [s.plugin, s.ms])), exit }, null, 2));
     return exit;
   }
@@ -1412,11 +1429,11 @@ async function check(input: string, asJson: boolean): Promise<number> {
     say(`${s.plugin}: +${counted(es.length, { noun: "error" })}${listed}  (${s.ms} ms)`);
   }
   for (const warning of warnings) say(`WARN ${warning}`);
-  printFindings(planned);
+  printFindings(scopeErrors);
   const short = base.slice(0, 12);
   const errorWord = errors.length === 1 ? "error" : "errors";
   const changeWord = rows.length === 1 ? "change" : "changes";
-  const scopeNote = planned.length ? `, ${planned.length} scope ERROR` : "";
+  const scopeNote = scopeErrors.length ? `, ${scopeErrors.length} scope ERROR` : "";
   const verdict = exit
     ? `result: ${creep} CREEP, ${errors.length} new ${errorWord}${scopeNote}`
     : rows.length ? `result: clean; ${rows.length} ${changeWord} since base ${short}` : `result: clean; no changes since base ${short}`;

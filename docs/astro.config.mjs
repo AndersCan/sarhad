@@ -25,7 +25,7 @@ export default defineConfig({
             "1. `npm install -g sarhad`",
             "2. Write one `.scopes/<agent>.yaml` per agent, then run `sarhad scopes .`: exit 1 means two agents' scopes collide.",
             "3. `sarhad start .` before the agents run. To hand out work, `sarhad split implement . --max-tokens <n> --out ../plan` writes a brief and a scope per chunk (add `--path <glob>` to keep it to files no scope covers yet): copy each scope to `.scopes/<agent>.yaml` and run `sarhad start .` again to record it.",
-            "4. `sarhad check .` after. Exit 1 means a CREEP (an edit no scope allows), a new compiler error, or a scope ERROR on a file still to be created.",
+            "4. `sarhad check .` after. Exit 1 means a CREEP (an edit no scope allows), a new compiler error, or a scope ERROR on a file the base does not hold yet.",
             "5. `sarhad split review . --max-tokens <n>` cuts the diff into review chunks by tier; `sarhad split conflict` cuts merge conflicts; `sarhad rebase <onto> .` moves the base after a rebase.",
           ].join("\n"),
           /** Pages sort by name otherwise, which puts "What sarhad is" and the workflow last. */
