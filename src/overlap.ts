@@ -1,7 +1,8 @@
 // Static scope check, before any agent runs: two agents who may change the same thing is a planning bug.
 import { addNamesOf, addPrefixes } from "./grant/add.ts";
-import type { Scope } from "./scopes.ts";
 import { isAncestorAgent } from "./nest/names.ts";
+import type { Scope } from "./scopes.ts";
+import { unparsedMessage } from "./grant/unparsed.ts";
 
 export type Finding = { level: "ERROR" | "WARN"; file?: string; glob?: string; agents: string[]; message: string };
 
@@ -173,11 +174,21 @@ function memberEditFindings(scope: Scope): Finding[] {
   return findings;
 }
 
-/** Findings for every edit name with a `*` or a `::`, then every tracked file two agents' scopes share, then every glob that matches no tracked file. */
+/** What is wrong with a scope's own names, whatever the other scopes hold. */
+function nameFindings(scope: Scope, options: Pick<ScopeCheck, "files">): Finding[] {
+  const tracked = options.files.filter((file) => scope.re.test(file));
+  const covered = tracked.length === 0 && isPlannedFile(scope.glob, options) ? [scope.glob] : tracked;
+  const message = unparsedMessage(scope, { covered, tracked: new Set(tracked) });
+  // The advice for a `*` or a `::` is a better name, and here no name matches.
+  if (message !== undefined) return [{ level: "WARN", glob: scope.glob, agents: [scope.agent], message }];
+  return [...starredEditFindings(scope), ...memberEditFindings(scope)];
+}
+
+/** Findings for every edit name that can match nothing, then every tracked file two agents' scopes share, then every glob that matches no tracked file. */
 export function scopeFindings(check: ScopeCheck): Finding[] {
   const { scopes, files } = check;
   const findings: Finding[] = [];
-  for (const scope of scopes) findings.push(...starredEditFindings(scope), ...memberEditFindings(scope));
+  for (const scope of scopes) findings.push(...nameFindings(scope, { files }));
   const matched = new Set<Scope>();
   for (const file of files) {
     for (const scope of scopes) if (scope.re.test(file)) matched.add(scope);

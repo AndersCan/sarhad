@@ -14,6 +14,10 @@
   name: write `edit: ["test a::b"]`, as `split` does. Only `test a` used to match, which also took
   in every other title starting with `a::`. A new test with such a title now needs `add`. Rewrite a
   scope that names the shorter text.
+- `check` now exits 1 with CREEP when a file sarhad does not parse, such as `.kt`, `.yml` or `.md`, is
+  edited under a scope that has only `edit` names, `add` or `append` on it, as the docs say. Any of
+  them used to let every edit through. Write `any` for such a file, `CHANGELOG.md: append` included.
+  `scopes` and `start` warn about a scope that names only such files.
 - `start` now exits 2 when edits are pending and a scope file was only renamed, as it does without
   the rename. It used to record the new name and exit 0. Commit or discard the edits first, or run
   `start --replan`, which records the new name.

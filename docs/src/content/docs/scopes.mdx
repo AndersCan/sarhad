@@ -31,7 +31,7 @@ Each entry is a glob and one of four forms. `edit` lists the top-level entities 
 
 Files an agent creates under an `add` or `any` scope belong to that agent.
 
-Files sarhad does not parse, such as `.md` and `.json`, are one `<file>` entity. Scope them with `any`: `add` and `append` allow only a new file, and an `edit` list cannot name the parts of one.
+Files sarhad does not parse, such as `.md` and `.json`, are one `<file>` entity. Scope them with `any`: `add` and `append` allow only a new file, and an `edit` list cannot name the parts of one. Any other edit to one is CREEP. The name `"<file>"` in `edit` stands for the whole file: it may be edited and deleted.
 
 ### Add patterns
 
@@ -123,7 +123,11 @@ Each row below is its own scope set, checked on the same repo:
 | WARN | A glob matches no tracked file | `WARN scr/*.ts: beta's glob scr/*.ts matches no tracked file` |
 | WARN | An `edit` name contains `*` (a name starting with `test ` or `describe ` is exempt) | `WARN src/parse.ts: alpha's edit name "stageAll*" has a *; edit names are exact, not globs (a test case is "test <title>", or "describe <suite> > test <title>" inside a describe)` |
 | WARN | An `edit` name contains `::` (a name starting with `test ` or `describe ` is exempt) | `WARN src/parse.ts: alpha's edit name "Foo::bar" has a ::, so it matches nothing; edit names a top-level entity, members included: write "Foo"` |
+| WARN | An `edit` list where every file the glob covers is one sarhad does not parse | `WARN app/Main.kt: alpha's edit list (greet) matches nothing in app/Main.kt: sarhad does not parse such a file, so it has no names; write any to allow edits to it` |
+| WARN | `add` or `append` on the exact path of an existing file sarhad does not parse | `WARN CHANGELOG.md: alpha's append allows no edit to CHANGELOG.md: sarhad does not parse such a file, so it allows only creating one; write any to allow edits to it` |
 | WARN | Two agents may both add to a planned file | `WARN src/new.ts: alpha and beta may both add here; new names may collide` |
+
+A glob that covers parsed files too, such as `src/**` with `edit: [run]`, gets no such WARN, since `run` may be in one of those; `check` still flags an edit to a file sarhad does not parse.
 
 Any other `edit` name that matches no entity gets no WARN: a plan may name an entity that is still to be written, or the new name of a rename. `check` then flags the change as CREEP, `<name> not in <agent>'s edit list`.
 
