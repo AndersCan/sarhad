@@ -48,7 +48,7 @@ Refusals exit 2. `sarhad rebase` refuses when:
 - `<onto>` does not contain the recorded base. The base only moves forward.
 - HEAD does not contain `<onto>`. Run `git rebase <onto>` first.
 - `start` took the base with uncommitted edits. Run `sarhad check`, commit the edits, then run `sarhad start` again before rebasing.
-- Only `rebase HEAD` (`<onto>` is the current commit) checks the branch's own commits: one that changes a path no scope claims is CREEP the base would absorb, so `sarhad rebase` names each path and exits 2 without moving the base. `rebase <other>` moves the base without that check. Commits that the upstream of `<onto>` already has are not checked; commits that only other refs hold, such as a branch merged into this one, are still checked. A rename lists both its old and new paths. Claim each path in a scope under `.scopes/` and run `sarhad start <repo> --replan`, which records the new scopes and moves the base; rebase keeps the scopes start recorded, so it does not read a new claim. Or revert the commit.
+- Only `rebase HEAD` (`<onto>` is the current commit) checks the branch's own commits: what they change against the recorded scopes is CREEP the base would absorb, so `sarhad rebase` exits 2 without moving the base. It names each path no scope claims, and each other change `check` reports as CREEP as `<file>::<entity>` with the reason. A change that a later commit reverted is not counted, nor are formatting and uncommitted edits. `rebase <other>` moves the base without that refusal; when no branch but the current one holds `<onto>`, it prints a `WARN` naming the CREEP. Commits that the upstream of `<onto>` already has are not checked; commits that only other refs hold, such as a branch merged into this one, are still checked. After a merge of `main`, run `sarhad rebase main` first, then `sarhad rebase HEAD`: the first leaves `main`'s commits out. A rename lists both its old and new paths. Claim each path in a scope under `.scopes/` and run `sarhad start <repo> --replan`, which records the new scopes and moves the base; rebase keeps the scopes start recorded, so it does not read a new claim. Or revert the commit. For a change in a claimed path, fix it in a new commit, or widen the scope and run `sarhad start <repo> --keep-base --replan`, then rebase again; a plain `sarhad start <repo>` accepts the change as it is, with a `WARN`.
 
 When the recorded base is no longer an ancestor of HEAD, as after a rebase that rewrote the commits `start` ran on, `check` prints a `WARN` naming the base. `sarhad rebase` cannot move such a base.
 
@@ -63,9 +63,16 @@ $ sarhad rebase main .
 sarhad: base ceb1fb6c09be holds edits that were not committed when start ran, and a rebase cannot carry them; run 'sarhad check /home/you/shop', commit the edits, then run 'sarhad start /home/you/shop' again before rebasing
 ```
 
+```sh
+$ sarhad rebase HEAD .
+sarhad: rebase would move the base over 1 change no scope allows: CREEP it would absorb
+  src/a.ts::b (b not in alpha's edit list)
+sarhad: nothing moved; fix or revert the change in a new commit, or widen the scope in .scopes/ and run 'sarhad start /home/you/shop --keep-base --replan', then rebase again; a plain 'sarhad start /home/you/shop' accepts the change as it is
+```
+
 ### Commit a planner's fix
 
-A planner who fixes a file by hand while agents run sees that edit as CREEP, with no suspect, because no scope claims it. Claim the planner's paths in a scope under `.scopes/`, run `sarhad start <repo> --replan`, then commit only those paths and move the base onto that commit. `rebase HEAD` refuses any unclaimed path a branch-only commit changes.
+A planner who fixes a file by hand while agents run sees that edit as CREEP, with no suspect, because no scope claims it. Claim the planner's paths in a scope under `.scopes/`, run `sarhad start <repo> --replan`, then commit only those paths and move the base onto that commit. `rebase HEAD` refuses any change of a branch-only commit that no scope allows.
 
 ```sh
 $ sarhad start .

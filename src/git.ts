@@ -93,7 +93,30 @@ export const ignored = (p: string) => p.startsWith(".scopes/");
 
 /** Every file that differs between base and the working tree, untracked files included. */
 export function fileChanges(repo: string, base: string): FileChange[] {
-  const raw = diffWorkingTree(repo, { base, args: ["--raw", "--no-abbrev", "-z", "-M"] });
+  return changesOf(repo, { raw: diffWorkingTree(repo, { base, args: RAW_DIFF }) });
+}
+
+interface CommitChangesOptions {
+  base: string;
+  to: string;
+}
+
+/** Every file that differs between two commits, whatever the working tree holds. */
+export function commitChanges(repo: string, options: CommitChangesOptions): FileChange[] {
+  const args = ["diff", "--no-relative", "--ignore-submodules=none", ...RAW_DIFF, options.base, options.to];
+  const fields = gitFields(repo, { args, input: "" });
+  return changesOf(repo, { raw: fields.join("\0") });
+}
+
+const RAW_DIFF = ["--raw", "--no-abbrev", "-z", "-M"];
+
+interface ChangesOfOptions {
+  /** What `git diff` printed for RAW_DIFF. */
+  raw: string;
+}
+
+function changesOf(repo: string, options: ChangesOfOptions): FileChange[] {
+  const { raw } = options;
   const entries = rawEntries(raw).filter((entry) => !ignored(entry.b ?? entry.a));
   const sides = entries.flatMap(({ oldMode, oldSha, newMode, newSha }): BlobRef[] => [{ mode: oldMode, sha: oldSha }, { mode: newMode, sha: newSha }]);
   // Both sides as git stores them: the text on disk has other line ends under core.autocrlf, or a filter's output.
@@ -201,12 +224,34 @@ export interface BranchOnlyPathsOptions {
  * those that differ from every parent.
  */
 export function branchOnlyPaths(repo: string, options: BranchOnlyPathsOptions): string[] {
-  const own = attempt(git, { repo, args: ["rev-parse", "--symbolic-full-name", "@{u}"] })?.trim();
-  const held = attempt(git, { repo, args: ["rev-parse", "--symbolic-full-name", `${options.ontoName}@{u}`] })?.trim() ?? "";
-  const others = [held].filter((ref) => ref !== "" && ref !== options.head && ref !== own);
+  const held = holderOf(repo, options);
+  const others = held === undefined ? [] : [held];
   // log.showSignature prints among the paths, and diff.relative would keep to the folder `repo` names.
   const out = git(repo, ["log", "--no-show-signature", "--format=", "--name-only", "-z", "--no-renames", "--no-relative", "-c", `${options.base}..${options.onto}`, "--not", ...others]);
   return [...new Set(out.split("\0").filter((path) => path !== ""))];
+}
+
+/** The upstream of `ontoName`, whose commits are not the branch's own; undefined when it has none, or it is the current branch or its upstream. */
+function holderOf(repo: string, options: Pick<BranchOnlyPathsOptions, "head" | "ontoName">): string | undefined {
+  const own = attempt(git, { repo, args: ["rev-parse", "--symbolic-full-name", "@{u}"] })?.trim();
+  const held = attempt(git, { repo, args: ["rev-parse", "--symbolic-full-name", `${options.ontoName}@{u}`] })?.trim() ?? "";
+  return held === "" || held === options.head || held === own ? undefined : held;
+}
+
+/** The commit the branch's own work in base..onto is measured from: the newest one the upstream of `ontoName` gave it, or the base. */
+export function ownWorkStart(repo: string, options: BranchOnlyPathsOptions): string {
+  const { base, onto } = options;
+  const held = holderOf(repo, options);
+  const shared = held === undefined ? undefined : attempt(git, { repo, args: ["merge-base", held, onto] })?.trim();
+  const isInBase = shared === undefined || isAncestor(repo, { older: shared, newer: base });
+  return isInBase ? base : shared;
+}
+
+/** Whether a branch other than the current one and its upstream holds `onto`, so its commits came from there. */
+export function isHeldElsewhere(repo: string, options: Pick<BranchOnlyPathsOptions, "head" | "onto">): boolean {
+  const own = attempt(git, { repo, args: ["rev-parse", "--symbolic-full-name", "@{u}"] })?.trim();
+  const holding = git(repo, ["for-each-ref", "--format=%(refname)", "--contains", options.onto, "refs/heads", "refs/remotes"]).split("\n");
+  return holding.some((ref) => ref !== "" && ref !== options.head && ref !== own);
 }
 
 /** `git grep` in this repo alone: under submodule.recurse=true it refuses --untracked. */

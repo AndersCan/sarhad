@@ -37,6 +37,46 @@ interface CompareTextOptions {
   other: string;
 }
 
+/** One CREEP row check would report, and why no scope allows it. */
+export interface CreepRow {
+  change: Change;
+  why: string;
+}
+
+/** The CREEP rows check would report against `recorded`, a member left out when its top-level row is one; undefined when `recorded` does not parse. */
+export function creepRowsOf(changes: Change[], options: UnreportedOptions): CreepRow[] | undefined {
+  const leaves = leafScopesOf({ files: options.recorded });
+  if (leaves === undefined) return undefined;
+  const creep: CreepRow[] = [];
+  for (const change of changes) {
+    if (change.type === "cosmetic") continue;
+    const { agents, why } = claims(change, leaves);
+    if (agents.length === 0) creep.push({ change, why });
+  }
+  const topRows = creep.filter(({ change }) => !isMember(change));
+  const creepTops = new Set(topRows.map(({ change }) => rowKey({ file: change.file, path: change.path })));
+  return creep.filter(({ change }) => !isMember(change) || !creepTops.has(rowKey({ file: change.file, path: change.top })));
+}
+
+interface AbsorbedOptions extends UnreportedOptions {
+  /** Every change since the base, which is what check reports. */
+  sinceBase: Change[];
+}
+
+/** The CREEP rows among the branch's own changes that check reports now and would not once the base moves over them. */
+export function absorbedCreep(own: Change[], options: AbsorbedOptions): CreepRow[] | undefined {
+  const reported = new Set<string>();
+  for (const change of options.sinceBase) if (change.type !== "cosmetic") for (const key of endsOf(change)) reported.add(key);
+  return creepRowsOf(own, options)?.filter(({ change }) => endsOf(change).some((key) => reported.has(key)));
+}
+
+/** The top-level entity a change is in, at its place now and, for a rename or move, at its old one. */
+function endsOf(change: Change): string[] {
+  const now = rowKey({ file: change.file, path: change.top });
+  if (change.oldPath === undefined) return [now];
+  return [now, rowKey({ file: change.oldFile ?? change.file, path: change.oldTop ?? change.top })];
+}
+
 /**
  * Counts the structural changes and the CREEP rows check would report against `recorded`. Cosmetic changes are never
  * counted, and a CREEP member row is left out when its top-level row in the same file is CREEP too. `creep` is
@@ -44,13 +84,7 @@ interface CompareTextOptions {
  */
 export function unreportedOf(changes: Change[], options: UnreportedOptions): Unreported {
   const structural = changes.filter((change) => change.type !== "cosmetic");
-  const leaves = leafScopesOf({ files: options.recorded });
-  if (leaves === undefined) return { changes: structural.length, creep: undefined };
-  const creep = structural.filter((change) => claims(change, leaves).agents.length === 0);
-  const topRows = creep.filter((change) => !isMember(change));
-  const creepTops = new Set(topRows.map((change) => rowKey({ file: change.file, path: change.path })));
-  const reported = creep.filter((change) => !isMember(change) || !creepTops.has(rowKey({ file: change.file, path: change.top })));
-  return { changes: structural.length, creep: reported.length };
+  return { changes: structural.length, creep: creepRowsOf(changes, options)?.length };
 }
 
 /**
