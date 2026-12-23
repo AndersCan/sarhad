@@ -145,6 +145,19 @@ test("own commits in main, then reset to main: still no hint", () => {
   assert.equal(upstreamOf(repo.dir, { base: repo.base }), undefined);
 });
 
+test("own commits made on main before the first checkout, then taken in: the hint names main", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-taken-"));
+  const run = gitIn(dir);
+  run("init -q -b main");
+  run("commit -q --allow-empty -m base");
+  const base = run("rev-parse HEAD");
+  run("branch feat");
+  commit({ dir, run }, { file: "one" });
+  run("checkout -q feat");
+  run("reset -q --hard main");
+  assert.deepEqual(upstreamOf(dir, { base })?.ref, "main");
+});
+
 const MADE_HERE: Record<string, string> = { "another branch": "checkout -q -b side", "a detached HEAD": "checkout -q --detach" };
 
 for (const [name, leave] of Object.entries(MADE_HERE)) {

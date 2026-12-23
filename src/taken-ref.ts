@@ -73,13 +73,14 @@ interface MadeOffRefOptions {
 /** Whether this worktree made one of the commits off the ref's own branch: work the ref got from here, whatever branch took it back. */
 function madeOffRef(headMoves: Move[], options: MadeOffRefOptions): boolean {
   const { past, ref } = options;
-  let branch: string | undefined;
-  for (const { commit, message } of headMoves.toReversed()) {
-    branch = /^checkout: moving from \S+ to (\S+)$/.exec(message)?.[1] ?? branch;
-    const isOnRef = branch !== undefined && (ref === branch || ref.endsWith(`/${branch}`));
-    if (past.has(commit) && !isOnRef && MADE_COMMIT.test(message)) return true;
-  }
-  return false;
+  // Newest first: a checkout tells which branch the moves before it, the ones listed after it, were made on.
+  const checkouts = headMoves.map(({ message }) => /^checkout: moving from (\S+) to \S+$/.exec(message)?.[1]);
+  return headMoves.some(({ commit, message }, index) => {
+    if (!past.has(commit) || !MADE_COMMIT.test(message)) return false;
+    const laterCheckouts = checkouts.slice(0, index);
+    const branch = laterCheckouts.findLast((from) => from !== undefined);
+    return branch === undefined || (ref !== branch && !ref.endsWith(`/${branch}`));
+  });
 }
 
 /**
