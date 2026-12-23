@@ -95,7 +95,9 @@ function docCommentOf(selected: Entity, options: FileOptions): string {
   if (top === selected.startLine) return "";
   const lines = options.lines.slice(top - 1, selected.startLine - 1);
   const start = lines.findIndex((line) => line.trim().startsWith("/**"));
-  return start === -1 ? "" : lines.slice(start).join("\n");
+  if (start === -1) return "";
+  const comment = lines.slice(start);
+  return comment.join("\n");
 }
 
 /** The first identifier of each `{@link X}` in `text`. */
