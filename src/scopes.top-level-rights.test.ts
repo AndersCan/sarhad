@@ -105,16 +105,18 @@ test("zig: a comptime block added at top level needs add", async () => {
   assert.deepEqual(agentsFor(top, { scopes: "src/m.zig:\n  edit: [f]\n  add: true\n" }), ["f"]);
 });
 
-test("a moved file whose top level gains code: an edit-list scope claims nothing, add claims it", async () => {
+test("a moved file whose top level gains code: an edit-list scope claims nothing, any on the old file with add on the new one claims it", async () => {
   const changes = await diffChanges([{ file: "src/b.ts", oldFile: "src/a.ts", before: 'console.log("side effect");\n', after: 'console.log("side effect");\n' }]);
   const top = changes.find((c) => c.path === "<top-level>");
   assert.ok(top, "expected a <top-level> change");
   assert.equal(top.type, "moved");
   assert.deepEqual(agentsFor(top, { scopes: "src/b.ts:\n  edit: [x]\n" }), []);
-  assert.deepEqual(agentsFor(top, { scopes: "src/b.ts:\n  add: true\n" }), ["f"]);
+  assert.deepEqual(agentsFor(top, { scopes: "src/b.ts:\n  add: true\n" }), []);
+  assert.deepEqual(agentsFor(top, { scopes: "src/a.ts:\n  edit: [x]\nsrc/b.ts:\n  add: true\n" }), []);
+  assert.deepEqual(agentsFor(top, { scopes: "src/a.ts: any\nsrc/b.ts:\n  add: true\n" }), ["f"]);
 });
 
-test("statements cut from a file that keeps a function and moved to a new file need add", async () => {
+test("statements cut from a file that keeps a function and moved to a new file need any there and add in the new file", async () => {
   const oldBefore = "export function keep() {}\nconsole.log(\"side effect\");\n";
   const oldAfter = "export function keep() {}\n";
   const changes = await diffChanges([
@@ -124,7 +126,9 @@ test("statements cut from a file that keeps a function and moved to a new file n
   const top = changes.find((c) => c.path === "<top-level>" && c.file === "src/b.ts");
   assert.ok(top, "expected a <top-level> change for src/b.ts");
   assert.deepEqual(agentsFor(top, { scopes: "src/b.ts:\n  edit: [x]\n" }), []);
-  assert.deepEqual(agentsFor(top, { scopes: "src/b.ts:\n  add: true\n" }), ["f"]);
+  assert.deepEqual(agentsFor(top, { scopes: "src/b.ts:\n  add: true\n" }), []);
+  assert.deepEqual(agentsFor(top, { scopes: "src/a.ts:\n  edit: [x]\nsrc/b.ts:\n  add: true\n" }), []);
+  assert.deepEqual(agentsFor(top, { scopes: "src/a.ts: any\nsrc/b.ts:\n  add: true\n" }), ["f"]);
 });
 
 test("swapping an import and a statement marks statements changed, so an edit-list scope does not claim it", async () => {

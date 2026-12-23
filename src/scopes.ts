@@ -269,7 +269,6 @@ function mergedWhy(refusals: Refusal[]): string {
 
 /** True when the old statement units are not an ordered subsequence of the new ones, so a statement changed, was deleted or was reordered; false when units only got added. */
 function statementsEdited(c: Change): boolean {
-  if (c.type === "moved") return false;
   const old = c.before?.parts?.statements.units;
   const now = c.after?.parts?.statements.units;
   const before = old ?? [];
@@ -283,6 +282,8 @@ function statementsEdited(c: Change): boolean {
 export function claims(c: Change, scopes: Scope[]): Verdict {
   const agents = new Set<string>();
   let why = "no scope claims it";
+  // An entity dropped while its file was renamed was deleted at the old path.
+  const file = c.type === "deleted" ? c.oldFile ?? c.file : c.file;
   // The refusals of one call are merged into `why` once, so every refusing scope shows, not only the last.
   function allows(file: string, options: AllowsOptions) {
     const ok = new Set<string>();
@@ -311,14 +312,21 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
     const edited = statementsTouched && statementsEdited(c);
     why = "no scope covers this file";
     for (const scope of scopes) {
-      if (!scope.re.test(c.file)) continue;
+      if (!scope.re.test(file)) continue;
       const addsNew = scope.rule.add || scope.rule.append;
       const lacksStatementRight = !(scope.rule.any || addsNew);
       const changesExisting = edited && !scope.rule.any && addsNew;
-      if (!grantsSomething(scope)) why = `${scope.agent}'s scope grants nothing on ${c.file}`;
+      if (!grantsSomething(scope)) why = `${scope.agent}'s scope grants nothing on ${file}`;
       else if (changesExisting) why = `changing existing top-level statements needs any in ${scope.agent}'s scope`;
       else if (statementsTouched && lacksStatementRight) why = `top-level statements need add in ${scope.agent}'s scope`;
       else agents.add(scope.agent);
+    }
+    if (c.type === "moved" && agents.size > 0) {
+      // The code left the old file, an edit there: a statement needs any, unless one scope holds both files (the agent's own rename).
+      const oldFile = c.oldFile ?? c.file;
+      const leaving = scopes.filter((scope) => scope.re.test(oldFile) && grantsSomething(scope) && (scope.rule.any || !statementsTouched || scope.re.test(file)));
+      for (const agent of agents) if (!leaving.some((scope) => scope.agent === agent)) agents.delete(agent);
+      if (agents.size === 0) why = "move needs one agent allowed at both ends";
     }
     return { agents: [...agents], why: agents.size ? "" : why };
   }
@@ -331,7 +339,7 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
     const oldTop = (c.oldPath ?? c.path).split("::")[0];
     for (const scope of scopes) {
       const ownsBoth = scope.re.test(oldFile) && scope.re.test(c.file);
-      const allowsBoth = allowsName(scope.rule, { top: oldTop }) && allowsName(scope.rule, { top: c.top });
+      const allowsBoth = grantsSomething(scope) && allowsName(scope.rule, { top: oldTop }) && allowsName(scope.rule, { top: c.top });
       if (ownsBoth && allowsBoth) agents.add(scope.agent);
     }
     // Leaving the old file is an edit there; arriving is an add here. Both must be allowed.
@@ -356,7 +364,7 @@ export function claims(c: Change, scopes: Scope[]): Verdict {
   } else {
     const names = c.type === "renamed" ? [c.oldPath!.split("::")[0], c.top] : [c.top];
     // A new name in a created file still goes by the longest add pattern, so `add: true` does not share it with a pattern's owner.
-    for (const a of allows(c.file, {
+    for (const a of allows(file, {
       test: (r) => (!newTop && created(r)) || (newTop && addsNewName(r, { file: c.file, name: c.top, scopes })) || (!newTop && names.every((n) => r.edit.includes(n))),
       whyNot: (s): Refusal => newTop && (s.rule.addPrefixes || s.rule.addNames)
         ? { kind: "add", agent: s.agent, name: c.top, text: `${c.top} matches none of ${s.agent}'s add patterns` }
