@@ -10,7 +10,7 @@ interface CopyProjectFilesOptions {
  * Copies the folder's `tsconfig*.json` files that `options.to` lacks, and returns their names. A commit from before the
  * project was added, or one that never tracked it, is then compiled as the working tree is, so its old errors are not new.
  */
-export function copyProjectFiles(from: string, options: CopyProjectFilesOptions): string[] {
+export function unsafeCopyProjectFiles(from: string, options: CopyProjectFilesOptions): string[] {
   const copied: string[] = [];
   for (const name of readdirSync(from)) {
     const target = join(options.to, name);
