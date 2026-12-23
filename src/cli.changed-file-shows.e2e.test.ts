@@ -181,3 +181,12 @@ test("split review: a mode-only change is listed without an error", () => {
   assert.equal(split.status, 0, `split review: ${output}`);
   assert.ok(split.stdout.includes("src/a.sh"), `split review stdout: ${split.stdout}`);
 });
+
+test("split review: a diff driver with a textconv does not hide a change", () => {
+  const dir = started({ files: { "src/a.ts": "export const n = 1; // one\n", ".gitattributes": "*.ts diff=short\n" }, scopes: "src/a.ts: any\n" });
+  git(dir, { args: ["config", "diff.short.textconv", "sed s,//.*,,"] });
+  writeFileSync(join(dir, "src/a.ts"), "export const n = 1; // two\n");
+  const split = run(["split", "review", dir, "--max-tokens", "100000"], { cwd: dir });
+  assert.equal(split.status, 0, `split review: ${split.stdout + split.stderr}`);
+  assert.ok(split.stdout.includes("src/a.ts"), `split review stdout: ${split.stdout}`);
+});

@@ -176,7 +176,7 @@ function diffWorkingTree(repo: string, options: { base: string; args: string[]; 
 
 /** The unified diff (three lines of context) from base to the working tree, untracked files included, with a/ and b/ prefixes whatever diff.noprefix or diff.mnemonicPrefix say. */
 export function workingPatch(repo: string, base: string): string {
-  const args = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-M", "-U3"];
+  const args = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-M", "-U3"];
   return diffWorkingTree(repo, { base, args, config: ["-c", "core.quotePath=off"] });
 }
 
