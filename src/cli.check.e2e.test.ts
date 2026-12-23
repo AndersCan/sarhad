@@ -887,8 +887,8 @@ test("sarhad#66: rebase from a package folder over a base with no project.json r
   const state = join(dir, ".git", "sarhad");
   const base = readFileSync(join(state, "base"), "utf8").trim();
   rmSync(join(state, "cache", `${base}-${QUERY_REVISION}`, "project.json"));
-  write(dir, { "README.md": "next\n" });
-  for (const args of [["add", "-A"], ["commit", "-qm", "next"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
+  // An empty commit: no scope is recorded, so one with a path would be refused.
+  for (const args of [["commit", "--allow-empty", "-qm", "next"]]) assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0);
   const onto = headOf(dir);
   const result = cli(["rebase", onto, sub]);
   assert.equal(result.status, 0, result.stderr);

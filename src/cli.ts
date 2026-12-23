@@ -19,6 +19,7 @@ import { sameApi } from "./api-order.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { nestFindings } from "./grant/grant.ts";
 import { agentsOf, containersOf } from "./nest/names.ts";
+import { copyProjectFiles } from "./plugins/project-files.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { tscChannel, typescript } from "./plugins/typescript.ts";
 import { config } from "./config.ts";
@@ -265,6 +266,33 @@ function readRecord(scopesFile: string): { files: Record<string, string>; replan
   if (replans === undefined) return { files, replans: 0 };
   const isCount = typeof replans === "number" && Number.isInteger(replans) && replans >= 0;
   return { files, replans: isCount ? replans : 1 };
+}
+
+/** The scope files a base's scopes.json records; undefined when it is not what `start` writes. */
+function recordedScopeFiles(scopesFile: string): Record<string, string> | undefined {
+  let record: unknown;
+  try {
+    record = JSON.parse(readFileSync(scopesFile, "utf8"));
+  } catch {
+    return undefined;
+  }
+  const listed: unknown = record instanceof Object && "files" in record ? record.files : undefined;
+  if (!(listed instanceof Object) || Array.isArray(listed)) return undefined;
+  const files: Record<string, string> = {};
+  for (const [name, text] of Object.entries(listed)) {
+    if (typeof text !== "string") return undefined;
+    files[name] = text;
+  }
+  return files;
+}
+
+interface UnreadableScopesOptions {
+  /** The base's short sha. */
+  base: string;
+}
+
+function unreadableScopes(root: string, options: UnreadableScopesOptions): string {
+  return `sarhad: base ${options.base} has an unreadable scopes.json; commit or discard any uncommitted edits, then run 'sarhad start ${root}' again`;
 }
 
 interface WriteRecordOptions {
@@ -823,7 +851,9 @@ function linkNodeModules(checkouts: Checkouts): void {
   for (const dir of new Set([".", ...manifests.map((manifest) => dirname(manifest))])) {
     const installed = join(root, dir, "node_modules");
     const target = join(checkouts.worktree, dir, "node_modules");
-    if (existsSync(installed) && existsSync(dirname(target))) symlinkSync(installed, target);
+    // A commit that tracks node_modules brings its own.
+    const canLink = existsSync(installed) && existsSync(dirname(target)) && !existsSync(target);
+    if (canLink) symlinkSync(installed, target);
   }
 }
 
@@ -834,16 +864,31 @@ interface CommitSnapshot {
   plugins: Plugin[];
 }
 
+function emptySnapshot(plugin: Plugin): Snapshot {
+  return { plugin: plugin.id, api: [], diags: [], ms: 0 };
+}
+
 /** The plugins' snapshots of a commit, from a checkout of it, with paths relative to its root's `prefix` folder as start writes them. */
 async function snapshotOfCommit(at: CommitSnapshot): Promise<Snapshot[]> {
+  const root = git(at.repo, ["rev-parse", "--show-toplevel"]);
   const worktree = mkdtempSync(join(tmpdir(), "swarm-base-"));
   try {
-    git(at.repo, ["worktree", "add", "--detach", "-q", worktree, at.commit]);
+    // A post-checkout hook has nothing to do in a throwaway checkout, and a failing one would fail the run.
+    git(at.repo, ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "-q", worktree, at.commit]);
     try {
       linkNodeModules({ repo: at.repo, worktree });
       // Snapshot the same folder of the commit that the base's plugins ran in, so paths line up; absent there means an empty base.
-      if (existsSync(join(worktree, at.prefix))) return await snapshotAll(join(worktree, at.prefix), at.plugins);
-      return at.plugins.map((p): Snapshot => ({ plugin: p.id, api: [], diags: [], ms: 0 }));
+      const folder = join(worktree, at.prefix);
+      if (!existsSync(folder)) return at.plugins.map((p) => emptySnapshot(p));
+      const added = at.plugins.every((p) => p.applies(folder)) ? [] : copyProjectFiles(join(root, at.prefix), { to: folder });
+      const applying = at.plugins.filter((p) => p.applies(folder));
+      const taken = await snapshotAll(folder, applying);
+      return at.plugins.map((p) => {
+        const snapshot = taken.find((one) => one.plugin === p.id);
+        if (snapshot === undefined) return emptySnapshot(p);
+        // An error inside an added project file is new: the commit never held that file.
+        return { ...snapshot, diags: snapshot.diags.filter((diag) => !added.includes(diag.file)) };
+      });
     } finally { git(at.repo, ["worktree", "remove", "--force", worktree]); }
   } finally { rmSync(worktree, { recursive: true, force: true }); }
 }
@@ -907,16 +952,20 @@ async function rebase(cmd: Rebase): Promise<number> {
     return 0;
   }
   // Onto is HEAD: the commits moving the base are the agent's own, so refuse any that no scope claims rather than absorb it.
-  const recordedFiles: { files: Record<string, string> } = JSON.parse(readFileSync(recordedScopes, "utf8"));
-  if (onto === git(repo, ["rev-parse", "HEAD"]) && Object.keys(recordedFiles.files).length > 0) {
-    const parsedScopes = parseScopes(recordedFiles.files);
+  const recordedFiles = recordedScopeFiles(recordedScopes);
+  if (recordedFiles === undefined) {
+    console.error(unreadableScopes(root, { base: baseShort }));
+    return 2;
+  }
+  if (onto === git(repo, ["rev-parse", "HEAD"])) {
+    const parsedScopes = parseScopes(recordedFiles);
     if (!parsedScopes.ok) {
       console.error(`sarhad: ${parsedScopes.message}; the scopes recorded for base ${baseShort} do not parse, so rebase cannot tell CREEP from the commits it brings in`);
       return 2;
     }
-    // A container claims nothing, as in check: its leaves do.
-    const containers = containersOf(agentsOf(recordedFiles.files));
-    const claiming = parsedScopes.scopes.filter((scope) => !containers.has(scope.agent));
+    // A container claims nothing, as in check: its leaves do. Nor does a scope that grants nothing.
+    const containers = containersOf(agentsOf(recordedFiles));
+    const claiming = parsedScopes.scopes.filter((scope) => !containers.has(scope.agent) && grantsSomething(scope));
     const head = git(repo, ["rev-parse", "--symbolic-full-name", "HEAD"]);
     const unclaimed = branchOnlyPaths(repo, { base, onto, head, ontoName: cmd.onto }).filter((path) => !claiming.some((scope) => scope.re.test(path)));
     if (unclaimed.length > 0) {
@@ -1133,7 +1182,12 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const scopesFile = join(cacheDir, "scopes.json");
   const baseShort = base.slice(0, 12);
   if (!existsSync(scopesFile)) throw new Error(`no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again`);
-  const recorded: { files: Record<string, string> } = JSON.parse(readFileSync(scopesFile, "utf8"));
+  const recordedFiles = recordedScopeFiles(scopesFile);
+  if (recordedFiles === undefined) {
+    console.error(unreadableScopes(root, { base: shortBase }));
+    return 2;
+  }
+  const recorded = { files: recordedFiles };
   const { replans } = readRecord(scopesFile);
   const parsed = parseScopes(recorded.files);
   if (!parsed.ok) {
