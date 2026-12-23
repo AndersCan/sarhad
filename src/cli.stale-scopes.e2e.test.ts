@@ -211,3 +211,10 @@ test("a deleted scope file is named on check although another one cannot be read
   assert.match(stdout, /^WARN \.scopes\/a\.yaml changed since start/m);
   assert.doesNotMatch(stdout, /\.scopes\/b\.yaml changed since start/);
 });
+
+test("a scope file that no longer parses is named with its error before the replan hint", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n" });
+  write(dir, { ".scopes/a.yaml": "src/a.ts: [\n" });
+  const { stdout } = checkText(dir);
+  assert.match(stdout, /^WARN \.scopes\/a\.yaml: Flow sequence .*\nWARN \.scopes\/a\.yaml changed since start; .*: fix the scope files above, then run 'sarhad start --replan /m);
+});

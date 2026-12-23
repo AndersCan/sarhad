@@ -4,7 +4,7 @@
 // sarhad scopes [repo] [--json] check scopes against each other; exit 1 on an ERROR
 // sarhad split <mode> [repo] --max-tokens <n>  cut a review, conflicts or an implementation into chunks
 // sarhad --help | --version
-import { claims, duplicateScopeMessage, grantsSomething, inAnyScope, parseScopes, readScopeFiles, scopeFileNames, type Scope } from "./scopes.ts";
+import { claims, grantsSomething, inAnyScope, parseScopes, readScopeFiles, scopeFileNames, type Scope } from "./scopes.ts";
 import { type Command, helpText, parseArgs } from "./args.ts";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
@@ -292,7 +292,7 @@ function currentScopeFiles(repo: string): Record<string, string> {
 /** The scope files in `.scopes/` now, with those that do not read apart. */
 interface ScopesNow {
   texts: Record<string, string>;
-  /** What `start --replan` refuses in them, one line each: a file that does not read, two files for one agent. */
+  /** What `start --replan` refuses in them, one line each: a file that cannot be read, then the first thing that does not parse, such as two files for one agent. */
   refused: string[];
 }
 
@@ -302,16 +302,15 @@ function scopesNow(repo: string): ScopesNow | undefined {
   if (!existsSync(dir)) return undefined;
   const texts: Record<string, string> = {};
   const refused: string[] = [];
-  const names = scopeFileNames(dir);
-  for (const name of names) {
+  for (const name of scopeFileNames(dir)) {
     try {
       texts[name] = readFileSync(join(dir, name), "utf8");
     } catch {
       refused.push(`.scopes/${name} cannot be read; fix or delete it`);
     }
   }
-  const duplicate = duplicateScopeMessage(names);
-  if (duplicate !== undefined) refused.push(duplicate);
+  const parsed = parseScopes(texts);
+  if (!parsed.ok) refused.push(parsed.message.split("\n")[0]);
   return { texts, refused };
 }
 

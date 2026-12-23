@@ -65,7 +65,7 @@ function isEmptyDocument(text: string): boolean {
 }
 
 /** The refusal for two scope files naming one agent (alpha.yaml beside alpha.yml: which one wins would depend on the name), or undefined. */
-export function duplicateScopeMessage(fileNames: string[]): string | undefined {
+function duplicateScopeMessage(fileNames: string[]): string | undefined {
   const fileOf = new Map<string, string>();
   for (const fileName of fileNames) {
     const agent = fileName.replace(/\.ya?ml$/, "");
