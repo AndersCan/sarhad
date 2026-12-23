@@ -211,11 +211,11 @@ function allowsName(rule: Rule, options: NameCheck): boolean {
   return rule.any || options.top === WHOLE_FILE || rule.edit.includes(options.top);
 }
 
-/** Whether a change edits the text of a file sarhad does not parse, moved or not. */
+/** Whether a change edits an existing file sarhad does not parse: its text or mode, or its text in a move. */
 function editsUnparsedFile(change: Change): boolean {
-  const { before, after, file, path } = change;
-  const isExisting = change.type === "modified" || change.type === "moved";
-  return isExisting && path === WHOLE_FILE && !isParsed(file) && before?.text !== after?.text;
+  const { before, after, file, path, type } = change;
+  const isEdit = type === "modified" || (type === "moved" && before?.text !== after?.text);
+  return isEdit && path === WHOLE_FILE && !isParsed(file);
 }
 
 interface AllowsOptions {

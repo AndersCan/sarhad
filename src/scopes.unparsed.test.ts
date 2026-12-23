@@ -32,6 +32,11 @@ for (const scope of REFUSED) {
   });
 }
 
+test("a new mode on an unparsed file is an edit too", async () => {
+  const executable = { file: "app/Main.kt", before: KOTLIN, after: KOTLIN, modeChanged: true };
+  assert.deepEqual(await verdictOf(executable, { scope: "app/Main.kt: { edit: [greet] }" }), { agents: [], why: NOT_PARSED });
+});
+
 test("an empty unparsed file that gets its first text is an edit too", async () => {
   const filled = { ...EDITED, before: "" };
   assert.deepEqual(await verdictOf(filled, { scope: "app/Main.kt: { add: true }" }), { agents: [], why: NOT_PARSED });
@@ -88,6 +93,10 @@ test("scopes warns about append and add on an existing unparsed file, by its exa
   assert.deepEqual(warningsOf("app/Main.kt: { add: true }"), [`WARN alpha's add ${rest}`]);
   assert.deepEqual(warningsOf('"app/*.kt": { add: true }'), []);
   assert.deepEqual(warningsOf("app/New.kt: { add: true }"), []);
+});
+
+test("scopes does not warn when another entry of the same agent allows the edit", () => {
+  assert.deepEqual(warningsOf('app/Main.kt: { edit: [greet] }\n"app/**": any'), []);
 });
 
 test("scopes does not warn when the glob covers a parsed file, or the scope holds the whole file", () => {

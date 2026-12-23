@@ -2,7 +2,7 @@
 import { addNamesOf, addPrefixes } from "./grant/add.ts";
 import { isAncestorAgent } from "./nest/names.ts";
 import type { Scope } from "./scopes.ts";
-import { unparsedMessage } from "./grant/unparsed.ts";
+import { holdsWholeFile, unparsedMessage } from "./grant/unparsed.ts";
 
 export type Finding = { level: "ERROR" | "WARN"; file?: string; glob?: string; agents: string[]; message: string };
 
@@ -175,10 +175,13 @@ function memberEditFindings(scope: Scope): Finding[] {
 }
 
 /** What is wrong with a scope's own names, whatever the other scopes hold. */
-function nameFindings(scope: Scope, options: Pick<ScopeCheck, "files">): Finding[] {
+function nameFindings(scope: Scope, options: ScopeCheck): Finding[] {
   const tracked = options.files.filter((file) => scope.re.test(file));
   const covered = tracked.length === 0 && isPlannedFile(scope.glob, options) ? [scope.glob] : tracked;
-  const message = unparsedMessage(scope, { covered, tracked: new Set(tracked) });
+  const held = options.scopes.filter((other) => other.agent === scope.agent && holdsWholeFile(other.rule));
+  // Another entry of the same agent may allow the edit this one does not.
+  const refused = covered.filter((file) => !held.some((other) => other.re.test(file)));
+  const message = unparsedMessage(scope, { covered: refused, tracked: new Set(tracked) });
   // The advice for a `*` or a `::` is a better name, and here no name matches.
   if (message !== undefined) return [{ level: "WARN", glob: scope.glob, agents: [scope.agent], message }];
   return [...starredEditFindings(scope), ...memberEditFindings(scope)];
@@ -188,7 +191,7 @@ function nameFindings(scope: Scope, options: Pick<ScopeCheck, "files">): Finding
 export function scopeFindings(check: ScopeCheck): Finding[] {
   const { scopes, files } = check;
   const findings: Finding[] = [];
-  for (const scope of scopes) findings.push(...nameFindings(scope, { files }));
+  for (const scope of scopes) findings.push(...nameFindings(scope, check));
   const matched = new Set<Scope>();
   for (const file of files) {
     for (const scope of scopes) if (scope.re.test(file)) matched.add(scope);
