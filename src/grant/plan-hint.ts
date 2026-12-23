@@ -156,7 +156,8 @@ function addsError(options: AddsErrorOptions): boolean {
   return errorMessages({ file, scopes: [...after, ...containers] }).some((message) => !earlier.includes(message));
 }
 
-const TEST_FILE = /\.(test|spec)\.[^/]+$/;
+// `.test` or `.spec` right before the extension: config.spec.helpers.ts is no test file.
+const TEST_FILE = /\.(test|spec)\.[^./]+$/;
 
 interface IsNewTestFileOptions {
   file: string;

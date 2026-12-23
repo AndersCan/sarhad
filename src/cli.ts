@@ -4,14 +4,14 @@
 // sarhad scopes [repo] [--json] check scopes against each other; exit 1 on an ERROR
 // sarhad split <mode> [repo] --max-tokens <n>  cut a review, conflicts or an implementation into chunks
 // sarhad --help | --version
-import { claims, duplicateScopeMessage, grantsSomething, inAnyScope, parseScopes, readScopeFiles, type Scope } from "./scopes.ts";
+import { claims, duplicateScopeMessage, grantsSomething, inAnyScope, parseScopes, readScopeFiles, scopeFileNames, type Scope } from "./scopes.ts";
 import { type Command, helpText, parseArgs } from "./args.ts";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { branchOnlyPaths, fileChanges, git, gitFields, isAncestor, SNAPSHOT_MESSAGE, snapshotCommit, stateDir, upstreamOf } from "./git.ts";
+import { branchOnlyPaths, fileChanges, filesMentioning, git, gitFields, GREP_ALONE, isAncestor, SNAPSHOT_MESSAGE, snapshotCommit, stateDir, upstreamOf } from "./git.ts";
 import { diffChanges, type Change } from "./diff.ts";
 import { countRepeats } from "./lines.ts";
 import { shellQuote } from "./shell.ts";
@@ -33,6 +33,7 @@ import { creepClaims, unreportedOf } from "./stack/kept-base.ts";
 import { addedLine, addLayer, type LayerOutcome, refusalLine } from "./stack/layer.ts";
 import { replanLines, replanOf } from "./stack/replan.ts";
 import { apiDelta } from "./report/api-delta.ts";
+import { implementsType } from "./hints/implementers.ts";
 import { onlyOptionalAdded } from "./hints/optional-members.ts";
 import { planHintLine, planHints } from "./grant/plan-hint.ts";
 
@@ -288,34 +289,64 @@ function currentScopeFiles(repo: string): Record<string, string> {
   }
 }
 
+/** The scope files in `.scopes/` now, with those that do not read apart. */
+interface ScopesNow {
+  texts: Record<string, string>;
+  /** What `start --replan` refuses in them, one line each: a file that does not read, two files for one agent. */
+  refused: string[];
+}
+
+/** Undefined when there is no `.scopes/` at all: a deleted folder is no edit of the plan (#396). */
+function scopesNow(repo: string): ScopesNow | undefined {
+  const dir = join(git(repo, ["rev-parse", "--show-toplevel"]), ".scopes");
+  if (!existsSync(dir)) return undefined;
+  const texts: Record<string, string> = {};
+  const refused: string[] = [];
+  const names = scopeFileNames(dir);
+  for (const name of names) {
+    try {
+      texts[name] = readFileSync(join(dir, name), "utf8");
+    } catch {
+      refused.push(`.scopes/${name} cannot be read; fix or delete it`);
+    }
+  }
+  const duplicate = duplicateScopeMessage(names);
+  if (duplicate !== undefined) refused.push(duplicate);
+  return { texts, refused };
+}
+
 interface StaleScopeOptions {
+  now: ScopesNow | undefined;
   recorded: Record<string, string>;
   /** The base is kept past HEAD, so the hint names `--keep-base --replan`. */
   keepBase: boolean;
 }
 
-/** One warning per root scope file that is new or differs from its recorded text: check still judges by the recorded scopes. A rename alone with the same agent texts is no change, so it gives none. Two files for one agent are named as the duplicate. */
+/**
+ * What a replan would refuse, then one warning per root scope file that is new, gone or differs from its recorded text: check still judges by the recorded scopes.
+ * A rename alone with the same agent texts is no change, so it gives none. A file named as refused gets no second warning.
+ */
 function staleScopeWarnings(repo: string, options: StaleScopeOptions): string[] {
-  const current = currentScopeFiles(repo);
-  // With no scope files left at all (#396 chose silence for a deleted .scopes/), nothing is named.
-  if (sameAgentTexts(current, options.recorded) || Object.keys(current).length === 0) return [];
-  // Replanning refuses two files for one agent, so the duplicate is named instead of the replan hint; other agents' warnings still follow.
-  const duplicate = duplicateScopeMessage(Object.keys(current));
-  const command = options.keepBase ? "sarhad start --keep-base --replan" : "sarhad start --replan";
-  const recordedKeys = new Set(agentTextKeys(options.recorded));
-  const currentAgents = new Set(Object.keys(current).map(agentName));
-  // The duplicated agent's own files are not named with a replan hint: the duplicate line stands for them.
-  const names = Object.keys(current).map(agentName);
-  const duplicated = new Set(names.filter((agent, index) => names.indexOf(agent) !== index));
+  const { now, recorded, keepBase } = options;
+  if (now === undefined || sameAgentTexts(now.texts, recorded)) return now?.refused ?? [];
+  const recordedKeys = new Set(agentTextKeys(recorded));
+  const texts = Object.entries(now.texts);
+  const agents = texts.map(([name]) => agentName(name));
+  const duplicated = new Set(agents.filter((agent, index) => agents.indexOf(agent) !== index));
   const stale: string[] = [];
-  for (const [name, text] of Object.entries(current)) {
+  for (const [name, text] of texts) {
     if (!duplicated.has(agentName(name)) && !recordedKeys.has(JSON.stringify([agentName(name), text]))) stale.push(name);
   }
-  for (const name of Object.keys(options.recorded)) {
-    if (!currentAgents.has(agentName(name))) stale.push(name);
+  for (const name of Object.keys(recorded)) {
+    const isRefused = now.refused.some((line) => line.startsWith(`.scopes/${name} `));
+    if (!agents.includes(agentName(name)) && !isRefused) stale.push(name);
   }
-  const warnings = stale.map((name) => `.scopes/${name} changed since start; check still uses the recorded scopes: run '${command} ${repo}' to use it`);
-  return duplicate === undefined ? warnings : [duplicate, ...warnings];
+  const command = keepBase ? "sarhad start --keep-base --replan" : "sarhad start --replan";
+  let hint = `run '${command} ${repo}' to use it`;
+  // The command refuses such files, and an empty plan, so the step before it is named too.
+  if (now.refused.length > 0) hint = `fix the scope files above, then ${hint}`;
+  else if (texts.length === 0) hint = `write the new plan's scope files, then ${hint}`;
+  return [...now.refused, ...stale.map((name) => `.scopes/${name} changed since start; check still uses the recorded scopes: ${hint}`)];
 }
 
 function sameFiles(left: Record<string, string>, right: Record<string, string>): boolean {
@@ -1003,14 +1034,19 @@ interface HintCandidate {
   narrowable: string[];
 }
 
+interface ImplementedInOptions {
+  name: string;
+}
+
 /** Whether a project file has a declaration that `implements` the named type, where an added member can clash. */
-function implementedIn(top: string, name: string): boolean {
-  let files: string[] = [];
-  try { files = gitFields(top, { args: ["grep", "-z", "-l", "-w", "--untracked", "-F", name], input: "" }).filter(Boolean); } catch { /* no mention */ }
-  const pattern = new RegExp(`\\bimplements\\b[^{]*\\b${name.replace(/\$/g, "\\$")}\\b`);
-  return files.some((file) => {
-    try { return pattern.test(readFileSync(join(top, file), "utf8")); } catch { return false; }
-  });
+async function implementedIn(top: string, options: ImplementedInOptions): Promise<boolean> {
+  const { name } = options;
+  const verdicts = await Promise.all(filesMentioning(top, { name }).map((file) => {
+    let text: string;
+    try { text = readFileSync(join(top, file), "utf8"); } catch { return false; }
+    return implementsType(file, { text, name });
+  }));
+  return verdicts.includes(true);
 }
 
 /**
@@ -1024,13 +1060,10 @@ async function signatureHints(options: SignatureHintsOptions): Promise<string[]>
   // An added optional member breaks no user, so a modified row that only added one gets no hint, unless a class implements it.
   const changedSignatures = (await Promise.all(options.rows.map(async (row) => {
     const onlyOptional = row.sig && row.type === "modified" && row.api !== undefined && await onlyOptionalAdded(row.api.before, { after: row.api.after });
-    return row.sig && (!onlyOptional || implementedIn(top, row.top)) ? row : undefined;
+    return row.sig && (!onlyOptional || await implementedIn(top, { name: row.top })) ? row : undefined;
   }))).filter((row): row is HintRow => row !== undefined);
   const candidates = changedSignatures.map((row): HintCandidate => {
-    let hits: string[] = [];
-    // Run from the root, so every file is searched and every path is root-relative, whatever folder sarhad was given.
-    try { hits = gitFields(top, { args: ["grep", "--no-color", "-z", "-l", "-w", "--untracked", "-F", row.top], input: "" }).filter(Boolean); } catch { /* none */ }
-    const outside = hits.filter((hit) => hit !== row.file && !hit.startsWith(".scopes/") && !inAnyScope(hit, scopes));
+    const outside = filesMentioning(top, { name: row.top }).filter((hit) => hit !== row.file && !hit.startsWith(".scopes/") && !inAnyScope(hit, scopes));
     const narrowable = options.narrow && row.type !== "deleted" ? outside.filter((hit) => SCRIPT.test(hit)) : [];
     return { row, outside, narrowable };
   });
@@ -1090,7 +1123,7 @@ function withMentionLines(top: string, options: MentionLinesOptions): string {
   const { name, file } = options;
   let text = "";
   try {
-    text = git(top, ["--literal-pathspecs", "grep", "--no-color", "-z", "-n", "-h", "-w", "-F", "--untracked", "--no-column", "-e", name, "--", file]);
+    text = git(top, ["--literal-pathspecs", ...GREP_ALONE, "--no-color", "-z", "-n", "-h", "-w", "-F", "--untracked", "--no-column", "-e", name, "--", file]);
   } catch { /* no line matches */ }
   // With -z and -h each row is `<line>\0<text>`; the text never holds a newline, so rows split on newlines.
   const rows = text.split("\n");
@@ -1227,9 +1260,10 @@ async function check(input: string, asJson: boolean): Promise<number> {
     const suspect = suspects.get(`${row.file}|${row.path}`);
     return suspect ? { ...row, suspect } : row;
   });
-  // The hint names the file the agent's scope is in now; a recorded name is the fallback.
-  const currentNames = Object.keys(currentScopeFiles(repo));
-  const hints = planHints(reported, {
+  // The hint names the file the agent's scope is in now; a recorded name is the fallback. It ends in a replan, so none is given while that is refused.
+  const planNow = scopesNow(repo);
+  const currentNames = Object.keys(planNow?.texts ?? {});
+  const hints = planNow !== undefined && planNow.refused.length > 0 ? [] : planHints(reported, {
     scopes: claimingScopes,
     scopeFiles: [...currentNames, ...Object.keys(recorded.files)],
     currentScopeFiles: currentNames,
@@ -1276,7 +1310,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const replanWarnings = replans > 0
     ? [`scopes of base ${shortBase} were replaced by 'sarhad start --replan' ${replanTimes}; changes are judged by the last plan`]
     : [];
-  const warnings = [...replanWarnings, ...staleScopeWarnings(repo, { recorded: recorded.files, keepBase: keptPastHead }), ...countRepeats(warns)];
+  const warnings = [...replanWarnings, ...staleScopeWarnings(repo, { now: planNow, recorded: recorded.files, keepBase: keptPastHead }), ...countRepeats(warns)];
   const cosmetic = changes.filter((c) => c.type === "cosmetic").map((c) => `${c.file}::${c.path}`);
   const creep = rows.filter((r) => r.creep).length;
   // Two scopes on one file planned at the base are an ERROR, as `scopes` reports; overlap on files the base holds stays a scopes-only finding.

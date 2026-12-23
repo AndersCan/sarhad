@@ -36,10 +36,13 @@ export function readScopeFiles(repo: string): Record<string, string> {
   const dir = join(repo, ".scopes");
   const files: Record<string, string> = {};
   if (!existsSync(dir)) return files;
-  for (const fileName of readdirSync(dir).sort()) {
-    if (/\.ya?ml$/.test(fileName)) files[fileName] = readFileSync(join(dir, fileName), "utf8");
-  }
+  for (const fileName of scopeFileNames(dir)) files[fileName] = readFileSync(join(dir, fileName), "utf8");
   return files;
+}
+
+/** The `*.yaml` and `*.yml` names in a `.scopes/` folder, sorted. */
+export function scopeFileNames(dir: string): string[] {
+  return readdirSync(dir).filter((fileName) => /\.ya?ml$/.test(fileName)).sort();
 }
 
 export type ParsedScopes = { ok: true; scopes: Scope[] } | { ok: false; message: string };
