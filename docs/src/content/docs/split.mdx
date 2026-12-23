@@ -132,7 +132,7 @@ src/app.ts: { edit: [run, "<top-level>"] }
 - `check` can read the markers around a one-line declaration, a signature or an import as statements too. If no block holds a statement, the file's first chunk gets the name.
 - A conflict inside a function body, or on lines inside an import's braces, does not add it.
 
-When a block cuts off a function's opening line from its closing `}`, `check` can read the functions after it as members of that one, and then flags them as CREEP once the block is resolved (`renamed from run::near`).
+The markers can also make `check` read a definition outside the blocks otherwise: the function under a comment in conflict, or the functions after a block that cuts a function's opening line from its closing `}`, which read as its members. Resolving the block changes how those read too, so the chunk's `edit` names them.
 
 To check the resolutions, run `split conflict` before anyone edits, copy each `chunk-NN.yaml` into `.scopes/`, then run `sarhad start`. `start` counts the files git merged cleanly as uncommitted edits outside every scope, so name them in one more scope file (`git diff --cached --name-only --diff-filter=u` lists them). Run `sarhad check` before `git add`.
 

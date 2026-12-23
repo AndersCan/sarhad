@@ -1,7 +1,7 @@
-// What resolving a file's conflicts does to its top-level statements, as `check` will see it.
+// What resolving a file's conflicts changes beyond the definitions in its blocks, as `check` will see it.
 import { claims, type Scope, TOP_LEVEL } from "../../scopes.ts";
 import type { ConflictRegion } from "../patch.ts";
-import { diffChanges } from "../../diff.ts";
+import { type Change, diffChanges } from "../../diff.ts";
 import { extract } from "../../entities.ts";
 
 export interface ConflictTopLevelOptions {
@@ -17,6 +17,17 @@ export interface ConflictTopLevel {
   statementLines: Set<number>;
   /** Whether `check` counts taking either side as a change to existing statements: a marker line can read as one. */
   isEdited: boolean;
+  /** Definitions outside the blocks that the markers make `check` read otherwise, so resolving changes them too. */
+  misread: Misread[];
+}
+
+/** Such as the function under a comment in conflict, or those after a block that cuts a function's first line from its `}`. */
+export interface Misread {
+  name: string;
+  /** Its line in the file as it is. */
+  line: number;
+  /** The definition it reads as a member of until the block is resolved: a scope needs both names. */
+  inside?: string;
 }
 
 interface Section {
@@ -75,12 +86,30 @@ export async function conflictTopLevel(file: string, options: ConflictTopLevelOp
     const lines = entities?.find((entity) => entity.parts !== undefined)?.parts?.statements.lines ?? [];
     for (const line of lines) if (regions.some((region) => line > region.start && line < region.end)) statementLines.add(line);
   }
+  const outcomes = await Promise.all([upper, lower].map((after) => diffChanges([{ file, before: text, after }])));
+  const changes = outcomes.flat();
+  const misread = new Map<string, Misread>();
+  for (const change of changes) {
+    const isOther = change.type !== "added" && change.type !== "cosmetic" && change.path !== TOP_LEVEL;
+    if (!isOther || !isRefused(change, { file, rule })) continue;
+    const { top: name, oldPath } = change;
+    const line = change.before?.startLine ?? change.line;
+    misread.set(name, { name, line, ...(oldPath === undefined ? {} : { inside: oldPath.split("::")[0] }) });
+  }
+  const edit = [...rule.edit, ...misread.keys()];
+  const isEdited = changes.some((change) => change.path === TOP_LEVEL && isRefused(change, { file, rule: { edit, add: rule.add } }));
+  return { statementLines, isEdited, misread: [...misread.values()] };
+}
+
+interface IsRefusedOptions {
+  file: string;
+  rule: ConflictTopLevelOptions["rule"];
+}
+
+/** Whether `check` would call the change CREEP under a scope of `rule` on the file; one that names nothing is `append`. */
+function isRefused(change: Change, options: IsRefusedOptions): boolean {
+  const { file, rule } = options;
   const append = rule.edit.length === 0 && !rule.add;
   const scope: Scope = { agent: "chunk", glob: file, re: /^/, rule: { ...rule, append, any: false } };
-  const outcomes = await Promise.all([upper, lower].map((after) => diffChanges([{ file, before: text, after }])));
-  let isEdited = false;
-  for (const change of outcomes.flat()) {
-    if (change.path === TOP_LEVEL && claims(change, [scope]).agents.length === 0) isEdited = true;
-  }
-  return { statementLines, isEdited };
+  return claims(change, [scope]).agents.length === 0;
 }
