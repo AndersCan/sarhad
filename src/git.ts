@@ -40,7 +40,7 @@ function stageTree(repo: string, options: StageOptions): void {
   const add = ["-c", "core.safecrlf=false", "--literal-pathspecs", "add"];
   const top = git(repo, ["rev-parse", "--show-toplevel"]);
   git(top, [...add, "-A", "--", "."], { env });
-  const forced = trackedIgnored(top);
+  const forced = [...trackedIgnored(top), ...checkedOutSubmodules(top)];
   if (forced.length > 0) git(top, [...add, "-f", "--pathspec-from-file=-", "--pathspec-file-nul"], { env, input: forced.join("\0") });
   git(repo, ["reset", "-q", options.base, "--", ":/.scopes"], { env });
 }
@@ -49,6 +49,14 @@ function stageTree(repo: string, options: StageOptions): void {
 function trackedIgnored(top: string): string[] {
   const listed = gitFields(top, { args: ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"], input: "" });
   return listed.filter((file) => file !== "" && lstatSync(join(top, file), { throwIfNoEntry: false }) !== undefined);
+}
+
+/** The submodules with a checkout: newer gits leave one with `ignore = all` out of `git add -A`, and take it only when it is named with -f. */
+function checkedOutSubmodules(top: string): string[] {
+  const entries = gitFields(top, { args: ["ls-files", "-z", "--stage"], input: "" });
+  const links = entries.filter((entry) => entry.startsWith(SUBMODULE));
+  const paths = links.map((entry) => entry.slice(entry.indexOf("\t") + 1));
+  return paths.filter((path) => lstatSync(join(top, path, ".git"), { throwIfNoEntry: false }) !== undefined);
 }
 
 /** Commit of the working tree as it is, tracked and untracked (not ignored), without touching HEAD, index or stash. */
