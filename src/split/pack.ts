@@ -232,8 +232,7 @@ const TIER_ORDER: (Tier | undefined)[] = ["high", "mid", "low", undefined];
  * Units in, chunks out, each at most `budget` tokens, less its tier's note, unless one row alone is larger. Chunks
  * never mix tiers, so each can go to a different reviewer. A file that fits stays in one chunk; a larger one is split
  * between units, in order. Files are placed in the order given, each into the first chunk with room, never before
- * the chunk holding the file's previous units. A file's units that show conflicting top-level statements are placed
- * as one, over the budget or not: a scope names a file's statements as one.
+ * the chunk holding the file's previous units. Units that show statements stay together (`placedTogether`).
  */
 export function pack(units: Unit[], options: { budget: number; notes?: Partial<Record<Tier, number>> }): Chunk[] {
   const chunks: Chunk[] = [];
@@ -274,7 +273,7 @@ function partsOf(unit: Unit, options: PartsOfOptions): Unit[] {
   return parts.every(showsStatements) ? [unit] : parts;
 }
 
-/** The file's units in order, those that show conflicting statements together at the first one's place. */
+/** The file's units in order, those that show conflicting statements together at the first one's place, over the budget or not: a scope names a file's statements as one. */
 function placedTogether(fileUnits: Unit[]): Unit[][] {
   const together = fileUnits.filter(showsStatements);
   const groups: Unit[][] = [];

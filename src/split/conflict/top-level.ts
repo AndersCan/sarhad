@@ -1,5 +1,5 @@
 // What resolving a file's conflicts does to its top-level statements, as `check` will see it.
-import { claims, type Scope } from "../../scopes.ts";
+import { claims, type Scope, TOP_LEVEL } from "../../scopes.ts";
 import type { ConflictRegion } from "../patch.ts";
 import { diffChanges } from "../../diff.ts";
 import { extract } from "../../entities.ts";
@@ -37,7 +37,9 @@ function sectionsOf(region: ConflictRegion): Sections | undefined {
   const { markers, end } = region;
   const [opening, second, third] = markers;
   const middle = markers.at(-2);
-  if (third === undefined || middle === undefined || markers.at(-1) !== end) return undefined;
+  const isClosed = markers.at(-1) === end;
+  if (third === undefined || middle === undefined) return undefined;
+  if (!isClosed) return undefined;
   const base = middle === second ? undefined : { start: second + 1, end: middle };
   return { upper: { start: opening + 1, end: second }, lower: { start: middle + 1, end }, base };
 }
@@ -76,6 +78,9 @@ export async function conflictTopLevel(file: string, options: ConflictTopLevelOp
   const append = rule.edit.length === 0 && !rule.add;
   const scope: Scope = { agent: "chunk", glob: file, re: /^/, rule: { ...rule, append, any: false } };
   const outcomes = await Promise.all([upper, lower].map((after) => diffChanges([{ file, before: text, after }])));
-  const topLevel = outcomes.flat().filter((change) => change.kind === "module");
-  return { statementLines, isEdited: topLevel.some((change) => claims(change, [scope]).agents.length === 0) };
+  let isEdited = false;
+  for (const change of outcomes.flat()) {
+    if (change.path === TOP_LEVEL && claims(change, [scope]).agents.length === 0) isEdited = true;
+  }
+  return { statementLines, isEdited };
 }
