@@ -267,6 +267,33 @@ function readRecord(scopesFile: string): { files: Record<string, string>; replan
   return { files, replans: isCount ? replans : 1 };
 }
 
+/** The scope files a base's scopes.json records; undefined when it is not what `start` writes. */
+function recordedScopeFiles(scopesFile: string): Record<string, string> | undefined {
+  let record: unknown;
+  try {
+    record = JSON.parse(readFileSync(scopesFile, "utf8"));
+  } catch {
+    return undefined;
+  }
+  const listed: unknown = record instanceof Object && "files" in record ? record.files : undefined;
+  if (!(listed instanceof Object) || Array.isArray(listed)) return undefined;
+  const files: Record<string, string> = {};
+  for (const [name, text] of Object.entries(listed)) {
+    if (typeof text !== "string") return undefined;
+    files[name] = text;
+  }
+  return files;
+}
+
+interface UnreadableScopesOptions {
+  /** The base's short sha. */
+  base: string;
+}
+
+function unreadableScopes(root: string, options: UnreadableScopesOptions): string {
+  return `sarhad: base ${options.base} has an unreadable scopes.json; commit or discard any uncommitted edits, then run 'sarhad start ${root}' again`;
+}
+
 interface WriteRecordOptions {
   files: Record<string, string>;
   replans: number;
@@ -908,15 +935,19 @@ async function rebase(cmd: Rebase): Promise<number> {
     return 0;
   }
   // Onto is HEAD: the commits moving the base are the agent's own, so refuse any that no scope claims rather than absorb it.
-  const recordedFiles: { files: Record<string, string> } = JSON.parse(readFileSync(recordedScopes, "utf8"));
+  const recordedFiles = recordedScopeFiles(recordedScopes);
+  if (recordedFiles === undefined) {
+    console.error(unreadableScopes(root, { base: baseShort }));
+    return 2;
+  }
   if (onto === git(repo, ["rev-parse", "HEAD"])) {
-    const parsedScopes = parseScopes(recordedFiles.files);
+    const parsedScopes = parseScopes(recordedFiles);
     if (!parsedScopes.ok) {
       console.error(`sarhad: ${parsedScopes.message}; the scopes recorded for base ${baseShort} do not parse, so rebase cannot tell CREEP from the commits it brings in`);
       return 2;
     }
     // A container claims nothing, as in check: its leaves do. Nor does a scope that grants nothing.
-    const containers = containersOf(agentsOf(recordedFiles.files));
+    const containers = containersOf(agentsOf(recordedFiles));
     const claiming = parsedScopes.scopes.filter((scope) => !containers.has(scope.agent) && grantsSomething(scope));
     const head = git(repo, ["rev-parse", "--symbolic-full-name", "HEAD"]);
     const unclaimed = branchOnlyPaths(repo, { base, onto, head, ontoName: cmd.onto }).filter((path) => !claiming.some((scope) => scope.re.test(path)));
@@ -1134,7 +1165,12 @@ async function check(input: string, asJson: boolean): Promise<number> {
   const scopesFile = join(cacheDir, "scopes.json");
   const baseShort = base.slice(0, 12);
   if (!existsSync(scopesFile)) throw new Error(`no scopes recorded for base ${baseShort}; run 'sarhad start ${repo}' again`);
-  const recorded: { files: Record<string, string> } = JSON.parse(readFileSync(scopesFile, "utf8"));
+  const recordedFiles = recordedScopeFiles(scopesFile);
+  if (recordedFiles === undefined) {
+    console.error(unreadableScopes(root, { base: shortBase }));
+    return 2;
+  }
+  const recorded = { files: recordedFiles };
   const { replans } = readRecord(scopesFile);
   const parsed = parseScopes(recorded.files);
   if (!parsed.ok) {
