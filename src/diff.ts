@@ -3,7 +3,11 @@
 import { extract, type Entity } from "./entities.ts";
 import { changedRows, lineDelta } from "./lines.ts";
 
-export type FileChange = { file: string; oldFile?: string; before: string | null; after: string | null };
+export type FileChange = {
+  file: string; oldFile?: string; before: string | null; after: string | null;
+  /** Its git mode differs: the executable bit, or a file that became a symlink. */
+  modeChanged?: boolean;
+};
 export type ChangeType = "added" | "modified" | "deleted" | "renamed" | "moved" | "cosmetic";
 export type TopLevelPart = { changed: boolean; linesAdded: number; linesRemoved: number };
 export type Change = {
@@ -46,6 +50,19 @@ function hasUncoveredText(texts: UncoveredTexts, options: UncoveredOptions): boo
   const rows = changedRows(texts);
   return uncoveredRow(texts.after, { changed: rows.after, covered: coveredLines(options.afterEntities) })
     || uncoveredRow(texts.before, { changed: rows.before, covered: coveredLines(options.beforeEntities) });
+}
+
+interface ReorderedOptions {
+  other: Map<string, Entity>;
+}
+
+/** Whether the top-level entities both sides hold come in another order; members stay inside their container's text. */
+function reordered(found: Map<string, Entity>, options: ReorderedOptions): boolean {
+  const { other } = options;
+  const shared = [...found.values()].filter((entity) => !entity.parent && entity.kind !== "module" && other.has(entity.path));
+  const now = new Set(shared.map((entity) => entity.path));
+  const earlier = [...other.keys()].filter((path) => now.has(path));
+  return [...now].some((path, index) => path !== earlier[index]);
 }
 
 interface UncoveredRowOptions {
@@ -160,9 +177,12 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
       else out.push(mk(p, be.tokens === ae.tokens ? "cosmetic" : "modified", be, ae));
     }
     for (const [p, be] of b) if (!a.has(p)) dels.push(mk(p, "deleted", be));
-    // A changed line with text that no entity covers (a comment, code no entity holds) is one whole-file change, so a file no scope claims still reports CREEP.
+    // A change in no entity's text (a line none covers, such as a comment, a new order, the file's mode) is one whole-file change, so a file no scope claims still reports CREEP.
     const hasBothTexts = !movedFile && oldText !== null && newText !== null;
-    if (hasBothTexts && hasUncoveredText({ before: oldText, after: newText }, { afterEntities: a, beforeEntities: b })) {
+    const isOneEntity = a.has("<file>") && oldText !== newText;
+    const outsideEntities = hasBothTexts && !isOneEntity
+      && (fc.modeChanged || reordered(a, { other: b }) || hasUncoveredText({ before: oldText, after: newText }, { afterEntities: a, beforeEntities: b }));
+    if (outsideEntities) {
       out.push(mk("<file>", "modified", wholeFile(oldText), wholeFile(newText)));
     }
   }

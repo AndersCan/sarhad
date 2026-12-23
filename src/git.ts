@@ -1,5 +1,6 @@
 import { type CommitInfo, type ConflictOperation, type ConflictState } from "./split/conflict/sides.ts";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { isUtf8 } from "node:buffer";
 import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -34,9 +35,38 @@ interface StageOptions {
 }
 
 function stageTree(repo: string, options: StageOptions): void {
-  // ":/" is the top of the work tree: a bare "." would stage only the folder `repo` names. .scopes is read from the root.
-  git(repo, ["add", "-A", "--", ":/"], { env: options.env });
-  git(repo, ["reset", "-q", options.base, "--", ":/.scopes"], { env: options.env });
+  const { env } = options;
+  // core.safecrlf=true would refuse a file whose line ends git converts; nothing is written back here.
+  const add = ["-c", "core.safecrlf=false", "--literal-pathspecs", "add"];
+  const top = git(repo, ["rev-parse", "--show-toplevel"]);
+  git(top, [...add, "-A", "--", "."], { env });
+  const forced = [...trackedIgnored(top), ...checkedOutSubmodules(top)];
+  if (forced.length > 0) git(top, [...add, "-f", "--pathspec-from-file=-", "--pathspec-file-nul"], { env, input: forced.join("\0") });
+  git(repo, ["reset", "-q", options.base, "--", ":/.scopes"], { env });
+}
+
+/** Whether the path names anything, a dangling symlink included; no when a folder above it is gone or is a file now. */
+function isOnDisk(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The files the repo's own index tracks although an ignore rule matches them (`git add -f`): `git add -A` skips those on a fresh index. */
+function trackedIgnored(top: string): string[] {
+  const listed = gitFields(top, { args: ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"], input: "" });
+  return listed.filter((file) => file !== "" && isOnDisk(join(top, file)));
+}
+
+/** The submodules with a checkout: newer gits leave one with `ignore = all` out of `git add -A`, and take it only when it is named with -f. */
+function checkedOutSubmodules(top: string): string[] {
+  const entries = gitFields(top, { args: ["ls-files", "-z", "--stage"], input: "" });
+  const links = entries.filter((entry) => entry.startsWith(SUBMODULE));
+  const paths = links.map((entry) => entry.slice(entry.indexOf("\t") + 1));
+  return paths.filter((path) => isOnDisk(join(top, path, ".git")));
 }
 
 /** Commit of the working tree as it is, tracked and untracked (not ignored), without touching HEAD, index or stash. */
@@ -62,24 +92,57 @@ export const ignored = (p: string) => p.startsWith(".scopes/");
 
 /** Every file that differs between base and the working tree, untracked files included. */
 export function fileChanges(repo: string, base: string): FileChange[] {
-  const show = (p: string) => execFileSync("git", ["-C", repo, "show", `${base}:${p}`], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe" });
-  // Paths are relative to the top of the work tree, which may sit above `repo` (a subdirectory); --no-relative keeps that under diff.relative=true.
-  const top = git(repo, ["rev-parse", "--show-toplevel"]);
-  function disk(file: string): string { return onDisk(join(top, file)); }
-  return rawEntries(diffWorkingTree(repo, { base, args: ["--raw", "-z", "-M"] })).flatMap((entry): FileChange[] => {
-    const { status, a, b } = entry;
-    if (ignored(b ?? a)) return [];
-    // A submodule is a commit, not a file: git shows it as the commit it points at.
-    function before(file: string): string { return entry.oldMode === SUBMODULE ? `Subproject commit ${entry.oldSha}\n` : show(file); }
-    function after(file: string): string { return entry.newMode === SUBMODULE ? `Subproject commit ${entry.newSha}\n` : disk(file); }
+  const raw = diffWorkingTree(repo, { base, args: ["--raw", "--no-abbrev", "-z", "-M"] });
+  const entries = rawEntries(raw).filter((entry) => !ignored(entry.b ?? entry.a));
+  const sides = entries.flatMap(({ oldMode, oldSha, newMode, newSha }): BlobRef[] => [{ mode: oldMode, sha: oldSha }, { mode: newMode, sha: newSha }]);
+  // Both sides as git stores them: the text on disk has other line ends under core.autocrlf, or a filter's output.
+  const blobs = blobTexts(repo, { blobs: sides.filter((side) => side.mode !== ABSENT && side.mode !== SUBMODULE) });
+  // A submodule is a commit, not a file: git shows it as the commit it points at.
+  function textOf(side: BlobRef): string { return side.mode === SUBMODULE ? `Subproject commit ${side.sha}\n` : blobs.get(side.sha) ?? ""; }
+  return entries.map((entry): FileChange => {
+    const { status, oldMode, newMode, a, b } = entry;
+    const before = textOf({ mode: oldMode, sha: entry.oldSha });
+    const after = textOf({ mode: newMode, sha: entry.newSha });
     switch (status[0]) {
-      case "A": return [{ file: a, before: null, after: after(a) }];
-      case "D": return [{ file: a, before: before(a), after: null }];
-      case "R": return [{ file: b ?? a, oldFile: a, before: before(a), after: after(b ?? a) }];
-      default: return [{ file: a, before: before(a), after: after(a) }];
+      case "A": return { file: a, before: null, after };
+      case "D": return { file: a, before, after: null };
+      case "R": return { file: b ?? a, oldFile: a, before, after };
+      default: return { file: a, before, after, ...(oldMode === newMode ? {} : { modeChanged: true }) };
     }
   });
 }
+
+/** One side of a changed path, as `git diff --raw` names it. */
+interface BlobRef {
+  mode: string;
+  sha: string;
+}
+
+interface BlobTextsOptions {
+  blobs: BlobRef[];
+}
+
+/** The blobs' texts by sha, read by one git process. Bytes that are no UTF-8 read as latin1, so two such files never look the same. */
+function blobTexts(repo: string, options: BlobTextsOptions): Map<string, string> {
+  const shas = [...new Set(options.blobs.map((blob) => blob.sha))];
+  const texts = new Map<string, string>();
+  if (shas.length === 0) return texts;
+  const output = execFileSync("git", ["-C", repo, "cat-file", "--batch"], { input: shas.join("\n"), maxBuffer: Infinity, stdio: "pipe" });
+  // Each answer is `<sha> blob <size>\n`, the bytes, then a newline.
+  let at = 0;
+  for (const sha of shas) {
+    const lineEnd = output.indexOf("\n", at);
+    const header = output.toString("utf8", at, lineEnd);
+    const size = Number(header.split(" ")[2]);
+    if (!Number.isInteger(size)) throw new Error(`git cannot read an object: ${header}`);
+    const bytes = output.subarray(lineEnd + 1, lineEnd + 1 + size);
+    texts.set(sha, bytes.toString(isUtf8(bytes) ? "utf8" : "latin1"));
+    at = lineEnd + 1 + size + 1;
+  }
+  return texts;
+}
+
+const ABSENT = "000000"; // the mode of a path one side does not hold
 
 const SUBMODULE = "160000";
 
@@ -98,13 +161,7 @@ function rawEntries(text: string): RawEntry[] {
   return entries;
 }
 
-/** A file's content as git stores it: a symlink is its target path. */
-function onDisk(path: string): string {
-  if (lstatSync(path).isSymbolicLink()) return readlinkSync(path, "utf8");
-  return readFileSync(path, "utf8");
-}
-
-/** `git diff` of base against a throwaway index holding the whole working tree, so untracked files and renames show up. */
+/** `git diff` of base against a throwaway index holding the whole working tree, so untracked files and renames show up, and a submodule whatever its `ignore` setting. */
 function diffWorkingTree(repo: string, options: { base: string; args: string[]; config?: string[] }): string {
   const { base, args, config = [] } = options;
   const tmp = mkdtempSync(join(tmpdir(), "swarm-idx-"));
@@ -113,13 +170,13 @@ function diffWorkingTree(repo: string, options: { base: string; args: string[]; 
     git(repo, ["read-tree", base], { env });
     stageTree(repo, { env, base });
     // Untrimmed: a patch can end in blank context lines, and a name in a space.
-    return execFileSync("git", ["-C", repo, ...config, "diff", "--cached", "--no-relative", ...args, base], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe", env });
+    return execFileSync("git", ["-C", repo, ...config, "diff", "--cached", "--no-relative", "--ignore-submodules=none", ...args, base], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe", env });
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
 /** The unified diff (three lines of context) from base to the working tree, untracked files included, with a/ and b/ prefixes whatever diff.noprefix or diff.mnemonicPrefix say. */
 export function workingPatch(repo: string, base: string): string {
-  const args = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-M", "-U3"];
+  const args = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-M", "-U3"];
   return diffWorkingTree(repo, { base, args, config: ["-c", "core.quotePath=off"] });
 }
 
