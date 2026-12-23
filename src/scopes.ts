@@ -2,7 +2,8 @@
 import { addNamesOf, addPrefixes, parseAdd } from "./grant/add.ts";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { isAlias, isMap, isScalar, isSeq, parse, parseDocument } from "yaml";
+import { type Document, isScalar } from "yaml";
+import { type Field, fieldsOf, loadYaml, yamlFailure } from "./yaml/load.ts";
 import type { Change } from "./diff.ts";
 
 /** `addPrefixes`: from `add: ["total*"]`, the starts of the new names the rule may add; `addNames`: from `add: ["total"]`, exact new names. Both absent when `add` is a boolean. */
@@ -46,18 +47,26 @@ export type ParsedScopes = { ok: true; scopes: Scope[] } | { ok: false; message:
 
 const NULL_TAG = "tag:yaml.org,2002:null";
 
-/** A YAML 1.1 merge key parses to a scalar whose value is a Symbol described as "<<"; under 1.2 it is a plain "<<" string and is refused elsewhere. */
-function isMergeKeyNode(node: unknown): boolean {
-  return isScalar(node) && typeof node.value === "symbol";
-}
-
 function hasNullTag(node: unknown): boolean {
   return typeof node === "object" && node !== null && "tag" in node && node.tag === NULL_TAG;
 }
 
+function holdsNullTag(field: Field): boolean {
+  return hasNullTag(field.key) || hasNullTag(field.value);
+}
+
+/** Whether a rule's `add` is an untagged plain yes, no, on or off (y or n too where YAML 1.1 reads a boolean): a boolean to its writer, a string to YAML 1.2. */
+function hasPlainWordAdd(rule: Field[]): boolean {
+  const add = rule.find((field) => isScalar(field.key) && field.key.value === "add")?.value;
+  const isPlain = isScalar(add) && add.type === "PLAIN" && add.tag === undefined;
+  if (!isPlain) return false;
+  const source = add.source ?? "";
+  return /^(yes|no|on|off)$/i.test(source) || (typeof add.value === "boolean" && /^[yn]$/i.test(source));
+}
+
 /** True when the YAML holds no value at all: blank, only comments, or only a `---` marker. A tag (`!!null`) or anchor (`&a`) is content. */
-function isEmptyDocument(text: string): boolean {
-  const contents = parseDocument(text).contents;
+function isEmptyDocument(document: Document): boolean {
+  const { contents } = document;
   return contents === null || (isScalar(contents) && contents.source === "" && contents.tag === undefined && contents.anchor === undefined);
 }
 
@@ -81,57 +90,22 @@ export function parseScopes(files: Record<string, string>): ParsedScopes {
     const duplicate = duplicateScopeMessage(fileNames.slice(0, index + 1));
     if (duplicate !== undefined) return { ok: false, message: duplicate };
     const agent = fileName.replace(/\.ya?ml$/, "");
-    // Globs of this file whose `add` is an untagged plain yes/no/on/off: YAML 1.2 reads those as strings, so they are refused as booleans, not names
+    // Globs of this file whose `add` is a plain yes/no/on/off: refused as a boolean, not read as a name.
     const plainWordAdd = new Set<string>();
     let doc: Record<string, unknown>;
     try {
+      const { document, value } = loadYaml(text);
+      // A !!null tag on a mapping or sequence reads as that mapping, so the tags are checked on the nodes: the document, its globs, their rules and the rules' fields.
+      if (hasNullTag(document.contents)) return { ok: false, message: `.scopes/${fileName}: "null" is not a mapping of globs` };
+      for (const globField of fieldsOf(document.contents, { document })) {
+        const rule = fieldsOf(globField.value, { document });
+        if (holdsNullTag(globField) || rule.some(holdsNullTag)) return { ok: false, message: `.scopes/${fileName}: "null" is not a glob or a rule` };
+        if (hasPlainWordAdd(rule)) plainWordAdd.add(String(isScalar(globField.key) ? globField.key.value : globField.key));
+      }
       // Only a document with no content reads as no rules; `null` or `~` is a bare scalar like any other.
-      // A !!null tag on a mapping or sequence body parses as that body, so the tag must be checked on the document itself.
-      const document = parseDocument(text);
-      const contents = document.contents;
-      if (contents?.tag === NULL_TAG) return { ok: false, message: `.scopes/${fileName}: "null" is not a mapping of globs` };
-      // A !!null tag on a glob or on its rule reads as the rule itself, so it is refused like the document-level tag.
-      // An alias (*n) to such a node carries no tag of its own, so it is resolved to its target first.
-      function targetOf(node: unknown): unknown {
-        return isAlias(node) ? node.resolve(document) : node;
-      }
-      // A merged map is read into the map that merges it, so its entries are checked as the entries of that map are.
-      // The fields of a rule (edit, add, ...) get the same check, including values reached through an alias.
-      function hasNullRule(node: unknown): boolean {
-        const rule = targetOf(node);
-        if (!isMap(rule)) return false;
-        return rule.items.some((field) => hasNullTag(targetOf(field.key)) || hasNullTag(targetOf(field.value)) || (isMergeKeyNode(field.key) && hasMergedNull(field.value, hasNullRule)));
-      }
-      // The globs of the document (or of a merged map) each get the rule check on their value.
-      function hasNullGlobs(node: unknown): boolean {
-        const globs = targetOf(node);
-        if (!isMap(globs)) return false;
-        return globs.items.some((pair) => hasNullTag(targetOf(pair.key)) || hasNullTag(targetOf(pair.value)) || hasNullRule(pair.value) || (isMergeKeyNode(pair.key) && hasMergedNull(pair.value, hasNullGlobs)));
-      }
-      // A merge value is one mapping or a sequence of them (<<: [*a, *b]), each possibly an alias.
-      function hasMergedNull(node: unknown, check: (node: unknown) => boolean): boolean {
-        const merged = targetOf(node);
-        return isSeq(merged) ? merged.items.some(check) : check(merged);
-      }
-      if (hasNullGlobs(contents)) {
-        return { ok: false, message: `.scopes/${fileName}: "null" is not a glob or a rule` };
-      }
-      if (isMap(contents)) {
-        for (const pair of contents.items) {
-          const rule = isMap(pair.value) ? pair.value : undefined;
-          const add = rule?.items.find((field) => isScalar(field.key) && field.key.value === "add")?.value;
-          const isYamlBoolWord = isScalar(add) && add.type === "PLAIN" && add.tag === undefined && /^(yes|no|on|off)$/i.test(String(add.value));
-          if (isYamlBoolWord) {
-            plainWordAdd.add(String(isScalar(pair.key) ? pair.key.value : pair.key));
-          }
-        }
-      }
-      doc = (parse(text) ?? (isEmptyDocument(text) ? {} : null)) as Record<string, unknown>;
+      doc = (value ?? (isEmptyDocument(document) ? {} : null)) as Record<string, unknown>;
     } catch (error: unknown) {
-      // A cyclic `<<` merge makes the YAML library recurse until the stack overflows: say what that means, not the RangeError text
-      if (error instanceof RangeError) return { ok: false, message: `.scopes/${fileName}: cyclic or too deeply nested \`<<\` merge` };
-      const reason = error instanceof Error ? error.message : String(error);
-      return { ok: false, message: `.scopes/${fileName}: ${reason}` };
+      return { ok: false, message: `.scopes/${fileName}: ${yamlFailure(error)}` };
     }
     /**
      * A file that parses to a bare scalar would otherwise read as no rules: every edit is CREEP with no hint why.
