@@ -122,6 +122,44 @@ function tsc(options: TscOptions) {
   return result;
 }
 
+interface DeclaresOptions {
+  dir: string;
+}
+
+/** Whether the project's own config emits declarations: `declaration` or `composite` set to true, read from `tsc --showConfig`. */
+export function emitsDeclarations(showConfig: string): boolean {
+  try {
+    const options = JSON.parse(showConfig).compilerOptions ?? {};
+    return options.declaration === true || options.composite === true;
+  } catch {
+    // Config that does not parse keeps every error.
+    return true;
+  }
+}
+
+/** Whether the project's config emits declarations, per the resolved config tsc prints. */
+export function declares(options: DeclaresOptions): boolean {
+  const result = spawnSync(config.tscPath, ["-p", options.dir, "--showConfig"], { cwd: options.dir, encoding: "utf8", timeout: config.tscTimeoutMs });
+  // A config read that timed out or never started is not a result: guessing would keep or drop errors on no evidence.
+  if (result.error) throw result.error;
+  if (result.signal !== null) throw new Error(`tsc --showConfig was killed by ${result.signal}`);
+  return emitsDeclarations(result.stdout ?? "");
+}
+
+interface DropDeclarationErrorsOptions {
+  diags: Diag[];
+  declares: boolean;
+}
+
+/**
+ * TS4xxx, TS9xxx (isolatedDeclarations) and the non-portable-name errors TS2742 and TS2883 come only from the declaration
+ * emit sarhad adds, so a project that emits no declarations gets none of them.
+ */
+export function dropDeclarationErrors(options: DropDeclarationErrorsOptions): Diag[] {
+  const { diags, declares } = options;
+  return declares ? diags : diags.filter((diag) => !/^(TS4\d{3}|TS9\d{3}|TS2742|TS2883)$/.test(diag.code));
+}
+
 interface ServerCommand {
   tscPath: string;
   cwd: string;
@@ -195,6 +233,7 @@ export const typescript: Plugin = {
       const file = relative(dir, src);
       for (const entry of await dtsApi({ file: f, text: readFileSync(f, "utf8") })) api.push({ file, ...entry });
     }
-    return { plugin: "tsc", api, diags, ms: Date.now() - t0 };
+    const reported = dropDeclarationErrors({ diags, declares: declares({ dir }) });
+    return { plugin: "tsc", api, diags: reported, ms: Date.now() - t0 };
   },
 };
