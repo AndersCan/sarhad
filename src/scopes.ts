@@ -42,7 +42,8 @@ export function readScopeFiles(repo: string): Record<string, string> {
 
 /** The `*.yaml` and `*.yml` names in a `.scopes/` folder, sorted. */
 export function scopeFileNames(dir: string): string[] {
-  return readdirSync(dir).filter((fileName) => /\.ya?ml$/.test(fileName)).sort();
+  const names = readdirSync(dir).filter((fileName) => /\.ya?ml$/.test(fileName));
+  return names.sort();
 }
 
 export type ParsedScopes = { ok: true; scopes: Scope[] } | { ok: false; message: string };
