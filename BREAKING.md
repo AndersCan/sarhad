@@ -10,6 +10,10 @@
   `scopeErrors`, as the docs say. It used to miss a new file that only two globs match, such as
   `src/*.ts` in both scopes, and exit 0. Run `sarhad scopes`, separate the two agents' scopes on
   that file, then run `start --replan`.
+- A test whose title holds a `::`, such as `a::b`, is now one entity with its whole title as its
+  name: write `edit: ["test a::b"]`, as `split` does. Only `test a` used to match, which also took
+  in every other title starting with `a::`. A new test with such a title now needs `add`. Rewrite a
+  scope that names the shorter text.
 - `start` now exits 2 when edits are pending and a scope file was only renamed, as it does without
   the rename. It used to record the new name and exit 0. Commit or discard the edits first, or run
   `start --replan`, which records the new name.

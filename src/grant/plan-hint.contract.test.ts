@@ -40,7 +40,8 @@ function row(options: RowOptions): HintRow {
     creep: options.creep ?? false,
     why: options.why ?? "",
     ...(options.suspect === undefined ? {} : { suspect: options.suspect }),
-    ...(options.oldPath === undefined ? {} : { oldPath: options.oldPath }),
+    ...(options.oldPath === undefined ? {} : { oldTop: options.oldPath?.split("::")[0],
+    oldPath: options.oldPath }),
     ...(options.oldFile === undefined ? {} : { oldFile: options.oldFile }),
   };
 }

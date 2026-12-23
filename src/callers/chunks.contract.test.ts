@@ -118,22 +118,22 @@ test("callerScope keys each file its units name, in order of first appearance, n
   ]);
 });
 
-test("callerScope takes each name as the text before its first '::'", function () {
+test("callerScope takes each top-level name whole, a title that holds '::' too", function () {
   const chunk = chunkOf([
-    unit("src/config.ts", { tokens: 10, entities: ["Options::strict"] }),
-    unit("src/config.ts", { tokens: 10, entities: ["Outer::Inner::leaf"] }),
+    unit("src/config.ts", { tokens: 10, entities: ["Options"] }),
+    unit("src/config.ts", { tokens: 10, entities: ["Outer"] }),
     unit("src/config.ts", { tokens: 10, entities: ["describe A::b > test c"] }),
     unit("src/config.ts", { tokens: 10, entities: ["helper"] }),
   ]);
-  assert.deepEqual(callerScope(chunk), { "src/config.ts": { edit: ["Options", "Outer", "describe A", "helper"] } });
+  assert.deepEqual(callerScope(chunk), { "src/config.ts": { edit: ["Options", "Outer", "describe A::b > test c", "helper"] } });
 });
 
 test("callerScope lists each name once", function () {
   const chunk = chunkOf([
-    unit("src/store.ts", { tokens: 10, entities: ["Options::a"] }),
-    unit("src/store.ts", { tokens: 10, entities: ["Options::b"] }),
+    unit("src/store.ts", { tokens: 10, entities: ["Options"] }),
+    unit("src/store.ts", { tokens: 10, entities: ["Options"] }),
     unit("src/store.ts", { tokens: 10, entities: ["load"] }),
-    unit("src/store.ts", { tokens: 10, entities: ["Options::c"] }),
+    unit("src/store.ts", { tokens: 10, entities: ["Options"] }),
   ]);
   assert.deepEqual(callerScope(chunk), { "src/store.ts": { edit: ["Options", "load"] } });
 });

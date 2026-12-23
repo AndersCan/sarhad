@@ -1,5 +1,5 @@
 // `check`'s hint to the planner: the smallest widening of a suspect's recorded scope that would claim a file's CREEP.
-import type { Change } from "../diff.ts";
+import { type Change, isMember } from "../diff.ts";
 import { scopeFindings } from "../overlap.ts";
 import { claims, parseScopes, type Scope, TOP_LEVEL } from "../scopes.ts";
 import { scopeYaml } from "../split/render.ts";
@@ -186,12 +186,12 @@ function gainsOf(rows: HintRow[], rule: Rule): Gains | undefined {
   }
   for (const row of rows) {
     if (!row.creep && row.why !== "see container") continue;
-    const addsNestedName = row.type === "added" && row.path.includes("::");
+    const addsNestedName = row.type === "added" && isMember(row);
     if (row.path === TOP_LEVEL) {
       // Import lines need no name: any right on the file claims them.
       if (row.statements?.changed !== false) addEdit(TOP_LEVEL);
     } else if (row.type === "renamed") {
-      addEdit(topOf(row.oldPath ?? row.path));
+      addEdit(row.oldTop ?? row.top);
       addEdit(row.top);
     } else if (row.type === "modified" || addsNestedName) {
       addEdit(row.top);
@@ -201,10 +201,6 @@ function gainsOf(rows: HintRow[], rule: Rule): Gains | undefined {
     }
   }
   return { edit, add };
-}
-
-function topOf(path: string): string {
-  return path.split("::")[0] ?? path;
 }
 
 function patternsOf(names: string[]): string[] {

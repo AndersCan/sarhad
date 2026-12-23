@@ -1,6 +1,6 @@
 // Entity diff of a set of file changes. Matches by qualified path, then pairs leftover
 // deletes and adds with the same shape as renames (same file) or moves (other file).
-import { extract, type Entity } from "./entities.ts";
+import { type Entity, extract, topOf } from "./entities.ts";
 import { changedRows, lineDelta } from "./lines.ts";
 
 export type FileChange = {
@@ -13,6 +13,8 @@ export type TopLevelPart = { changed: boolean; linesAdded: number; linesRemoved:
 export type Change = {
   file: string; path: string; name: string; top: string; kind: string; type: ChangeType;
   oldFile?: string; oldPath?: string;
+  /** The top-level entity `oldPath` is in, as `top` is for `path`. */
+  oldTop?: string;
   exported: boolean; headerChanged: boolean; line: number;
   /** The header differs only inside a function initializer's body (`const f = (a) => body`), so the signature is unchanged. */
   initializerBodyOnly?: boolean;
@@ -139,6 +141,19 @@ function renameSources(adds: Change[], options: RenameSourcesOptions): Map<Chang
   return sources;
 }
 
+/** Whether a change is to a member, which its container's row covers. */
+export function isMember(change: Pick<Change, "path" | "top">): boolean {
+  return change.path !== change.top;
+}
+
+/** The entities know their top-level name; the path alone does not tell it when a test title holds a `::`. */
+function setTops(change: Change): void {
+  const { before, after, oldPath } = change;
+  const entity = after ?? before;
+  if (entity) change.top = topOf(entity);
+  if (before && oldPath !== undefined) change.oldTop = topOf(before);
+}
+
 export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
   const out: Change[] = [];
   const dels: Change[] = [], adds: Change[] = [];
@@ -204,6 +219,7 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
   }
   out.push(...dels);
   for (const change of out) {
+    setTops(change);
     change.newSuppressions = newSuppressionsOf(change);
     const delta = lineDelta({ before: change.before?.text, after: change.after?.text });
     change.linesAdded = delta.added;
@@ -234,7 +250,6 @@ export async function diffChanges(fcs: FileChange[]): Promise<Change[]> {
   const wholeChanges = out.filter((c) => c.type === "added" || c.type === "deleted" || c.type === "moved");
   const whole = new Set(wholeChanges.map((c) => `${c.file}|${c.path}`));
   const ancestors = (p: string) => p.split("::").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("::"));
-  return out
-    .filter((c) => !ancestors(c.path).some((a) => whole.has(`${c.file}|${a}`)))
-    .sort((x, y) => x.file.localeCompare(y.file) || x.line - y.line);
+  const reported = out.filter((change) => !isMember(change) || !ancestors(change.path).some((path) => whole.has(`${change.file}|${path}`)));
+  return reported.sort((x, y) => x.file.localeCompare(y.file) || x.line - y.line);
 }

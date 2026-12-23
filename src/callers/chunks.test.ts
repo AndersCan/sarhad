@@ -98,9 +98,9 @@ test("callerScope keeps the names of each file in unit order", function () {
   assert.deepEqual(callerScope(chunk), { "src/x.ts": { edit: ["zeta", "alpha", "mid"] } });
 });
 
-test("callerScope cuts a name at its first '::' only", function () {
-  const chunk = chunkOf([unit("src/c.ts", { tokens: 10, entities: ["Outer::Inner::leaf", "plain", "describe A::b > test c"] })]);
-  assert.deepEqual(callerScope(chunk), { "src/c.ts": { edit: ["Outer", "plain", "describe A"] } });
+test("callerScope writes a title that holds '::' whole", function () {
+  const chunk = chunkOf([unit("src/c.ts", { tokens: 10, entities: ["Outer", "plain", "describe A::b > test c"] })]);
+  assert.deepEqual(callerScope(chunk), { "src/c.ts": { edit: ["Outer", "plain", "describe A::b > test c"] } });
 });
 
 test("packCallers keeps a file's <top-level> units in one chunk, so no two chunks name it", function () {
@@ -143,8 +143,8 @@ test("packCallers may put the <top-level> units of two files in two chunks", fun
 
 test("callerScope lists a name once per file, even across units", function () {
   const chunk = chunkOf([
-    unit("src/s.ts", { tokens: 10, entities: ["Options::a", "load"] }),
-    unit("src/s.ts", { tokens: 10, entities: ["Options::b"] }),
+    unit("src/s.ts", { tokens: 10, entities: ["Options", "load"] }),
+    unit("src/s.ts", { tokens: 10, entities: ["Options"] }),
     unit("src/s.ts", { tokens: 10, entities: ["load"] }),
   ]);
   assert.deepEqual(callerScope(chunk), { "src/s.ts": { edit: ["Options", "load"] } });

@@ -223,7 +223,7 @@ Exit codes for `check`:
 Fields:
 
 - `file`, `path`, `name`, `top`, `kind`, `type` (`added`, `modified`, `deleted`, `renamed` or `moved`), `exported`, `headerChanged`, `line`, `fileCreated`, `newSuppressions`.
-- `top`: the top-level entity the change is in. For `Options::strict` it is `Options`.
+- `top`: the top-level entity the change is in. For `Options::strict` it is `Options`. A `::` in a test's title is part of the name: for `test a::b` it is `test a::b`.
 - `headerChanged`: the entity's declaration line changed, not only its body.
 - `line`: the 1-based line where the entity starts in the new file, or in the base for a deletion.
 - `kind`: the declaration kind the language query reports.
