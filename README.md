@@ -67,7 +67,7 @@ sarhad rebase main .                                                            
 
 ## Status
 
-Prototype. [How it works](https://anderscan.github.io/sarhad/how-it-works/#limits) lists what is not done yet.
+Prototype. [How it works](https://anderscan.github.io/sarhad/how-it-works/#limits) lists what is not done yet, and the [roadmap](https://github.com/AndersCan/sarhad/blob/main/docs/ROADMAP.md) what comes next.
 
 ## Develop
 
