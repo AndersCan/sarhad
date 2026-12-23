@@ -32,13 +32,13 @@ export function fieldsOf(node: unknown, options: FieldsOptions): Field[] {
   const merged: Field[] = [];
   for (const pair of map.items) {
     const key = targetOf(pair.key, options);
-    const value = targetOf(pair.value, options);
+    const fieldValue = targetOf(pair.value, options);
     if (!isMergeKey(key)) {
-      own.push({ key, value });
+      own.push({ key, value: fieldValue });
       continue;
     }
     // A merge value is one mapping or a sequence of them (<<: [*a, *b]).
-    const sources = isSeq(value) ? value.items : [value];
+    const sources = isSeq(fieldValue) ? fieldValue.items : [fieldValue];
     for (const source of sources) merged.push(...fieldsOf(source, { ...options, within: [...within, map] }));
   }
   return [...own, ...merged];
