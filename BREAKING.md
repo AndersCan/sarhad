@@ -24,6 +24,12 @@
   (was `... needs any in <agent>'s scope`, or `top-level statements need add in ...` under an
   edit-only scope).
 
+- `split conflict` now writes `<top-level>` in one chunk's `edit` per file when `check` would count
+  the resolution as a change to top-level statements. That chunk used to get only `append`, or its
+  entity names, and its resolution was CREEP. It no longer gets `append`, so a new function that no
+  side of the conflict has is CREEP there. A file's blocks with top-level statements stay in one
+  chunk, over the budget or not, so chunks can differ.
+
 ## 0.10.0
 
 - `start --replan` now refuses when edits are pending and HEAD was amended or rebased off the

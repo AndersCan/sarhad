@@ -3,6 +3,7 @@ import { type Change, diffChanges } from "../diff.ts";
 import { type ConflictRegion, conflictRegions, type FilePatch, type Hunk, parsePatch } from "./patch.ts";
 import { type Entity, extract, supported } from "../entities.ts";
 import { baseMarkdown, type BlockBase, blockBases } from "./conflict/base.ts";
+import { conflictTopLevel } from "./conflict/top-level.ts";
 import { fileChanges, git, gitFields, ignored, type StageEntry, workingPatch, zdiff3Conflict } from "../git.ts";
 import { headerSpan } from "../implement/header.ts";
 import { matchedUnits } from "../implement/match.ts";
@@ -388,7 +389,7 @@ async function fileConflictUnits(top: string, options: FileConflictUnitsOptions)
   // Markers can hide whole definitions from that reading, even outside the blocks: once resolved, `check` sees them added.
   const hidden = tops.some((entity) => !rawNames.has(entity.path));
   const bases = basesOf(top, { file, text, entries: pairedEntries ?? entries, renamedUnpaired: options.renamedUnpaired, markerSize: sized.size, sizesToTry });
-  return regions.map((region, index) => {
+  const units = regions.map((region, index) => {
     // The context stops at the neighbouring blocks: a block one line away from the next would otherwise show its markers.
     const previousEnd = regions[index - 1]?.end ?? 0;
     const nextStart = regions[index + 1]?.start ?? lines.length + 1;
@@ -409,6 +410,10 @@ async function fileConflictUnits(top: string, options: FileConflictUnitsOptions)
     const shown = withBase(unit, bases[index]);
     return shown.tokens > options.budget && bases[index].kind === "shown" ? withBase(unit, { kind: "dropped" }) : shown;
   });
+  if (blanked === null) return units;
+  const names = units.flatMap((unit) => (unit.claims === undefined || unit.claims === "any" ? [] : unit.claims.edit));
+  const { statementLines, isEdited } = await conflictTopLevel(file, { text, regions, rule: { edit: uniqueNames(names), add: hidden } });
+  return units.map((unit) => ({ ...unit, statementLines, ...(isEdited ? { editsTopLevel: true as const } : {}) }));
 }
 
 interface ClaimedNamesOptions {

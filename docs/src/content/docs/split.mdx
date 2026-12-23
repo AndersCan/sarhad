@@ -122,6 +122,18 @@ Under each block is its base. `conflict` merges the file's three index stages ag
 
 Each `chunk-NN.yaml` lets its chunk `edit` the entities its blocks touch, named as `check` reads the file with its markers. A second copy of a definition is `format#2`. When the markers hide a definition the resolution will have, the scope adds `add: true`. A file `sarhad` does not parse is `any`. An entity spread over chunks goes to the first chunk.
 
+When resolving a file's blocks changes its [top-level statements](/sarhad/scopes/#imports-and-statements), one chunk also gets `<top-level>` in `edit`, which covers every statement in the file:
+
+```yaml
+src/app.ts: { edit: [run, "<top-level>"] }
+```
+
+- The file's blocks that hold top-level statements stay in one chunk, even over the budget, so no two chunks of a split hold the name.
+- `check` can read the markers around a one-line declaration, a signature or an import as statements too. If no block holds a statement, the file's first chunk gets the name.
+- A conflict inside a function body, or on lines inside an import's braces, does not add it.
+
+When a block cuts off a function's opening line from its closing `}`, `check` can read the functions after it as members of that one, and then flags them as CREEP once the block is resolved (`renamed from run::near`).
+
 To check the resolutions, run `split conflict` before anyone edits, copy each `chunk-NN.yaml` into `.scopes/`, then run `sarhad start`. `start` counts the files git merged cleanly as uncommitted edits outside every scope, so name them in one more scope file (`git diff --cached --name-only --diff-filter=u` lists them). Run `sarhad check` before `git add`.
 
 ### implement
@@ -280,7 +292,7 @@ Chunk names are flat, so each chunk is its own top-level agent and no parent sco
 
 ### Budget and token estimate
 
-`--max-tokens` covers the whole chunk file: its instructions, headings and code. A file that fits stays in one chunk. A larger file is split between its units. A unit larger than the budget is cut into parts, shown as `part 1/3`. `implement`, `review` and `conflict` fill each part to the budget and back up to the last entity start inside it when there is one; a part of only removed lines prints no line range. `callers` never cuts a unit: an over-budget caller, or an over-budget group of one file's `<top-level>` units, is a chunk of its own. A chunk still over the budget gets a `WARN`, and a `WARN` is printed for each entity that spreads over chunks. In `implement --out`, the chunk holding a cut entity's first part gets `edit: [name]` (plus `add: true` when it is also the file's first chunk), later parts add nothing, and a chunk with no entries writes `{}`. A `--max-tokens` too small for the instructions and code exits 2, for example `sarhad: --max-tokens 60 leaves no room for code after the chunk's instructions; use at least 152` for `implement`. The minimum depends on the mode and on the instructions the chunk carries: `review` needs 113, or 126 with the `--tiers` file above, since the budget reserves room for the largest tier note; `callers` needs 152. A chunk at the minimum can still be over budget: `callers --max-tokens 152` writes three chunks of ~160 tokens, each with a `WARN`.
+`--max-tokens` covers the whole chunk file: its instructions, headings and code. A file that fits stays in one chunk. A larger file is split between its units. A unit larger than the budget is cut into parts, shown as `part 1/3`. `implement`, `review` and `conflict` fill each part to the budget and back up to the last entity start inside it when there is one; a part of only removed lines prints no line range. `conflict` keeps a file's blocks and parts that hold top-level statements in one chunk, over the budget or not. `callers` never cuts a unit: an over-budget caller, or an over-budget group of one file's `<top-level>` units, is a chunk of its own. A chunk still over the budget gets a `WARN`, and a `WARN` is printed for each entity that spreads over chunks. In `implement --out`, the chunk holding a cut entity's first part gets `edit: [name]` (plus `add: true` when it is also the file's first chunk), later parts add nothing, and a chunk with no entries writes `{}`. A `--max-tokens` too small for the instructions and code exits 2, for example `sarhad: --max-tokens 60 leaves no room for code after the chunk's instructions; use at least 152` for `implement`. The minimum depends on the mode and on the instructions the chunk carries: `review` needs 113, or 126 with the `--tiers` file above, since the budget reserves room for the largest tier note; `callers` needs 152. A chunk at the minimum can still be over budget: `callers --max-tokens 152` writes three chunks of ~160 tokens, each with a `WARN`.
 
 Chunks fill in path order. Each file goes to the first chunk with room, and a file spread over chunks keeps its line order. A tier's note counts only against that tier's chunks.
 
