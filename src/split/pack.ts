@@ -232,14 +232,15 @@ const TIER_ORDER: (Tier | undefined)[] = ["high", "mid", "low", undefined];
  * Units in, chunks out, each at most `budget` tokens, less its tier's note, unless one row alone is larger. Chunks
  * never mix tiers, so each can go to a different reviewer. A file that fits stays in one chunk; a larger one is split
  * between units, in order. Files are placed in the order given, each into the first chunk with room, never before
- * the chunk holding the file's previous units. Units that show statements stay together (`placedTogether`).
+ * the chunk holding the file's previous units.
  */
 export function pack(units: Unit[], options: { budget: number; notes?: Partial<Record<Tier, number>> }): Chunk[] {
   const chunks: Chunk[] = [];
   for (const tier of TIER_ORDER) {
     const budget = options.budget - (tier ? options.notes?.[tier] ?? 0 : 0);
     const tierChunks: Chunk[] = [];
-    const ofTier = units.filter((unit) => unit.tier === tier).flatMap((unit) => partsOf(unit, { budget }));
+    const tierUnits = units.filter((unit) => unit.tier === tier);
+    const ofTier = tierUnits.flatMap((unit) => partsOf(unit, { budget }));
     // Where each file's last run went, so its later runs keep line order across chunks.
     const lastHome = new Map<string, number>();
     for (const item of fileItems(ofTier, { budget })) {
