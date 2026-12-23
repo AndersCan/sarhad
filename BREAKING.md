@@ -7,6 +7,14 @@
   base over those edits, so `check` no longer reported them. Claim the paths in a scope and run
   `start --replan`, or revert the commit.
 
+- `check` now exits 1 on a scope ERROR on a file added since the base, and lists it in
+  `scopeErrors`, as the docs say. It used to count only files still to be created and exit 0 once
+  the file was there. Run `sarhad scopes`, separate the two agents' scopes on that file, then run
+  `start --replan`.
+- `start` now exits 2 when edits are pending and a scope file was only renamed, as it does without
+  the rename. It used to record the new name and exit 0. Commit or discard the edits first, or run
+  `start --replan`, which records the new name.
+
 ## 0.10.0
 
 - `start --replan` now refuses when edits are pending and HEAD was amended or rebased off the
