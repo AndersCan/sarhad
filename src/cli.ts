@@ -19,6 +19,7 @@ import { sameApi } from "./api-order.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { nestFindings } from "./grant/grant.ts";
 import { agentsOf, containersOf } from "./nest/names.ts";
+import { copyProjectFiles } from "./plugins/project-files.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { tscChannel, typescript } from "./plugins/typescript.ts";
 import { config } from "./config.ts";
@@ -850,7 +851,7 @@ function linkNodeModules(checkouts: Checkouts): void {
   for (const dir of new Set([".", ...manifests.map((manifest) => dirname(manifest))])) {
     const installed = join(root, dir, "node_modules");
     const target = join(checkouts.worktree, dir, "node_modules");
-    if (existsSync(installed) && existsSync(dirname(target))) symlinkSync(installed, target);
+    if (existsSync(installed) && existsSync(dirname(target)) && !existsSync(target)) symlinkSync(installed, target);
   }
 }
 
@@ -861,8 +862,13 @@ interface CommitSnapshot {
   plugins: Plugin[];
 }
 
+function emptySnapshot(plugin: Plugin): Snapshot {
+  return { plugin: plugin.id, api: [], diags: [], ms: 0 };
+}
+
 /** The plugins' snapshots of a commit, from a checkout of it, with paths relative to its root's `prefix` folder as start writes them. */
 async function snapshotOfCommit(at: CommitSnapshot): Promise<Snapshot[]> {
+  const root = git(at.repo, ["rev-parse", "--show-toplevel"]);
   const worktree = mkdtempSync(join(tmpdir(), "swarm-base-"));
   try {
     // A post-checkout hook has nothing to do in a throwaway checkout, and a failing one would fail the run.
@@ -870,8 +876,17 @@ async function snapshotOfCommit(at: CommitSnapshot): Promise<Snapshot[]> {
     try {
       linkNodeModules({ repo: at.repo, worktree });
       // Snapshot the same folder of the commit that the base's plugins ran in, so paths line up; absent there means an empty base.
-      if (existsSync(join(worktree, at.prefix))) return await snapshotAll(join(worktree, at.prefix), at.plugins);
-      return at.plugins.map((p): Snapshot => ({ plugin: p.id, api: [], diags: [], ms: 0 }));
+      const folder = join(worktree, at.prefix);
+      if (!existsSync(folder)) return at.plugins.map((p) => emptySnapshot(p));
+      const added = at.plugins.every((p) => p.applies(folder)) ? [] : copyProjectFiles(join(root, at.prefix), { to: folder });
+      const applying = at.plugins.filter((p) => p.applies(folder));
+      const taken = await snapshotAll(folder, applying);
+      return at.plugins.map((p) => {
+        const snapshot = taken.find((one) => one.plugin === p.id);
+        if (snapshot === undefined) return emptySnapshot(p);
+        // An error inside an added project file is new: the commit never held that file.
+        return { ...snapshot, diags: snapshot.diags.filter((diag) => !added.includes(diag.file)) };
+      });
     } finally { git(at.repo, ["worktree", "remove", "--force", worktree]); }
   } finally { rmSync(worktree, { recursive: true, force: true }); }
 }
