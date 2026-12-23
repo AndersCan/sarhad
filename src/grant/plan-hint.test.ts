@@ -126,3 +126,11 @@ test("a new test file's hint is the bare any form, not a name list", () => {
     [["src/new.test.ts", "add", "src/new.test.ts: any"]],
   );
 });
+
+test("a new file with .spec. in the middle of its name is no test file, so its hint names the new export", () => {
+  const hints = hintsFor({
+    rows: [{ ...creepRow("src/config.spec.helpers.ts", { path: "one", suspect: "fill-cart" }), type: "added", fileCreated: true }],
+    files: { "fill-cart.yaml": '"src/*.ts": { edit: [helper] }' },
+  });
+  assert.deepEqual(hints.map((hint) => hint.entry), ['src/config.spec.helpers.ts: { edit: [], add: ["one*"] }']);
+});

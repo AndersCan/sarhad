@@ -37,10 +37,14 @@ export function readScopeFiles(repo: string): Record<string, string> {
   const dir = join(repo, ".scopes");
   const files: Record<string, string> = {};
   if (!existsSync(dir)) return files;
-  for (const fileName of readdirSync(dir).sort()) {
-    if (/\.ya?ml$/.test(fileName)) files[fileName] = readFileSync(join(dir, fileName), "utf8");
-  }
+  for (const fileName of scopeFileNames(dir)) files[fileName] = readFileSync(join(dir, fileName), "utf8");
   return files;
+}
+
+/** The `*.yaml` and `*.yml` names in a `.scopes/` folder, sorted. */
+export function scopeFileNames(dir: string): string[] {
+  const names = readdirSync(dir).filter((fileName) => /\.ya?ml$/.test(fileName));
+  return names.sort();
 }
 
 export type ParsedScopes = { ok: true; scopes: Scope[] } | { ok: false; message: string };
@@ -71,7 +75,7 @@ function isEmptyDocument(document: Document): boolean {
 }
 
 /** The refusal for two scope files naming one agent (alpha.yaml beside alpha.yml: which one wins would depend on the name), or undefined. */
-export function duplicateScopeMessage(fileNames: string[]): string | undefined {
+function duplicateScopeMessage(fileNames: string[]): string | undefined {
   const fileOf = new Map<string, string>();
   for (const fileName of fileNames) {
     const agent = fileName.replace(/\.ya?ml$/, "");

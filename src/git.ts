@@ -208,6 +208,22 @@ export function branchOnlyPaths(repo: string, options: BranchOnlyPathsOptions): 
   return [...new Set(out.split("\0").filter((path) => path !== ""))];
 }
 
+/** `git grep` in this repo alone: under submodule.recurse=true it refuses --untracked. */
+export const GREP_ALONE = ["-c", "submodule.recurse=false", "grep"];
+
+interface FilesMentioningOptions {
+  name: string;
+}
+
+/** The files that hold `name` as a whole word, tracked or untracked, relative to `top`; none when git finds no match or fails. */
+export function filesMentioning(top: string, options: FilesMentioningOptions): string[] {
+  try {
+    return gitFields(top, { args: [...GREP_ALONE, "--no-color", "-z", "-l", "-w", "--untracked", "-F", "-e", options.name], input: "" }).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 /** git exits 1 when `older` is not an ancestor of `newer`; any failure reads as no. */
 export function isAncestor(repo: string, options: IsAncestorOptions): boolean {
   try {

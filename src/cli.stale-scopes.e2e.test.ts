@@ -1,7 +1,7 @@
 // `check` warns when a root `.scopes/` file differs from the text recorded at `start`, since check still uses the recorded scopes.
 import { after, test } from "node:test";
 import { dirname, join } from "node:path";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -176,4 +176,45 @@ test("sarhad#417: a duplicate on check does not hide another agent's changed-sin
   const checked = checkText(dir);
   assert.match(checked.stdout, /^WARN \.scopes\/a\.yaml and \.scopes\/a\.yml both name agent a; keep one file per agent$/m);
   assert.match(checked.stdout, /^WARN \.scopes\/b\.yaml changed since start/m);
+});
+
+test("while two files name one agent, another agent's WARN names fixing them before the replan, which then works", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n", ".scopes/b.yaml": "src/b.ts: any\n" });
+  write(dir, { ".scopes/a.yml": "src/a.ts: any\n" });
+  rmSync(join(dir, ".scopes/b.yaml"));
+  assert.match(checkText(dir).stdout, /^WARN \.scopes\/b\.yaml changed since start; .*: fix the scope files above, then run 'sarhad start --replan /m);
+  rmSync(join(dir, ".scopes/a.yml"));
+  assert.equal(cli(["start", "--replan", dir]).status, 0);
+});
+
+test("while two files name one agent, no plan hint names a replan", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n", ".scopes/b.yaml": "src/b.ts: {edit: [c]}\n" });
+  write(dir, { ".scopes/a.yml": "src/a.ts: any\n", "src/b.ts": "export const b = 2;\n" });
+  const { stdout } = checkText(dir);
+  assert.match(stdout, /CREEP/);
+  assert.doesNotMatch(stdout, /plan hint/);
+});
+
+test("the last scope file deleted after start is named in a WARN on check", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n" });
+  rmSync(join(dir, ".scopes/a.yaml"));
+  assert.match(checkText(dir).stdout, /^WARN \.scopes\/a\.yaml changed since start; .*: write the new plan's scope files, then run 'sarhad start --replan /m);
+});
+
+test("a deleted scope file is named on check although another one cannot be read", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n", ".scopes/b.yaml": "src/b.ts: any\n" });
+  rmSync(join(dir, ".scopes/a.yaml"));
+  rmSync(join(dir, ".scopes/b.yaml"));
+  symlinkSync("missing.yaml", join(dir, ".scopes/b.yaml"));
+  const { stdout } = checkText(dir);
+  assert.match(stdout, /^WARN \.scopes\/b\.yaml cannot be read; fix or delete it$/m);
+  assert.match(stdout, /^WARN \.scopes\/a\.yaml changed since start/m);
+  assert.doesNotMatch(stdout, /\.scopes\/b\.yaml changed since start/);
+});
+
+test("a scope file that no longer parses is named with its error before the replan hint", () => {
+  const dir = started({ ".scopes/a.yaml": "src/a.ts: any\n" });
+  write(dir, { ".scopes/a.yaml": "src/a.ts: [\n" });
+  const { stdout } = checkText(dir);
+  assert.match(stdout, /^WARN \.scopes\/a\.yaml: Flow sequence .*\nWARN \.scopes\/a\.yaml changed since start; .*: fix the scope files above, then run 'sarhad start --replan /m);
 });
