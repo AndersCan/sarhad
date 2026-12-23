@@ -26,6 +26,8 @@ export type Entity = {
   /** For `<top-level>`, its import lines and its other statements, each with its own text and token hash. */
   parts?: { imports: EntityPart; statements: EntityPart };
   tokens: string;     // hash of leaf tokens without ordinary comments: equal means cosmetic-only edit
+  /** How many leaf tokens `tokens` hashes; absent for a whole file. */
+  size?: number;
   suppressions: string[]; // suppression comments inside it (`// @ts-ignore`), trimmed
   shape: string;      // hash of tokens with this entity's own name blanked: finds renames/moves
   header: string;     // text before the body, whitespace-collapsed: a syntactic signature
@@ -209,6 +211,7 @@ export async function extract(file: string, text: string): Promise<Entity[] | nu
       text: d.outer.text,
       startLine: d.outer.startPosition.row + 1, endLine: d.outer.endPosition.row + 1,
       tokens: hashOf(toks),
+      size: toks.length,
       suppressions: suppressionsOf(toks),
       shape: hashOf(toks.map((token) => (token.node.startIndex === d.name.startIndex ? { node: token.node, key: "<name>" } : token))),
       header: (body ? text.slice(d.outer.startIndex, body.startIndex) : d.outer.text).replace(/\s+/g, " ").trim(),
