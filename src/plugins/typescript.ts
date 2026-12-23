@@ -142,6 +142,7 @@ export function declares(options: DeclaresOptions): boolean {
   const result = spawnSync(config.tscPath, ["-p", options.dir, "--showConfig"], { cwd: options.dir, encoding: "utf8", timeout: config.tscTimeoutMs });
   // A config read that timed out or never started is not a result: guessing would keep or drop errors on no evidence.
   if (result.error) throw result.error;
+  if (result.signal !== null) throw new Error(`tsc --showConfig was killed by ${result.signal}`);
   return emitsDeclarations(result.stdout ?? "");
 }
 

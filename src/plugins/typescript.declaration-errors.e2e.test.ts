@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
+import { config } from "../config.ts";
+import { declares } from "./typescript.ts";
 
 /**
  * The issue's example, run through the CLI in two project kinds: a noEmit project (no declarations) gets no TS4xxx
@@ -49,6 +51,20 @@ test("a noEmit project gets no TS4xxx error from check and exits 0", () => {
   assert.doesNotMatch(checked.stdout + checked.stderr, /TS4\d{3}/);
   assert.match(checked.stdout, /tsc: \+0 errors/);
   assert.equal(checked.status, 0, checked.stdout);
+});
+
+test("a config read killed by a signal throws instead of keeping every error", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sarhad-showconfig-killed-"));
+  dirs.push(dir);
+  const fake = join(dir, "tsc-killed");
+  writeFileSync(fake, "#!/bin/sh\nkill -9 $$\n", { mode: 0o755 });
+  const saved = config.tscPath;
+  config.tscPath = fake;
+  try {
+    assert.throws(() => declares({ dir }), /SIGKILL/);
+  } finally {
+    config.tscPath = saved;
+  }
 });
 
 test("a project with declaration: true still gets its TS4058 from check", () => {
