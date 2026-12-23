@@ -89,12 +89,17 @@ export function contextOf(selected: Entity, options: FileOptions): Context[] {
   return found;
 }
 
-/** The `/** ... *\/` block directly above `selected`, or "" when it has none. Only a doc comment counts, not a line comment. */
+// A doc comment: from a `/**` that starts its line to the end of that comment.
+const DOC_COMMENT = /^[ \t]*\/\*\*(?!\/)[\s\S]*?\*\//gm;
+
+/** The doc comments in the comment block directly above `selected`, or "" when it has none. Line comments and plain blocks between them are left out. */
 function docCommentOf(selected: Entity, options: FileOptions): string {
   const top = commentStart(options.lines, { line: selected.startLine, floor: floorOf(selected.startLine, options) });
-  if (top === selected.startLine) return "";
-  const lines = options.lines.slice(top - 1, selected.startLine - 1);
-  return lines[0]?.trim().startsWith("/**") ? lines.join("\n") : "";
+  const comments = options.lines.slice(top - 1, selected.startLine - 1);
+  const text = comments.join("\n");
+  const docs: string[] = [];
+  for (const [doc] of text.matchAll(DOC_COMMENT)) docs.push(doc);
+  return docs.join("\n");
 }
 
 /** The first identifier of each `{@link X}` in `text`. */

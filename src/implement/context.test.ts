@@ -84,3 +84,35 @@ test("contextText: a single kept entry gives its heading and its rows with no bl
   const expected = ["## Context in cart.ts: Item", "", fence, body, fence].join("\n");
   assert.equal(contextText(unit, { shown: new Set() }), expected);
 });
+
+interface LinkedTotalOptions {
+  comment: string[];
+}
+
+/** The names `total` gets as context when `options.comment` sits directly above it and only a comment can name `Tax`. */
+async function namesFor(options: LinkedTotalOptions): Promise<string[]> {
+  const text = ["export interface Tax {", "  rate: number;", "}", "", ...options.comment, "export function total(): number {", "  return 0;", "}", ""];
+  const file = await fileOf(text.join("\n"));
+  return contextOf(topLevel(file.entities, { path: "total" }), file).map((entry) => entry.name);
+}
+
+test("contextOf: a {@link} in a doc comment below a line comment names its declaration (#470)", async () => {
+  assert.deepEqual(await namesFor({ comment: ["// keep in sync with the server", "/** Totals; see {@link Tax}. */"] }), ["Tax"]);
+  assert.deepEqual(await namesFor({ comment: ["// keep in sync", "/**", " * Totals.", " * See {@link Tax}.", " */"] }), ["Tax"]);
+});
+
+test("contextOf: a {@link} in a line comment names nothing, with or without a doc comment below it", async () => {
+  assert.deepEqual(await namesFor({ comment: ["// see {@link Tax}"] }), []);
+  assert.deepEqual(await namesFor({ comment: ["// see {@link Tax}", "/** Totals the cart. */"] }), []);
+});
+
+test("contextOf: a {@link} in a line comment or a plain block names nothing beside a doc comment that has none", async () => {
+  assert.deepEqual(await namesFor({ comment: ["/** Totals the cart. */", "// see {@link Tax}"] }), []);
+  assert.deepEqual(await namesFor({ comment: ["/** One. */", "// see {@link Tax}", "/** Two. */"] }), []);
+  assert.deepEqual(await namesFor({ comment: ["/** Totals the cart. */", "/* see {@link Tax} */"] }), []);
+  assert.deepEqual(await namesFor({ comment: ["/**/", "// see {@link Tax}"] }), []);
+});
+
+test("contextOf: a {@link} in a doc comment above a line comment names its declaration", async () => {
+  assert.deepEqual(await namesFor({ comment: ["/** Totals; see {@link Tax}. */", "// keep in sync"] }), ["Tax"]);
+});
