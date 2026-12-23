@@ -64,7 +64,7 @@ test("check exits 1 and lists the scope ERROR on a file added since the base, un
 });
 
 test("check exits 1 on the scope ERROR at a file's new name", () => {
-  const root = started({ alpha: "src/*.ts: any\n", beta: "src/new.ts: { edit: [foo] }\n" });
+  const root = started({ alpha: "src/*.ts: any\n", beta: "src/n*.ts: { edit: [foo] }\n" });
   renameSync(join(root, "src/a.ts"), join(root, "src/new.ts"));
   const checked = run(["check", root]);
   assert.equal(checked.status, 1, checked.stdout);
