@@ -18,7 +18,7 @@ When many coding agents share one git tree, sarhad says, without an LLM, who may
 ## Next
 
 3. **Sarhad shows what a package gained or lost for its users, and marks guesses as guesses (M).** Today it looks at exports file by file, not at what a package's entry points offer, and nothing marks a warning that comes from a text search only.
-   *Done when:* on [honojs/hono#4599 at `35e58ff`](https://github.com/honojs/hono/pull/4599/commits/35e58ffe0289fe0881c26231ac02f6893593dadf), `check` reports that `hono/ssg` lost `defaultPlugin`, and every hit found only by text search says so, in text and `--json`.
+   *Done when:* on [honojs/hono#4599](https://github.com/honojs/hono/pull/4599), comparing [its base `ef2a4b8` with `35e58ff`](https://github.com/honojs/hono/compare/ef2a4b8d77711c9308a6ddca9e35d4ff321f97fe...35e58ffe0289fe0881c26231ac02f6893593dadf), `check` reports that `hono/ssg` lost `defaultPlugin` (the pull request's next commit restored it), and every hit found only by text search says so, in text and `--json`.
 4. **The installed version does what the docs say (S).** The docs site follows `main`, while npm still has 0.10.0, without the fixes made since. The release changes some exit codes, which can break scripts: see [BREAKING.md](../BREAKING.md).
    *Done when:* a release holding items 1 to 3 is on npm, and "Getting started" works as written with it.
 5. **Sarhad is marked done and maintained (S).**
