@@ -838,7 +838,8 @@ interface CommitSnapshot {
 async function snapshotOfCommit(at: CommitSnapshot): Promise<Snapshot[]> {
   const worktree = mkdtempSync(join(tmpdir(), "swarm-base-"));
   try {
-    git(at.repo, ["worktree", "add", "--detach", "-q", worktree, at.commit]);
+    // A post-checkout hook has nothing to do in a throwaway checkout, and a failing one would fail the run.
+    git(at.repo, ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "-q", worktree, at.commit]);
     try {
       linkNodeModules({ repo: at.repo, worktree });
       // Snapshot the same folder of the commit that the base's plugins ran in, so paths line up; absent there means an empty base.
@@ -908,15 +909,15 @@ async function rebase(cmd: Rebase): Promise<number> {
   }
   // Onto is HEAD: the commits moving the base are the agent's own, so refuse any that no scope claims rather than absorb it.
   const recordedFiles: { files: Record<string, string> } = JSON.parse(readFileSync(recordedScopes, "utf8"));
-  if (onto === git(repo, ["rev-parse", "HEAD"]) && Object.keys(recordedFiles.files).length > 0) {
+  if (onto === git(repo, ["rev-parse", "HEAD"])) {
     const parsedScopes = parseScopes(recordedFiles.files);
     if (!parsedScopes.ok) {
       console.error(`sarhad: ${parsedScopes.message}; the scopes recorded for base ${baseShort} do not parse, so rebase cannot tell CREEP from the commits it brings in`);
       return 2;
     }
-    // A container claims nothing, as in check: its leaves do.
+    // A container claims nothing, as in check: its leaves do. Nor does a scope that grants nothing.
     const containers = containersOf(agentsOf(recordedFiles.files));
-    const claiming = parsedScopes.scopes.filter((scope) => !containers.has(scope.agent));
+    const claiming = parsedScopes.scopes.filter((scope) => !containers.has(scope.agent) && grantsSomething(scope));
     const head = git(repo, ["rev-parse", "--symbolic-full-name", "HEAD"]);
     const unclaimed = branchOnlyPaths(repo, { base, onto, head, ontoName: cmd.onto }).filter((path) => !claiming.some((scope) => scope.re.test(path)));
     if (unclaimed.length > 0) {

@@ -139,13 +139,15 @@ export interface BranchOnlyPathsOptions {
 
 /**
  * Repo-root paths of commits in base..onto that the upstream of onto does not hold; with no upstream, none are held.
- * Never the current branch or its own upstream. A rename lists old and new paths.
+ * Never the current branch or its own upstream. A rename lists old and new paths, a merge the files it changed by hand:
+ * those that differ from every parent.
  */
 export function branchOnlyPaths(repo: string, options: BranchOnlyPathsOptions): string[] {
   const own = attempt(git, { repo, args: ["rev-parse", "--symbolic-full-name", "@{u}"] })?.trim();
   const held = attempt(git, { repo, args: ["rev-parse", "--symbolic-full-name", `${options.ontoName}@{u}`] })?.trim() ?? "";
   const others = [held].filter((ref) => ref !== "" && ref !== options.head && ref !== own);
-  const out = git(repo, ["log", "--format=", "--name-only", "-z", "--no-renames", `${options.base}..${options.onto}`, "--not", ...others]);
+  // log.showSignature prints among the paths, and diff.relative would keep to the folder `repo` names.
+  const out = git(repo, ["log", "--no-show-signature", "--format=", "--name-only", "-z", "--no-renames", "--no-relative", "-c", `${options.base}..${options.onto}`, "--not", ...others]);
   return [...new Set(out.split("\0").filter((path) => path !== ""))];
 }
 

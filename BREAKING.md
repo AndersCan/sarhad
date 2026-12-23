@@ -6,6 +6,10 @@
   recorded base. It used to replan over them with no check, so the edits were recorded in the
   new base unchecked. The refusal exits 2 and changes nothing. Commit or stash the edits, then
   run `start --replan` again. A fast-forward still needs `--keep-base --replan`.
+- `rebase HEAD` now also refuses when no scope is recorded, when only a scope that grants nothing
+  (`{}`) matches a path, and when a merge commit holds an edit made by hand. It used to move the
+  base over those edits, so `check` no longer reported them. Claim the paths in a scope and run
+  `start --replan`, or revert the commit.
 
 ## 0.9.0
 
