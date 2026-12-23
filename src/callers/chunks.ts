@@ -7,15 +7,15 @@ interface PackCallersOptions {
 }
 
 /** Units packed together, with their places in the order given. */
-interface Item {
+interface UnitGroup {
   tokens: number;
   placed: { unit: Unit; index: number }[];
 }
 
-/** One item per unit, but one for all of a file's `<top-level>` units: a scope names them as one, so two chunks would collide there. */
-function itemsOf(units: Unit[]): Item[] {
-  const items: Item[] = [];
-  const topLevels = new Map<string, Item>();
+/** One group per unit, but one for all of a file's `<top-level>` units: a scope names them as one, so two chunks would collide there. */
+function unitGroups(units: Unit[]): UnitGroup[] {
+  const groups: UnitGroup[] = [];
+  const topLevels = new Map<string, UnitGroup>();
   for (const [index, unit] of units.entries()) {
     const isTopLevel = unit.entities.includes(TOP_LEVEL);
     const shared = isTopLevel ? topLevels.get(unit.file) : undefined;
@@ -24,27 +24,27 @@ function itemsOf(units: Unit[]): Item[] {
       shared.tokens += unit.tokens;
       continue;
     }
-    const item: Item = { tokens: unit.tokens, placed: [{ unit, index }] };
-    items.push(item);
-    if (isTopLevel) topLevels.set(unit.file, item);
+    const group: UnitGroup = { tokens: unit.tokens, placed: [{ unit, index }] };
+    groups.push(group);
+    if (isTopLevel) topLevels.set(unit.file, group);
   }
-  return items;
+  return groups;
 }
 
 /**
  * Packs units into chunks in order, keeping units whole and a file's `<top-level>` units together, where its first one
- * is. An item joins the last chunk while the total stays within `budget`; one over the budget gets a chunk of its own.
+ * is. A group joins the last chunk while the total stays within `budget`; one over the budget gets a chunk of its own.
  * Chunks are numbered from 1 and carry no tier; the units in a chunk keep the order given.
  */
 export function packCallers(units: Unit[], options: PackCallersOptions): Chunk[] {
-  const packed: Item[] = [];
-  for (const item of itemsOf(units)) {
+  const packed: UnitGroup[] = [];
+  for (const group of unitGroups(units)) {
     const last = packed.at(-1);
-    if (last && last.tokens + item.tokens <= options.budget) {
-      last.placed.push(...item.placed);
-      last.tokens += item.tokens;
+    if (last && last.tokens + group.tokens <= options.budget) {
+      last.placed.push(...group.placed);
+      last.tokens += group.tokens;
     } else {
-      packed.push(item);
+      packed.push(group);
     }
   }
   const chunks: Chunk[] = [];

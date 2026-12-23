@@ -4,7 +4,7 @@
 // sarhad scopes [repo] [--json] check scopes against each other; exit 1 on an ERROR
 // sarhad split <mode> [repo] --max-tokens <n>  cut a review, conflicts or an implementation into chunks
 // sarhad --help | --version
-import { claims, grantsSomething, inAnyScope, parseScopes, readScopeFiles, scopeFileNames, sharesTopLevel, TOP_LEVEL, type Scope } from "./scopes.ts";
+import { claims, grantsSomething, inAnyScope, parseScopes, readScopeFiles, type Scope, scopeFileNames, sharesTopLevel, TOP_LEVEL } from "./scopes.ts";
 import { type Command, helpText, parseArgs } from "./args.ts";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";

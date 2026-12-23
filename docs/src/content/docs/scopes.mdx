@@ -59,7 +59,7 @@ Imports and other top-level statements are one `<top-level>` entity per file. Im
 src/main.ts: { edit: [run, "<top-level>"] }   # run, and every top-level statement in the file
 ```
 
-`<top-level>` in `edit` covers all of a file's statements as one unit, so only one agent per file can hold it: two agents that name it are an `ERROR` (`alpha and beta both edit <top-level>`), as is one that names it beside another's `any`. Agents that hold `add` or `append` on the file may still add statements. It belongs in `edit`; an `add` list cannot grant statements. No declaration has this name: a test case with that title is `test <top-level>`.
+`<top-level>` in `edit` covers all of a file's statements as one unit, so only one agent per file can hold it: two agents that name it are an `ERROR` (`alpha and beta both edit <top-level>`), as is one that names it beside another's `any`. Agents that hold `add` or `append` on the file may still add statements. It belongs in `edit`: `add: ["<top-level>"]` still allows no change to an existing statement. No declaration has this name: a test case with that title is `test <top-level>`.
 
 A statement moved to another file needs `any` or `<top-level>` on the old file and the right to add statements on the new one, both held by the same agent.
 

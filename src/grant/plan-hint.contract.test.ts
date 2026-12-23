@@ -134,7 +134,7 @@ test("a deleted CREEP row gives no hint", () => {
 
 // Rule 1: top-level statements are named in the edit list, whatever the row's type, never as an add pattern.
 for (const type of ["added", "modified"] as const) {
-  test(`${type === "added" ? "an added" : "a modified"} CREEP row at <top-level> gains the edit name <top-level>`, () => {
+  test(`a CREEP row at <top-level>, ${type}, gains the edit name <top-level>`, () => {
     const hints = hintsFor([row({ path: "<top-level>", type, creep: true, suspect: "fill-cart" })], cartFill);
     assert.deepEqual(hints, [
       { file: "src/cart.ts", agent: "fill-cart", scopeFile: "fill-cart.yaml", action: "set", edit: ["<top-level>"], add: [], entry: 'src/cart.ts: { edit: [total, "<top-level>"] }' },

@@ -79,11 +79,13 @@ test("two agents that name <top-level> on one file are an ERROR, as is any besid
 
 test("sharesTopLevel: two holders collide when one names it; import-line claims and any scopes alone do not", async () => {
   const top = await topOf(BASE + 'console.log("new");\n');
-  function shares(beta: string, alpha = NAMED): boolean {
-    const scopes = scopesOf({ "alpha.yaml": alpha, "beta.yaml": beta });
+  function shares(files: Record<string, string>): boolean {
+    const scopes = scopesOf(files);
     return sharesTopLevel(top, { agents: claims(top, scopes).agents, scopes });
   }
-  assert.deepEqual([shares(NAMED), shares("src/cart.ts: any\n"), shares("src/cart.ts: { edit: [total] }\n"), shares("src/cart.ts: append\n"), shares("src/cart.ts: any\n", "src/cart.ts: any\n")], [true, true, false, false, false]);
+  const betas = [NAMED, "src/cart.ts: any\n", "src/cart.ts: { edit: [total] }\n", "src/cart.ts: append\n"];
+  assert.deepEqual(betas.map((beta) => shares({ "alpha.yaml": NAMED, "beta.yaml": beta })), [true, true, false, false]);
+  assert.equal(shares({ "alpha.yaml": "src/cart.ts: any\n", "beta.yaml": "src/cart.ts: any\n" }), false);
 });
 
 test("a child may name <top-level> only when its parent names it or holds any", () => {
@@ -99,9 +101,8 @@ test("no declaration is an entity named <top-level>", async () => {
     "src/a.test.ts": 'import { test } from "node:test";\ntest("<top-level>", () => {});\n',
     "src/a.zig": 'pub fn @"<top-level>"() void {}\n',
   };
-  for (const [file, text] of Object.entries(sources)) {
-    const entities = (await extract(file, text)) ?? [];
-    const named = entities.filter((entity) => entity.path === "<top-level>" && entity.kind !== "module");
-    assert.deepEqual(named, [], file);
-  }
+  const extracted = await Promise.all(Object.entries(sources).map(([file, text]) => extract(file, text)));
+  const declared = extracted.map((entities) => (entities ?? []).filter((entity) => entity.kind !== "module"));
+  assert.ok(declared.every((entities) => entities.length > 0));
+  assert.ok(declared.every((entities) => entities.every((entity) => entity.path !== "<top-level>")));
 });
