@@ -105,3 +105,14 @@ test("contextOf: a {@link} in a line comment names nothing, with or without a do
   assert.deepEqual(await namesFor({ comment: ["// see {@link Tax}"] }), []);
   assert.deepEqual(await namesFor({ comment: ["// see {@link Tax}", "/** Totals the cart. */"] }), []);
 });
+
+test("contextOf: a {@link} in a line comment or a plain block names nothing beside a doc comment that has none", async () => {
+  assert.deepEqual(await namesFor({ comment: ["/** Totals the cart. */", "// see {@link Tax}"] }), []);
+  assert.deepEqual(await namesFor({ comment: ["/** One. */", "// see {@link Tax}", "/** Two. */"] }), []);
+  assert.deepEqual(await namesFor({ comment: ["/** Totals the cart. */", "/* see {@link Tax} */"] }), []);
+  assert.deepEqual(await namesFor({ comment: ["/**/", "// see {@link Tax}"] }), []);
+});
+
+test("contextOf: a {@link} in a doc comment above a line comment names its declaration", async () => {
+  assert.deepEqual(await namesFor({ comment: ["/** Totals; see {@link Tax}. */", "// keep in sync"] }), ["Tax"]);
+});
