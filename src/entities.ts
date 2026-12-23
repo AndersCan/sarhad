@@ -8,6 +8,8 @@ type EntityPart = {
   tokens: string;
   /** Statements part only: one hash per top-level statement, in file order. */
   units?: string[];
+  /** The 1-based lines its code sits on; absent when it has none. */
+  lines?: number[];
 };
 
 export type Entity = {
@@ -121,7 +123,7 @@ function partOf(tokens: Token[], options: PartOfOptions): EntityPart {
   const rows = [...codeRows].sort((a, b) => a - b);
   const rowTexts: string[] = [];
   for (const row of rows) rowTexts.push(textLines[row]);
-  return { text: rowTexts.join("\n"), tokens: hashOf(tokens) };
+  return { text: rowTexts.join("\n"), tokens: hashOf(tokens), lines: rows.map((row) => row + 1) };
 }
 
 interface StatementUnitsOptions {

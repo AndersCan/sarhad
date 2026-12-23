@@ -1,6 +1,7 @@
 // What each conflict chunk's agent may change, as a .scopes file says it.
-import type { Chunk, Unit } from "../pack.ts";
+import { type Chunk, showsStatements, type Unit } from "../pack.ts";
 import type { ScopeRule } from "../../implement/scope.ts";
+import { TOP_LEVEL } from "../../scopes.ts";
 
 export interface ConflictScopeOptions {
   /** Every chunk of the split, the given one included, in id order. */
@@ -18,8 +19,8 @@ interface AnyHolderOptions {
 
 /**
  * One conflict chunk's scope from its units' claims. A file claimed `any` is `any` only in the lowest-id chunk claiming
- * it so; names an earlier chunk claims are withheld; a file left with nothing gets `append` (`start` refuses an empty
- * rule). A name holding `*` or `?` is left out: as a key it would be a glob claiming other files.
+ * it so; names an earlier chunk claims are withheld; one chunk per file names `<top-level>`, when resolving its blocks
+ * changes the file's statements; a file left with nothing gets `append` (`start` refuses an empty rule). A name holding `*` or `?` is left out: as a key it would be a glob claiming other files.
  */
 export function conflictScope(chunk: Chunk, options: ConflictScopeOptions): Record<string, ScopeRule> {
   const scope: Record<string, ScopeRule> = {};
@@ -91,6 +92,17 @@ function chunkIdsHolding(chunks: Chunk[], options: ChunkIdsHoldingOptions): numb
   return [...ids].sort((first, second) => first - second);
 }
 
+/**
+ * The one chunk that names the file's `<top-level>`: the one showing its conflicting statements, else, when only the
+ * markers read as statements, the first with a block of the file. Undefined when no resolution changes a statement.
+ */
+function topLevelHolderId(options: FileOptions): number | undefined {
+  const holding = options.chunks.map((chunk) => ({ id: chunk.id, units: chunk.units.filter((unit) => unit.file === options.file) }));
+  const shows = holding.find(({ units }) => units.some(showsStatements));
+  const holder = shows ?? holding.find(({ units }) => units.some((unit) => unit.editsTopLevel));
+  return holder?.id;
+}
+
 function editScopeOf(chunk: Chunk, options: FileOptions): ScopeRule {
   const withheld = new Set<string>();
   for (const other of options.chunks) {
@@ -113,6 +125,7 @@ function editScopeOf(chunk: Chunk, options: FileOptions): ScopeRule {
       if (!withheld.has(name)) names.add(name);
     }
   }
+  if (topLevelHolderId(options) === chunk.id) names.add(TOP_LEVEL);
   if (names.size === 0 && !add) return "append";
   const rule: { edit: string[]; add?: true } = { edit: [...names] };
   if (add) rule.add = true;

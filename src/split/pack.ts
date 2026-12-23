@@ -38,6 +38,10 @@ export interface Unit {
   context?: Context[];
   /** conflict: the names `check` will see resolving the block change, and whether it will see new ones; `any` for a whole-file decision. */
   claims?: { edit: string[]; add: boolean } | "any";
+  /** conflict: the block's lines that hold top-level statement code. A file's units and parts that show one stay in one chunk. */
+  statementLines?: Set<number>;
+  /** conflict: `check` will count resolving the file's blocks as a change to its top-level statements. */
+  editsTopLevel?: true;
   /** conflict: the block's base as the chunk shows it; its markdown is counted in `tokens`. */
   base?: BlockBase;
 }
@@ -139,6 +143,12 @@ function namesAt(unit: Unit, options: { places: number[] }): Map<number, string[
   return names;
 }
 
+/** Whether a conflict unit, or a part of one, shows top-level statement code of its block. */
+export function showsStatements(unit: Unit): boolean {
+  const { statementLines } = unit;
+  return statementLines !== undefined && unit.rows.some((row) => row.line !== undefined && statementLines.has(row.line));
+}
+
 /**
  * Cuts a unit over the budget into consecutive parts by rows; a single row (with the hunk header before it), or a
  * unit with no rows, over the budget stays one part. A part names, and costs, only the entities its rows sit in and
@@ -222,14 +232,15 @@ const TIER_ORDER: (Tier | undefined)[] = ["high", "mid", "low", undefined];
  * Units in, chunks out, each at most `budget` tokens, less its tier's note, unless one row alone is larger. Chunks
  * never mix tiers, so each can go to a different reviewer. A file that fits stays in one chunk; a larger one is split
  * between units, in order. Files are placed in the order given, each into the first chunk with room, never before
- * the chunk holding the file's previous units.
+ * the chunk holding the file's previous units. A file's units that show conflicting top-level statements are placed
+ * as one, over the budget or not: a scope names a file's statements as one.
  */
 export function pack(units: Unit[], options: { budget: number; notes?: Partial<Record<Tier, number>> }): Chunk[] {
   const chunks: Chunk[] = [];
   for (const tier of TIER_ORDER) {
     const budget = options.budget - (tier ? options.notes?.[tier] ?? 0 : 0);
     const tierChunks: Chunk[] = [];
-    const ofTier = units.filter((unit) => unit.tier === tier).flatMap((unit) => cutUnit(unit, { budget }));
+    const ofTier = units.filter((unit) => unit.tier === tier).flatMap((unit) => partsOf(unit, { budget }));
     // Where each file's last run went, so its later runs keep line order across chunks.
     const lastHome = new Map<string, number>();
     for (const item of fileItems(ofTier, { budget })) {
@@ -243,9 +254,35 @@ export function pack(units: Unit[], options: { budget: number; notes?: Partial<R
       } else tierChunks.push({ id: 0, ...(tier ? { tier } : {}), tokens, units: [...item] });
       lastHome.set(file, home >= 0 ? home : tierChunks.length - 1);
     }
+    // Units placed together may have jumped ahead of others of their file: a chunk still reads top to bottom.
+    const order = new Map(ofTier.map((unit, index) => [unit, index]));
+    for (const chunk of tierChunks) {
+      if (chunk.units.some(showsStatements)) chunk.units.sort((left, right) => (order.get(left) ?? 0) - (order.get(right) ?? 0));
+    }
     chunks.push(...tierChunks);
   }
   return chunks.map((chunk, index) => ({ ...chunk, id: index + 1 }));
+}
+
+interface PartsOfOptions {
+  budget: number;
+}
+
+/** The unit cut to the budget, or whole when every part would show conflicting statements and so land in one chunk. */
+function partsOf(unit: Unit, options: PartsOfOptions): Unit[] {
+  const parts = cutUnit(unit, options);
+  return parts.every(showsStatements) ? [unit] : parts;
+}
+
+/** The file's units in order, those that show conflicting statements together at the first one's place. */
+function placedTogether(fileUnits: Unit[]): Unit[][] {
+  const together = fileUnits.filter(showsStatements);
+  const groups: Unit[][] = [];
+  for (const unit of fileUnits) {
+    if (unit === together[0]) groups.push(together);
+    else if (!showsStatements(unit)) groups.push([unit]);
+  }
+  return groups;
 }
 
 function sumTokens(units: Unit[]): number {
@@ -261,12 +298,12 @@ function fileItems(units: Unit[], options: { budget: number }): Unit[][] {
       continue;
     }
     let run: Unit[] = [];
-    for (const unit of fileUnits) {
-      if (run.length > 0 && sumTokens(run) + unit.tokens > options.budget) {
+    for (const group of placedTogether(fileUnits)) {
+      if (run.length > 0 && sumTokens(run) + sumTokens(group) > options.budget) {
         items.push(run);
         run = [];
       }
-      run.push(unit);
+      run.push(...group);
     }
     if (run.length > 0) items.push(run);
   }
