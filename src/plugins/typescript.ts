@@ -138,8 +138,10 @@ export function emitsDeclarations(showConfig: string): boolean {
 }
 
 /** Whether the project's config emits declarations, per the resolved config tsc prints. */
-function declares(options: DeclaresOptions): boolean {
+export function declares(options: DeclaresOptions): boolean {
   const result = spawnSync(config.tscPath, ["-p", options.dir, "--showConfig"], { cwd: options.dir, encoding: "utf8", timeout: config.tscTimeoutMs });
+  // A config read that timed out or never started is not a result: guessing would keep or drop errors on no evidence.
+  if (result.error) throw result.error;
   return emitsDeclarations(result.stdout ?? "");
 }
 
@@ -148,10 +150,13 @@ interface DropDeclarationErrorsOptions {
   declares: boolean;
 }
 
-/** TS4xxx comes only from the declaration emit sarhad adds, so a project that emits no declarations gets none of it. */
+/**
+ * TS4xxx, TS9xxx (isolatedDeclarations) and the non-portable-name errors TS2742 and TS2883 come only from the declaration
+ * emit sarhad adds, so a project that emits no declarations gets none of them.
+ */
 export function dropDeclarationErrors(options: DropDeclarationErrorsOptions): Diag[] {
   const { diags, declares } = options;
-  return declares ? diags : diags.filter((diag) => !/^TS4\d{3}$/.test(diag.code));
+  return declares ? diags : diags.filter((diag) => !/^(TS4\d{3}|TS9\d{3}|TS2742|TS2883)$/.test(diag.code));
 }
 
 interface ServerCommand {
