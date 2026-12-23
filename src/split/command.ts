@@ -48,6 +48,12 @@ function compilePaths(globs: string[]): { ok: true; patterns: RegExp[] } | { ok:
   return { ok: true, patterns };
 }
 
+/** Each `--path` glob with a leading `**\/`, for those that do not start with one: the same glob at any depth. */
+function deeperGlobs(globs: string[]): string[] {
+  const shallow = globs.filter((glob) => !glob.startsWith("**"));
+  return shallow.map((glob) => `**/${glob}`);
+}
+
 function loadPolicy(file: string | undefined): { ok: true; policy: TierPolicy } | { ok: false; message: string } {
   if (file === undefined) return { ok: true, policy: EMPTY_POLICY };
   let text: string;
@@ -263,6 +269,16 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   }
   // implement with --path reads every file, so finding nothing means --path matched no file it could split.
   const pathMatchedNone = units.length === 0 && paths.patterns.length > 0 && (command.mode === "implement" || (await foundWithoutPaths()));
+  /** The globs that find something once they match at any depth, so the hint to try them is true. */
+  async function globsToTry(): Promise<string[]> {
+    const globs = deeperGlobs(command.paths);
+    const deeper = compilePaths(globs);
+    if (globs.length === 0 || !deeper.ok) return [];
+    const matching = await found(deeper.patterns);
+    if (!matching.ok) return [];
+    return globs.filter((_, index) => matching.units.some((unit) => deeper.patterns[index].test(unit.file)));
+  }
+  const pathsToTry = pathMatchedNone ? await globsToTry() : [];
   const chunks = command.mode === "callers" ? packCallers(units, { budget }) : pack(units, { budget, notes: noteTokens });
   const notes = Object.fromEntries(TIERS.flatMap((tier) => (policy[tier].note ? [[tier, policy[tier].note]] : [])));
   const draft: SplitResult = { mode: command.mode, maxTokens: command.maxTokens, ...(base ? { base } : {}), notes, chunks, warnings: [] };
@@ -270,6 +286,7 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   if (command.match) draft.match = true;
   if (sides) draft.sides = sides;
   if (pathMatchedNone) draft.pathMatchedNone = pathMatchedNone;
+  if (pathsToTry.length > 0) draft.pathsToTry = pathsToTry;
   const measured = chunks.map((chunk) => measure(chunk, { result: draft }));
   const scopeWarnings = command.mode === "conflict" ? conflictScopeWarnings(measured) : [];
   const result: SplitResult = { ...draft, chunks: measured, warnings: [...foundWarnings, ...warningsOf(measured, { maxTokens: command.maxTokens }), ...scopeWarnings] };

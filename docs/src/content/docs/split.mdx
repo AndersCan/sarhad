@@ -81,7 +81,7 @@ Read every caller of a changed signature.
 - `--name <prefix>` sets the prefix, `chunk` by default. It needs `--out`. A prefix is one or more name parts joined by `.`, each part letters, digits, `_` or `-`, at most 10 parts. Any other value exits 2.
 - Before writing, a run removes the `<prefix>-NN.md` and `<prefix>-NN.yaml` files an earlier run with the same prefix left in `<dir>`. Files with other prefixes stay. If `<dir>` is inside the repo, chunk files of any prefix there are left out of the split. Keep `<dir>` outside the repo or git-ignored.
 - A chunk file that git tracks is never removed or overwritten. A run that would write one exits 2.
-- When `--path` matches none of what the mode finds, the result says so. In `--json`, the result carries `"pathMatchedNone": true`. `implement` sets it whenever `--path` matches nothing. The other modes set it only when an unfiltered run finds units.
+- When `--path` matches none of what the mode finds, the result says so. In `--json`, the result carries `"pathMatchedNone": true`. `implement` sets it whenever `--path` matches nothing. The other modes set it only when an unfiltered run finds units. A glob matches the whole path from the repository's top, so `*.ts` finds only files at the top. When it would find something in a folder, the text result names the glob to try: `--path matched none of the changes since the base; globs match the whole path from the repository's top, try '**/*.ts'`.
 
 ### review
 
