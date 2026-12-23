@@ -226,7 +226,7 @@ test("renderChunk callers: the symbol line and a scope of exactly the chunk's en
   const callers = callersChunk();
   const text = renderChunk(callers, { result: resultOf([callers], { mode: "callers", symbol: "src/git.ts::git" }) });
   assert.equal(text, [
-    "# Chunk 1 of 1, ~60 tokens", "", INTRO.callers, "", "Symbol: src/git.ts::git", "", "Scope:", "", "```yaml", "src/app.ts: { edit: [status] }", "```",
+    "# Chunk 1 of 1, ~60 tokens", "", INTRO.callers, "", "Symbol: src/git.ts::git", "", "Scope:", "", "```yaml", 'src/app.ts: { edit: [status, "<top-level>"] }', "```",
     "", "## src/app.ts:5-7: status", "", "```", "  export function status(): string {", '>   return git(["status"]);', "  }", "```",
     "", "## src/app.ts:1: <top-level>", "", "```", '> import { git } from "./git.ts";', "```", "",
   ].join("\n"));
@@ -238,7 +238,7 @@ test("renderJson callers: the report names the symbol, and each chunk carries it
   assert.deepEqual(report, {
     mode: "callers", maxTokens: 1000, symbol: "src/git.ts::git", totalTokens: 60, warnings: [],
     chunks: [{
-      id: 1, tokens: 60, scope: { "src/app.ts": { edit: ["status"] } },
+      id: 1, tokens: 60, scope: { "src/app.ts": { edit: ["status", "<top-level>"] } },
       units: [
         { file: "src/app.ts", lines: [5, 7], entities: ["status"], tokens: 40 },
         { file: "src/app.ts", lines: [1, 1], entities: ["<top-level>"], tokens: 20 },

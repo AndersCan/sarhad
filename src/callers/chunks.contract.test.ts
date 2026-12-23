@@ -138,22 +138,22 @@ test("callerScope lists each name once", function () {
   assert.deepEqual(callerScope(chunk), { "src/store.ts": { edit: ["Options", "load"] } });
 });
 
-test("callerScope leaves <top-level> out", function () {
+test("callerScope names <top-level> once, in unit order", function () {
   const chunk = chunkOf([
     unit("src/main.ts", { tokens: 10, entities: ["<top-level>"] }),
     unit("src/main.ts", { tokens: 10, entities: ["run"] }),
     unit("src/main.ts", { tokens: 10, entities: ["<top-level>"] }),
   ]);
-  assert.deepEqual(callerScope(chunk), { "src/main.ts": { edit: ["run"] } });
+  assert.deepEqual(callerScope(chunk), { "src/main.ts": { edit: ["<top-level>", "run"] } });
 });
 
-test("callerScope gives a file whose units name only <top-level> an empty edit list", function () {
+test("callerScope gives a file whose units name only <top-level> that one name", function () {
   const chunk = chunkOf([
     unit("src/index.ts", { tokens: 10, entities: ["<top-level>"] }),
     unit("src/app.ts", { tokens: 10, entities: ["boot"] }),
   ]);
   assert.deepEqual(callerScope(chunk), {
-    "src/index.ts": { edit: [] },
+    "src/index.ts": { edit: ["<top-level>"] },
     "src/app.ts": { edit: ["boot"] },
   });
 });

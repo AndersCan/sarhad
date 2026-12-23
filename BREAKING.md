@@ -7,6 +7,16 @@
   base over those edits, so `check` no longer reported them. Claim the paths in a scope and run
   `start --replan`, or revert the commit.
 
+- `edit: ["<top-level>"]` in a scope now lets the agent add, change, delete and reorder that
+  file's top-level statements. The name used to grant only what any other edit name does: import
+  lines. `split callers` writes it for call sites in top-level statements, where it wrote
+  `edit: []`, and keeps one file's such call sites in one chunk, so its chunks can differ.
+- `check` can now flag a `<top-level>` row `OVERLAP`, when two agents may change the file's
+  existing statements and one names `<top-level>`. The CREEP reason for such an edit reads
+  `changing existing top-level statements needs <top-level> in edit, or any, in <agent>'s scope`
+  (was `... needs any in <agent>'s scope`, or `top-level statements need add in ...` under an
+  edit-only scope).
+
 ## 0.10.0
 
 - `start --replan` now refuses when edits are pending and HEAD was amended or rebased off the

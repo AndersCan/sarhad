@@ -132,10 +132,25 @@ test("a deleted CREEP row gives no hint", () => {
   assert.deepEqual(hintsFor(rows, cartFill), []);
 });
 
-// Rule 3: a CREEP row whose path is <top-level> blocks the file.
-test("a CREEP row at <top-level> gives no hint", () => {
-  const rows = [row({ path: "<top-level>", name: "<top-level>", top: "<top-level>", type: "added", creep: true, suspect: "fill-cart" })];
-  assert.deepEqual(hintsFor(rows, cartFill), []);
+// Rule 1: top-level statements are named in the edit list, whatever the row's type, never as an add pattern.
+for (const type of ["added", "modified"] as const) {
+  test(`${type === "added" ? "an added" : "a modified"} CREEP row at <top-level> gains the edit name <top-level>`, () => {
+    const hints = hintsFor([row({ path: "<top-level>", type, creep: true, suspect: "fill-cart" })], cartFill);
+    assert.deepEqual(hints, [
+      { file: "src/cart.ts", agent: "fill-cart", scopeFile: "fill-cart.yaml", action: "set", edit: ["<top-level>"], add: [], entry: 'src/cart.ts: { edit: [total, "<top-level>"] }' },
+    ]);
+  });
+}
+
+// Rule 3: a CREEP row that is deleted blocks the file, <top-level> included.
+test("a deleted CREEP row at <top-level> gives no hint", () => {
+  assert.deepEqual(hintsFor([row({ path: "<top-level>", type: "deleted", creep: true, suspect: "fill-cart" })], cartFill), []);
+});
+
+// Following the hint must not make `sarhad scopes` fail.
+test("no hint names <top-level> when another agent's scope already does", () => {
+  const files = { ...cartFill, "other.yaml": '"src/cart.ts": { edit: ["<top-level>"] }' };
+  assert.deepEqual(hintsFor([row({ path: "<top-level>", type: "modified", creep: true, suspect: "fill-cart" })], files), []);
 });
 
 // Rule 3: a CREEP row whose path is <file> blocks the file.

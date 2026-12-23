@@ -103,6 +103,44 @@ test("callerScope cuts a name at its first '::' only", function () {
   assert.deepEqual(callerScope(chunk), { "src/c.ts": { edit: ["Outer", "plain", "describe A"] } });
 });
 
+test("packCallers keeps a file's <top-level> units in one chunk, so no two chunks name it", function () {
+  const first = unit("src/a.ts", { tokens: 40, entities: ["<top-level>"] });
+  const middle = unit("src/a.ts", { tokens: 60, entities: ["one"] });
+  const second = unit("src/a.ts", { tokens: 40, entities: ["<top-level>"] });
+  assert.deepEqual(packCallers([first, middle, second], { budget: 100 }), [
+    { id: 1, tokens: 80, units: [first, second] },
+    { id: 2, tokens: 60, units: [middle] },
+  ]);
+});
+
+test("packCallers keeps the order given inside a chunk when <top-level> units join from further down", function () {
+  const first = unit("src/a.ts", { tokens: 10, entities: ["<top-level>"] });
+  const middle = unit("src/a.ts", { tokens: 10, entities: ["one"] });
+  const second = unit("src/a.ts", { tokens: 10, entities: ["<top-level>"] });
+  assert.deepEqual(packCallers([first, middle, second], { budget: 100 }), [{ id: 1, tokens: 30, units: [first, middle, second] }]);
+});
+
+test("packCallers gives <top-level> units over the budget together a chunk of their own", function () {
+  const before = unit("src/a.ts", { tokens: 10, entities: ["one"] });
+  const first = unit("src/b.ts", { tokens: 60, entities: ["<top-level>"] });
+  const second = unit("src/b.ts", { tokens: 60, entities: ["<top-level>"] });
+  const after = unit("src/c.ts", { tokens: 10, entities: ["two"] });
+  assert.deepEqual(packCallers([before, first, second, after], { budget: 100 }), [
+    { id: 1, tokens: 10, units: [before] },
+    { id: 2, tokens: 120, units: [first, second] },
+    { id: 3, tokens: 10, units: [after] },
+  ]);
+});
+
+test("packCallers may put the <top-level> units of two files in two chunks", function () {
+  const a = unit("src/a.ts", { tokens: 60, entities: ["<top-level>"] });
+  const b = unit("src/b.ts", { tokens: 60, entities: ["<top-level>"] });
+  assert.deepEqual(packCallers([a, b], { budget: 100 }), [
+    { id: 1, tokens: 60, units: [a] },
+    { id: 2, tokens: 60, units: [b] },
+  ]);
+});
+
 test("callerScope lists a name once per file, even across units", function () {
   const chunk = chunkOf([
     unit("src/s.ts", { tokens: 10, entities: ["Options::a", "load"] }),
@@ -112,14 +150,14 @@ test("callerScope lists a name once per file, even across units", function () {
   assert.deepEqual(callerScope(chunk), { "src/s.ts": { edit: ["Options", "load"] } });
 });
 
-test("callerScope leaves <top-level> out, and gives a file with only it an empty list", function () {
+test("callerScope names <top-level> like any entity, in each file whose units hold it", function () {
   const chunk = chunkOf([
     unit("src/main.ts", { tokens: 10, entities: ["<top-level>", "run"] }),
     unit("src/index.ts", { tokens: 10, entities: ["<top-level>"] }),
   ]);
   assert.deepEqual(callerScope(chunk), {
-    "src/main.ts": { edit: ["run"] },
-    "src/index.ts": { edit: [] },
+    "src/main.ts": { edit: ["<top-level>", "run"] },
+    "src/index.ts": { edit: ["<top-level>"] },
   });
 });
 
@@ -131,6 +169,6 @@ test("callerScope writes only edit, for every file", function () {
   const chunk = chunkOf([unit("src/a.ts", { tokens: 10, entities: ["run"] }), unit("src/b.ts", { tokens: 10, entities: ["<top-level>"] })]);
   assert.deepEqual(callerScope(chunk), {
     "src/a.ts": { edit: ["run"] },
-    "src/b.ts": { edit: [] },
+    "src/b.ts": { edit: ["<top-level>"] },
   });
 });
