@@ -5,6 +5,7 @@ import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_proce
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { FileChange } from "./diff.ts";
+import { tookRef } from "./taken-ref.ts";
 
 export const git = (repo: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string } = {}) =>
   execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe", ...opts }).trim();
@@ -254,11 +255,14 @@ function isOwnBranch(options: OwnBranchOptions): boolean {
 
 /**
  * The first candidate (upstream, origin's default branch, main, master) whose merge-base with HEAD lies past `base`.
- * A candidate named like the current branch, or one that already contains HEAD (after a fast-forward), is skipped: the hint would fold the branch's own commits into the base.
+ * A candidate named like the current branch is skipped, and so is one that already contains HEAD, unless the reflog shows the branch took it in: the hint would fold the branch's own commits into the base.
  */
 export function upstreamOf(repo: string, options: UpstreamOptions): Upstream | undefined {
   const { base } = options;
   const run: GitRun = options.run ?? git;
+  function tryGit(args: string[]): string | undefined {
+    return attempt(run, { repo, args });
+  }
   // Detached HEAD has no branch name, so no candidate is skipped for it.
   const own = attempt(run, { repo, args: ["symbolic-ref", "--short", "-q", "HEAD"] });
   const upstreamRef = attempt(run, { repo, args: ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"] });
@@ -278,9 +282,11 @@ export function upstreamOf(repo: string, options: UpstreamOptions): Upstream | u
     if (commit === undefined) continue;
     const mergeBase = attempt(run, { repo, args: ["merge-base", "HEAD", ref] });
     if (mergeBase === undefined || mergeBase === base) continue;
-    // Exit 0 (HEAD is an ancestor, so the ref already holds it) returns "" and skips the candidate.
-    if (attempt(run, { repo, args: ["merge-base", "--is-ancestor", "HEAD", ref] }) !== undefined) continue;
     if (attempt(run, { repo, args: ["merge-base", "--is-ancestor", base, mergeBase] }) === undefined) continue;
+    // Exit 0 returns "": HEAD is an ancestor, so the ref already holds it. Fast-forwarded to the branch, or the branch to it?
+    const holdsHead = attempt(run, { repo, args: ["merge-base", "--is-ancestor", "HEAD", ref] }) !== undefined;
+    const wasTakenIn = holdsHead && own !== undefined && tookRef({ branch: own, base, ref, upstream: upstreamRef, run: tryGit });
+    if (holdsHead && !wasTakenIn) continue;
     const count = attempt(run, { repo, args: ["rev-list", "--count", `${base}..${mergeBase}`] });
     if (count === undefined) continue;
     // When the ref has not moved past the merge-base, naming the ref is the clearer `rebase` target; otherwise name the commit.
