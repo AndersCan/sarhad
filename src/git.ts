@@ -45,10 +45,20 @@ function stageTree(repo: string, options: StageOptions): void {
   git(repo, ["reset", "-q", options.base, "--", ":/.scopes"], { env });
 }
 
+/** Whether the path names anything, a dangling symlink included; no when a folder above it is gone or is a file now. */
+function isOnDisk(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The files the repo's own index tracks although an ignore rule matches them (`git add -f`): `git add -A` skips those on a fresh index. */
 function trackedIgnored(top: string): string[] {
   const listed = gitFields(top, { args: ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"], input: "" });
-  return listed.filter((file) => file !== "" && lstatSync(join(top, file), { throwIfNoEntry: false }) !== undefined);
+  return listed.filter((file) => file !== "" && isOnDisk(join(top, file)));
 }
 
 /** The submodules with a checkout: newer gits leave one with `ignore = all` out of `git add -A`, and take it only when it is named with -f. */
@@ -56,7 +66,7 @@ function checkedOutSubmodules(top: string): string[] {
   const entries = gitFields(top, { args: ["ls-files", "-z", "--stage"], input: "" });
   const links = entries.filter((entry) => entry.startsWith(SUBMODULE));
   const paths = links.map((entry) => entry.slice(entry.indexOf("\t") + 1));
-  return paths.filter((path) => lstatSync(join(top, path, ".git"), { throwIfNoEntry: false }) !== undefined);
+  return paths.filter((path) => isOnDisk(join(top, path, ".git")));
 }
 
 /** Commit of the working tree as it is, tracked and untracked (not ignored), without touching HEAD, index or stash. */

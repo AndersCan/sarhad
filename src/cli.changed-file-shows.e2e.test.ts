@@ -97,6 +97,18 @@ test("check: a git-ignored file force-added after base is CREEP", () => {
   assertCreep(dir, { file: "dist/a.txt" });
 });
 
+test("check: a tracked git-ignored folder replaced by a file is CREEP, not an error", () => {
+  const dir = started({ files: { ".gitignore": "dist\n", "src/a.ts": "" }, scopes: UNCLAIMED, setup: (repo) => {
+    mkdirSync(join(repo, "dist"));
+    writeFileSync(join(repo, "dist/a.txt"), "x\n");
+    git(repo, { args: ["add", "-f", "dist/a.txt"] });
+    git(repo, { args: ["commit", "-qm", "dist"] });
+  } });
+  rmSync(join(dir, "dist"), { recursive: true });
+  writeFileSync(join(dir, "dist"), "y\n");
+  assertCreep(dir, { file: "dist/a.txt" });
+});
+
 test("check: core.autocrlf does not turn an untouched multi-line string of a claimed entity into CREEP", () => {
   const dir = started({
     files: { "src/a.ts": "export function a() {\n  return `l1\nl2`;\n}\n\nexport function b() {\n  return 1;\n}\n" },
