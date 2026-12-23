@@ -147,7 +147,7 @@ result: 1 CREEP, 0 new errors
 
 ### Fix it
 
-Revert the change to `total`. Leave the allowed edits in place.
+Revert the change to `total`. Leave the allowed edits in place. To keep a flagged change instead, claim it in a scope file, a new one when no scope covers the file, and run `sarhad start --replan .` (see [Replacing the plan](/sarhad/scopes/#replacing-the-plan)).
 
 ```ts
 // src/cart.ts, total
