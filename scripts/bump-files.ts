@@ -25,7 +25,8 @@ export function readBumpFile(source: string): BumpFile {
   const yamlErrors = [...doc.errors, ...doc.warnings].map((problem) => `invalid YAML: ${problem.message}`);
   if (yamlErrors.length > 0) return { bumps: [], errors: yamlErrors };
   const map: unknown = doc.toJS();
-  if (typeof map !== "object" || map === null || Array.isArray(map)) {
+  const isMapping = typeof map === "object" && map !== null && !Array.isArray(map);
+  if (!isMapping) {
     return { bumps: [], errors: ["frontmatter is not a map of package names to levels"] };
   }
   const bumps: Bump[] = [];
