@@ -6,6 +6,7 @@ import { baseMarkdown, type BlockBase, blockBases } from "./conflict/base.ts";
 import { conflictTopLevel, type Misread } from "./conflict/top-level.ts";
 import { fileChanges, git, gitFields, ignored, type StageEntry, workingPatch, zdiff3Conflict } from "../git.ts";
 import { headerSpan } from "../implement/header.ts";
+import type { RepoSource } from "../implement/imported.ts";
 import { matchedUnits } from "../implement/match.ts";
 import { type MarkerlessKind, markerlessNote } from "./conflict/sides.ts";
 import { lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -505,6 +506,17 @@ function noteUnit(file: string, note: string): Unit {
 interface ImplementSelection extends Selection {
   /** --match: only top-level entities whose text matches one of these are units. */
   match?: RegExp[];
+  isFile?: (path: string) => boolean;
+  readText?: (path: string) => string;
+}
+
+/** Whether `path` is a regular file: not a link, a folder or nothing. */
+function unsafeIsFile(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+function unsafeReadText(path: string): string {
+  return readFileSync(path, "utf8");
 }
 
 /** An implement split's units, and what the reader should know about them. */
@@ -534,7 +546,7 @@ export async function implementUnits(repo: string, options: ImplementSelection):
     const text = readFileSync(absolute, "utf8");
     if (!text.includes("\0")) texts.push({ file, text });
   }
-  const { match } = options;
+  const { match, isFile = unsafeIsFile, readText = unsafeReadText } = options;
   if (!match) {
     const tiled = await Promise.all(texts.map(({ file, text }) => fileUnits(file, text)));
     const units = tiled.flatMap((fileUnitList, index) => {
@@ -543,7 +555,15 @@ export async function implementUnits(repo: string, options: ImplementSelection):
     });
     return { units, warnings: [] };
   }
-  const matched = await Promise.all(texts.map(({ file, text }) => matchedUnits(file, { text, match })));
+  /** A regular file's text; undefined for anything else, or for text that holds a NUL. */
+  function read(file: string): string | undefined {
+    const absolute = join(top, file);
+    if (!isFile(absolute)) return undefined;
+    const text = readText(absolute);
+    return text.includes("\0") ? undefined : text;
+  }
+  const source: RepoSource = { files: new Set(tracked.filter((file) => !ignored(file))), read };
+  const matched = await Promise.all(texts.map(({ file, text }) => matchedUnits(file, { text, match, source })));
   const committed = new Set(gitFields(repo, { args: ["ls-files", "-z", "--full-name", "--cached", "--", ":/"], input: "" }));
   const changed = new Set(changes.map((change) => change.file));
   const warnings: string[] = [];

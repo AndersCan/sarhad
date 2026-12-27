@@ -4,7 +4,7 @@ import { chunkScope, type ScopeRule } from "../implement/scope.ts";
 import { type Sides, sidesText } from "./conflict/sides.ts";
 import { baseMarkdown } from "./conflict/base.ts";
 import { callerScope } from "../callers/chunks.ts";
-import { contextText } from "../implement/context.ts";
+import { contextKey, contextText } from "../implement/context.ts";
 import { conflictScope } from "./conflict/scope.ts";
 import { MENTION_MARK } from "../callers/units.ts";
 import { mergeScopes } from "../tree/merge.ts";
@@ -240,7 +240,7 @@ export function renderJson(result: SplitResult, options: { files?: Map<number, s
           file: unit.file, lines: range ? [range.start, range.end] : undefined, entities: unit.entities, tokens: unit.tokens,
           ...(unit.tier ? { tier: unit.tier, why: unit.why } : {}),
           ...(unit.part ? { part: `${unit.part.index}/${unit.part.count}` } : {}),
-          ...(unit.context ? { context: unit.context.map((entry) => entry.name) } : {}),
+          ...(unit.context ? { context: unit.context.map((entry) => (entry.from ? `${entry.from}::${entry.name}` : entry.name)) } : {}),
           ...(unit.base ? { base: unit.base } : {}),
         };
       }),
@@ -294,8 +294,9 @@ export function renderChunk(chunk: Chunk, options: { result: SplitResult }): str
   const workLines = new Set(chunk.units.flatMap((unit) => unit.rows.map((row) => `${unit.file}\0${row.line}`)));
   for (const unit of chunk.units) {
     for (const entry of unit.context ?? []) {
-      const allShown = entry.rows.every((row) => workLines.has(`${unit.file}\0${row.line}`));
-      if (allShown) shown.add(`${unit.file}\0${entry.name}`);
+      const file = entry.from ?? unit.file;
+      const allShown = entry.rows.every((row) => workLines.has(`${file}\0${row.line}`));
+      if (allShown) shown.add(contextKey(unit, { entry }));
     }
   }
   for (const unit of chunk.units) {
@@ -306,7 +307,7 @@ export function renderChunk(chunk: Chunk, options: { result: SplitResult }): str
     out.push("", `## ${where(unit)}${names}${part}`, "", `${fence}${language}`, text, fence);
     const context = contextText(unit, { shown });
     if (context) out.push("", context);
-    for (const entry of unit.context ?? []) shown.add(`${unit.file}\0${entry.name}`);
+    for (const entry of unit.context ?? []) shown.add(contextKey(unit, { entry }));
     if (unit.base) out.push("", baseMarkdown(unit.base));
   }
   return `${out.join("\n")}\n`;

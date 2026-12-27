@@ -8,12 +8,15 @@ import type { Node } from "web-tree-sitter";
 import { commentStart, floorOf, LINK_TAG } from "./header.ts";
 import { contextOf, importContextOf } from "./context.ts";
 import type { ImportStatement } from "./context.ts";
+import { importBindings, importedDeclarations, type RepoSource } from "./imported.ts";
 
 export interface MatchOptions {
   /** The file's text. */
   text: string;
   /** `--match` patterns; an entity is selected when any of them matches its text. */
   match: RegExp[];
+  /** The repository, to show what a unit uses from its other files; absent, only the file's own declarations show. */
+  source?: RepoSource;
 }
 
 export interface Matched {
@@ -56,7 +59,7 @@ export async function matchedUnits(file: string, options: MatchOptions): Promise
   const scan: Scan = { entities, lines: linesOf(options.text), imports: facts.imports, usesByLine: facts.usesByLine };
   const named = entities.filter((entity) => entity.parent === null && entity.path !== TOP_LEVEL);
   const topLevel = named.sort((left, right) => left.startLine - right.startLine);
-  const units: Unit[] = [];
+  const groups: Group[] = [];
   let group: Group | undefined;
   for (const [index, entity] of topLevel.entries()) {
     if (!matchesAny(options.match, { text: entity.text })) continue;
@@ -67,10 +70,18 @@ export async function matchedUnits(file: string, options: MatchOptions): Promise
       group.end = Math.max(group.end, entity.endLine);
       continue;
     }
-    if (group !== undefined) units.push(unitFor(file, { group, scan }));
+    if (group !== undefined) groups.push(group);
     group = { members: [entity], start, end: entity.endLine };
   }
-  if (group !== undefined) units.push(unitFor(file, { group, scan }));
+  if (group !== undefined) groups.push(group);
+  const { source } = options;
+  const bindings = source !== undefined && groups.length > 0 ? await importBindings(file, { text: options.text }) : [];
+  const units = await Promise.all(groups.map(async (each) => {
+    const { unit, used } = unitFor(file, { group: each, scan });
+    if (source === undefined || bindings.length === 0) return unit;
+    const imported = await importedDeclarations(used, { file, bindings, source });
+    return imported.length > 0 ? { ...unit, context: [...(unit.context ?? []), ...imported] } : unit;
+  }));
   return { units, warnings: strayWarnings(file, { ...scan, match: options.match }) };
 }
 
@@ -111,7 +122,13 @@ interface UnitForOptions {
   scan: Scan;
 }
 
-function unitFor(file: string, options: UnitForOptions): Unit {
+interface UnitAndUses {
+  unit: Unit;
+  /** The names its lines, and the declarations of its file shown beside it, use. */
+  used: Set<string>;
+}
+
+function unitFor(file: string, options: UnitForOptions): UnitAndUses {
   const { group, scan } = options;
   const rows: Row[] = [];
   for (let line = group.start; line <= group.end; line += 1) rows.push({ text: scan.lines[line - 1] ?? "", line });
@@ -127,7 +144,7 @@ function unitFor(file: string, options: UnitForOptions): Unit {
   const used = usedOn(scan.usesByLine, { lines });
   const context = [...importContextOf(used, scan), ...declarations];
   if (context.length > 0) parts.context = context;
-  return unitOf(parts);
+  return { unit: unitOf(parts), used };
 }
 
 /** The names used on any of `options.lines`, per `usesByLine`. */

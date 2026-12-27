@@ -108,14 +108,17 @@ function withScopeCost(units: Unit[], options: ScopeCostOptions): Unit[] {
     const test = options.match && unit.entities.length > 0 ? testFileOf(unit.file, { owner: unit.entities[0] }) : undefined;
     if (test !== undefined) rules[test] = "append";
     const scope = estimateTokens(scopeYaml(rules));
-    const context = unit.context ? estimateTokens(`\n${contextText(unit, { shown: new Set() })}\n`) : 0;
-    const withContext = unit.tokens + scope + context;
-    if (unit.context && context > options.budget / 2) {
-      const bare: Unit = { ...unit, tokens: unit.tokens + scope };
-      delete bare.context;
-      return bare;
+    const own = unit.context?.filter((entry) => entry.from === undefined) ?? [];
+    // Other files' declarations go first when the context is too large, then the file's own.
+    for (const context of [unit.context ?? [], own]) {
+      if (context.length === 0) continue;
+      const text = contextText({ ...unit, context }, { shown: new Set() });
+      const cost = estimateTokens(`\n${text}\n`);
+      if (cost <= options.budget / 2) return { ...unit, context, tokens: unit.tokens + scope + cost };
     }
-    return { ...unit, tokens: withContext };
+    const bare: Unit = { ...unit, tokens: unit.tokens + scope };
+    delete bare.context;
+    return bare;
   });
 }
 

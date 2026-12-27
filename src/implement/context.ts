@@ -185,13 +185,30 @@ export interface ContextTextOptions {
   shown: Set<string>;
 }
 
-/** The markdown block showing a unit's context entries not already shown, or `""` when none are left. */
+interface ContextKeyOptions {
+  entry: Context;
+}
+
+/** The key of a context entry in `ContextTextOptions.shown`: the file that declares it and its name. */
+export function contextKey(unit: Unit, options: ContextKeyOptions): string {
+  const { entry } = options;
+  const file = entry.from ?? unit.file;
+  return `${file}\0${entry.name}`;
+}
+
+/** The markdown showing a unit's context entries not already shown, one block per file, or `""` when none are left. */
 export function contextText(unit: Unit, options: ContextTextOptions): string {
-  const kept: Context[] = [];
-  for (const entry of unit.context ?? []) {
-    if (!options.shown.has(`${unit.file}\0${entry.name}`)) kept.push(entry);
-  }
-  if (kept.length === 0) return "";
+  const kept = (unit.context ?? []).filter((entry) => !options.shown.has(contextKey(unit, { entry })));
+  const blocks: string[] = [];
+  for (const [file, entries] of Map.groupBy(kept, (entry) => entry.from ?? unit.file)) blocks.push(contextBlock(entries, { file }));
+  return blocks.join("\n\n");
+}
+
+interface ContextBlockOptions {
+  file: string;
+}
+
+function contextBlock(kept: Context[], options: ContextBlockOptions): string {
   const importBodies: string[] = [];
   const bodies: string[] = [];
   const names: string[] = [];
@@ -212,5 +229,5 @@ export function contextText(unit: Unit, options: ContextTextOptions): string {
   const body = sections.join("\n\n");
   const fence = fenceFor(body);
   const heading = [...headings, ...names].join(", ");
-  return [`## Context in ${unit.file}: ${heading}`, "", fence, body, fence].join("\n");
+  return [`## Context in ${options.file}: ${heading}`, "", fence, body, fence].join("\n");
 }
