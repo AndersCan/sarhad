@@ -1,7 +1,7 @@
 // `sarhad split`: cut a review, a merge's conflicts or an implementation into chunks that each fit a token budget.
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CHUNK_OVERHEAD, type Chunk, pack, type Unit } from "./pack.ts";
-import { ADD_PATTERNS, chunkFileName, INTRO, renderChunk, renderJson, renderText, scopeOf, scopeYaml, splitEntityWarnings, type SplitMode, type SplitResult, symbolLine } from "./render.ts";
+import { ADD_PATTERNS, chunkFileName, INTRO, orchestratorBrief, orchestratorScope, renderChunk, renderJson, renderText, scopeOf, scopeYaml, splitEntityWarnings, type SplitMode, type SplitResult, symbolLine } from "./render.ts";
 import { conflictUnits, implementUnits, reviewUnits } from "./sources.ts";
 import { contextText } from "../implement/context.ts";
 import { EMPTY_POLICY, parseTierPolicy, TIERS, type TierPolicy } from "./tiers.ts";
@@ -13,7 +13,9 @@ import { conflictState, git } from "../git.ts";
 import { describeSides, type Sides, sidesText } from "./conflict/sides.ts";
 import { conflictScopeWarnings } from "./conflict/scope.ts";
 import { globRe } from "../scopes.ts";
+import { MAX_LEVELS } from "../nest/names.ts";
 import { packCallers } from "../callers/chunks.ts";
+import { planTree } from "../tree/plan.ts";
 import type { Session } from "../lsp/session.ts";
 import { startServer } from "../lsp/server.ts";
 import type { SymbolRef } from "../callers/symbol.ts";
@@ -33,6 +35,8 @@ export interface SplitCommand {
   symbol?: SymbolRef;
   /** implement: only top-level entities whose text matches one of these are work. */
   match?: RegExp[];
+  /** implement --out: the most agents one orchestrator leads; no orchestrators when absent. */
+  fanout?: number;
 }
 
 /** Exit code and what to print; a usage problem is a message for stderr and exit 2. */
@@ -170,14 +174,14 @@ function reviewBase(repo: string, options: ReviewBaseOptions): { ok: true; sha: 
   }
 }
 
-/** The files one prefix writes: `<prefix>-NN.md|yaml`. The prefix holds only letters, digits, `_`, `-` and `.`, so only `.` needs escaping. */
+/** The files one prefix writes: `<prefix>-NN.md|yaml`, and `<prefix>-NN.NN.md|yaml` at any depth under an orchestrator. The prefix holds only letters, digits, `_`, `-` and `.`, so only `.` needs escaping. */
 function chunkFileOf(prefix: string): RegExp {
   const escaped = prefix.replace(/\./g, "\\.");
-  return new RegExp(`^${escaped}-\\d{2,}\\.(md|yaml)$`);
+  return new RegExp(`^${escaped}-\\d{2,}(\\.\\d{2,})*\\.(md|yaml)$`);
 }
 
 /** The files of any valid prefix: `<prefix>-NN.md|yaml`, a dotted prefix included. */
-const ANY_CHUNK_FILE = /^[A-Za-z0-9_][A-Za-z0-9_-]*(\.[A-Za-z0-9_][A-Za-z0-9_-]*)*-\d{2,}\.(md|yaml)$/;
+const ANY_CHUNK_FILE = /^[A-Za-z0-9_][A-Za-z0-9_-]*(\.[A-Za-z0-9_][A-Za-z0-9_-]*)*-\d{2,}(\.\d{2,})*\.(md|yaml)$/;
 
 /** Whether a repo path is kept: not an untracked chunk file of any prefix in `--out`, when that is inside the repo, so a rerun does not split its own output. */
 interface NotChunkOptions {
@@ -285,6 +289,11 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   if (command.symbol) draft.symbol = symbolText(command.symbol);
   if (command.match) draft.match = true;
   if (sides) draft.sides = sides;
+  if (command.fanout !== undefined) {
+    draft.tree = planTree(chunks.map((chunk) => chunk.id), { fanout: command.fanout, prefix });
+    const deepest = Math.max(0, ...[...draft.tree.agents.values()].map((agent) => agent.split(".").length));
+    if (deepest > MAX_LEVELS) return { exit: 2, stderr: `--fanout ${command.fanout} nests ${chunks.length} chunks ${deepest} levels deep, over ${MAX_LEVELS}; give a larger --fanout or --max-tokens` };
+  }
   if (pathMatchedNone) draft.pathMatchedNone = pathMatchedNone;
   if (pathsToTry.length > 0) draft.pathsToTry = pathsToTry;
   const measured = chunks.map((chunk) => measure(chunk, { result: draft }));
@@ -294,17 +303,17 @@ export async function split(command: SplitCommand, options: { repo: string }): P
     const clash = trackedWriteOf(result, { tracked: outTracked, out: command.out, prefix });
     if (clash) return { exit: 2, stderr: `--out ${command.out}: ${clash} is tracked by git; choose a folder without tracked chunk files` };
   }
-  let files: Map<number, string> | undefined;
+  let written: Written | undefined;
   if (command.out !== undefined) {
     try {
-      files = writeChunks(result, { tracked: outTracked, out: command.out, prefix });
+      written = writeChunks(result, { tracked: outTracked, out: command.out, prefix });
     } catch (error: unknown) {
       const reason = unwritableReason(error);
       if (reason === undefined) throw error;
       return { exit: 2, stderr: `--out ${command.out}: cannot write there (${reason})` };
     }
   }
-  return { exit: 0, stdout: command.json ? renderJson(result, { files }) : renderText(result) + listFiles(files) };
+  return { exit: 0, stdout: command.json ? renderJson(result, { files: written?.files }) : renderText(result) + listFiles(written) };
 }
 
 /** A chunk with the tokens of its file as written, title included: the count it states can change the count. */
@@ -358,8 +367,12 @@ interface TrackedWriteOptions {
 
 function trackedWriteOf(result: SplitResult, options: TrackedWriteOptions): string | undefined {
   const directory = realpathOf(resolve(options.out));
+  for (const { agent } of result.tree?.orchestrators ?? []) {
+    const clash = [`${agent}.md`, `${agent}.yaml`].find((file) => options.tracked.has(join(directory, file)));
+    if (clash) return clash;
+  }
   for (const chunk of result.chunks) {
-    const name = chunkFileName(chunk, { count: result.chunks.length, prefix: options.prefix });
+    const name = chunkFileName(chunk, { count: result.chunks.length, prefix: options.prefix, tree: result.tree });
     const written = scopeOf(chunk, { result }) ? [`${name}.md`, `${name}.yaml`] : [`${name}.md`];
     const clash = written.find((file) => options.tracked.has(join(directory, file)));
     if (clash) return clash;
@@ -371,13 +384,29 @@ interface WriteOptions {
   tracked: Set<string>;
   out: string;
   prefix: string;
+  write?: (path: string, options: WriteTextOptions) => void;
 }
 
-/** Removes the chunk files of this run's prefix a run before left, then writes `<prefix>-NN.md` (and, for implement and callers, `<prefix>-NN.yaml`, a .scopes file) per chunk; returns their paths by chunk id. */
-function writeChunks(result: SplitResult, options: WriteOptions): Map<number, string> {
+interface WriteTextOptions {
+  text: string;
+}
+
+function unsafeWriteText(path: string, options: WriteTextOptions): void {
+  writeFileSync(path, options.text);
+}
+
+interface Written {
+  /** The orchestrators' briefs, in tree order. */
+  briefs: string[];
+  /** The chunks' files, by chunk id. */
+  files: Map<number, string>;
+}
+
+/** Removes the chunk files of this run's prefix a run before left, then writes `<prefix>-NN.md` (and, for implement and callers, `<prefix>-NN.yaml`, a .scopes file) per chunk, and the same pair per orchestrator; returns the .md paths. */
+function writeChunks(result: SplitResult, options: WriteOptions): Written {
   mkdirSync(resolve(options.out), { recursive: true });
   const directory = realpathSync.native(resolve(options.out));
-  const { tracked, prefix } = options;
+  const { tracked, prefix, write = unsafeWriteText } = options;
   const ownFile = chunkFileOf(prefix);
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
@@ -387,19 +416,30 @@ function writeChunks(result: SplitResult, options: WriteOptions): Map<number, st
     const isLeftover = isChunkFile && !tracked.has(path);
     if (isLeftover) rmSync(path);
   }
+  const { tree } = result;
+  const briefs: string[] = [];
+  if (tree) {
+    for (const orchestrator of tree.orchestrators) {
+      const brief = join(directory, `${orchestrator.agent}.md`);
+      write(brief, { text: orchestratorBrief(orchestrator, { result, tree }) });
+      write(join(directory, `${orchestrator.agent}.yaml`), { text: scopeYaml(orchestratorScope(orchestrator, { result })) });
+      briefs.push(brief);
+    }
+  }
   const files = new Map<number, string>();
   for (const chunk of result.chunks) {
-    const name = chunkFileName(chunk, { count: result.chunks.length, prefix });
+    const name = chunkFileName(chunk, { count: result.chunks.length, prefix, tree });
     const path = join(directory, `${name}.md`);
-    writeFileSync(path, renderChunk(chunk, { result }));
+    write(path, { text: renderChunk(chunk, { result }) });
     const scope = scopeOf(chunk, { result });
-    if (scope) writeFileSync(join(directory, `${name}.yaml`), scopeYaml(scope));
+    if (scope) write(join(directory, `${name}.yaml`), { text: scopeYaml(scope) });
     files.set(chunk.id, path);
   }
-  return files;
+  return { briefs, files };
 }
 
-function listFiles(files: Map<number, string> | undefined): string {
-  if (!files || files.size === 0) return "";
-  return [...files.values()].map((path) => `wrote ${path}\n`).join("");
+function listFiles(written: Written | undefined): string {
+  if (!written) return "";
+  const lines = [...written.briefs, ...written.files.values()].map((path) => `wrote ${path}\n`);
+  return lines.join("");
 }

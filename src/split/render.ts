@@ -7,6 +7,9 @@ import { callerScope } from "../callers/chunks.ts";
 import { contextText } from "../implement/context.ts";
 import { conflictScope } from "./conflict/scope.ts";
 import { MENTION_MARK } from "../callers/units.ts";
+import { mergeScopes } from "../tree/merge.ts";
+import type { Orchestrator, Tree } from "../tree/plan.ts";
+import { type Member, renderBrief } from "../tree/brief.ts";
 import { parse } from "yaml";
 
 export type SplitMode = "review" | "conflict" | "implement" | "callers";
@@ -26,6 +29,8 @@ export interface SplitResult {
   pathsToTry?: string[];
   pathMatchedNone?: true; // nothing to split only because --path left out what the mode found
   match?: true; // implement --match: only the matching entities are work
+  /** implement --fanout: the chunks' agent names and the orchestrators above them. */
+  tree?: Tree;
 }
 
 function where(unit: Unit): string {
@@ -121,6 +126,9 @@ export function renderText(result: SplitResult): string {
       out.push(`  ${where(unit)}  ${details}`);
     }
   }
+  for (const { agent, children, chunkIds } of result.tree?.orchestrators ?? []) {
+    out.push(`orchestrator ${agent} leads ${children[0]} to ${children[children.length - 1]}, ${chunkIds.length} chunks`);
+  }
   for (const warning of result.warnings) out.push(`WARN ${warning}`);
   const units = result.chunks.reduce((count, chunk) => count + chunk.units.length, 0);
   const over = result.chunks.filter((chunk) => chunk.tokens > result.maxTokens).length;
@@ -169,13 +177,49 @@ function implementEmptyReason(result: SplitResult): string {
 interface ChunkFileNameOptions {
   count: number;
   prefix: string;
+  tree?: Tree;
 }
 
-/** `<prefix>-NN`: at least two digits, wider when the chunk count needs it. */
+/** Its agent name in the tree, when there is one; else `<prefix>-NN`: at least two digits, wider when the chunk count needs it. */
 export function chunkFileName(chunk: Chunk, options: ChunkFileNameOptions): string {
+  const agent = options.tree?.agents.get(chunk.id);
+  if (agent !== undefined) return agent;
   const width = String(options.count).length;
   const number = String(chunk.id).padStart(Math.max(width, 2), "0");
   return `${options.prefix}-${number}`;
+}
+
+/** What an orchestrator may change: what the chunks below it may, merged. */
+export function orchestratorScope(orchestrator: Orchestrator, options: ScopeOfOptions): Record<string, ScopeRule> {
+  const below = options.result.chunks.filter((chunk) => orchestrator.chunkIds.includes(chunk.id));
+  return mergeScopes(below.map((chunk) => scopeOf(chunk, options) ?? {}));
+}
+
+/** The entities of the chunks' units per file, each once. */
+function workOf(chunks: Chunk[]): Member["work"] {
+  const byFile = new Map<string, Set<string>>();
+  for (const unit of chunks.flatMap((chunk) => chunk.units)) {
+    const entities = byFile.get(unit.file) ?? new Set<string>();
+    for (const name of unit.entities) entities.add(name);
+    byFile.set(unit.file, entities);
+  }
+  return [...byFile].map(([file, entities]) => ({ file, entities: [...entities] }));
+}
+
+interface OrchestratorBriefOptions {
+  result: SplitResult;
+  tree: Tree;
+}
+
+/** The markdown file of one orchestrator. */
+export function orchestratorBrief(orchestrator: Orchestrator, options: OrchestratorBriefOptions): string {
+  const { result, tree } = options;
+  const members = orchestrator.children.map((agent): Member => {
+    const inner = tree.orchestrators.find((other) => other.agent === agent);
+    const chunks = result.chunks.filter((chunk) => inner?.chunkIds.includes(chunk.id) ?? tree.agents.get(chunk.id) === agent);
+    return { agent, tokens: totalTokens(chunks), work: workOf(chunks), ...(inner ? { leads: inner.chunkIds.length } : {}) };
+  });
+  return renderBrief(orchestrator, { members, scope: scopeYaml(orchestratorScope(orchestrator, { result })) });
 }
 
 export function renderJson(result: SplitResult, options: { files?: Map<number, string> }): string {
@@ -183,6 +227,7 @@ export function renderJson(result: SplitResult, options: { files?: Map<number, s
     const scope = scopeOf(chunk, { result });
     return {
       id: chunk.id,
+      ...(result.tree ? { agent: result.tree.agents.get(chunk.id) } : {}),
       ...(chunk.tier ? { tier: chunk.tier } : {}),
       ...(chunk.tier && result.notes[chunk.tier] ? { note: result.notes[chunk.tier] } : {}),
       tokens: chunk.tokens,
@@ -203,6 +248,7 @@ export function renderJson(result: SplitResult, options: { files?: Map<number, s
   const report = { mode: result.mode, maxTokens: result.maxTokens, ...(result.base ? { base: result.base } : {}),
     ...(result.symbol ? { symbol: result.symbol } : {}),
     ...(result.sides ? { sides: result.sides } : {}),
+    ...(result.tree ? { orchestrators: result.tree.orchestrators.map((lead) => ({ ...lead, scope: orchestratorScope(lead, { result }) })) } : {}),
     totalTokens: totalTokens(result.chunks), chunks, warnings: result.warnings,
     ...(result.pathMatchedNone ? { pathMatchedNone: true } : {}) };
   return `${JSON.stringify(report, undefined, 2)}\n`;

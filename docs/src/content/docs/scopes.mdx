@@ -171,7 +171,7 @@ scr/*.ts: any
 
 ### Nested scopes
 
-A dot in a scope file name nests the agent: `a.b.yaml` is a child of `a.yaml`, and `a.b.c.yaml` a child of `a.b.yaml`. Both `.yaml` and `.yml` are read. The orchestrator or tool that plans the agents writes these files.
+A dot in a scope file name nests the agent: `a.b.yaml` is a child of `a.yaml`, and `a.b.c.yaml` a child of `a.b.yaml`. Both `.yaml` and `.yml` are read. The orchestrator or tool that plans the agents writes these files. `sarhad split implement --fanout` writes such scopes for a run of many orchestrators ([split](/sarhad/split/#many-orchestrators)).
 
 - A child's parent must have a scope file. `a.b.yaml` with no `a.yaml` is an ERROR.
 - At most 10 levels. An agent nested deeper is an ERROR.
