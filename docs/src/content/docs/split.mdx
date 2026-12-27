@@ -197,20 +197,32 @@ sarhad split implement . --match skeleton-notimplemented --max-tokens 300 --out 
 ```
 
 ```
-chunk 1 ~239 tokens
-  src/cart.ts:6-9  lineTotal  ~149
-chunk 2 ~239 tokens
-  src/cart.ts:11-14  total  ~149
-chunk 3 ~227 tokens
-  src/money.ts:3-6  add  ~137
-result: 3 chunks, ~705 tokens in 3 units, at most 300 per chunk
+chunk 1 ~256 tokens
+  src/cart.ts:6-9  lineTotal  ~171
+chunk 2 ~258 tokens
+  src/cart.ts:11-14  total  ~169
+chunk 3 ~243 tokens
+  src/money.ts:3-6  add  ~156
+result: 3 chunks, ~757 tokens in 3 units, at most 300 per chunk
 wrote ../impl/chunk-01.md
 wrote ../impl/chunk-02.md
 wrote ../impl/chunk-03.md
 ```
 
+```sh
+$ cat ../impl/chunk-0*.yaml
+src/cart.ts: { edit: [lineTotal], add: ["lineTotal*", "LineTotal*"] }
+src/cart.test.ts: any
+src/cart.ts: { edit: [total], add: ["total*", "Total*"] }
+src/cart.total.test.ts: any
+src/money.ts: { edit: [add], add: ["add*", "Add*"] }
+src/money.test.ts: any
+```
+
 - A unit holds the entity, the comment block above it, and overload signatures right before it.
-- Each chunk's scope allows exactly its entities, with one add pattern each: `src/money.ts: { edit: [add], add: ["add*"] }`. No chunk gets `any` or `add: true`, so the scopes check clean however a file is cut.
+- Each chunk's scope allows exactly its entities. `edit` names each one. `add` names a pattern for its name start, and for a name starting with a lower-case letter also one for its capitalised form: `src/money.ts: { edit: [add], add: ["add*", "Add*"] }`. The capitalised form is left out when another entity of the file is named that way: a file with `total` and `Total` gives `total` only `add: ["total*"]`.
+- For a TypeScript or JavaScript file, the test file beside it gets `any` when it does not exist yet, and `append` when it does. When several chunks share the source file, the first gets `src/plan.test.ts` and each other chunk `src/plan.<its first entity in kebab-case>.test.ts`, as `src/cart.total.test.ts` above.
+- No chunk gets `add: true`, so the scopes check clean however a file is cut.
 - Under each unit, a `## Context in <file>` block shows the declarations of the same file that the entity names: interfaces, types and enums whole, other declarations by their signature, each with its comment. It also shows the file's import statements that the entity or a shown declaration uses (listed as `imports` in the heading, `import:<line>` in `--json`). A use is the name in code: a member name such as `o.format`, an object key, or text in a string or comment is not a use, but a `{@link name}` in a doc comment is, and a Python `from x import *` is shown for every unit of its file. It counts in the budget, shows once per chunk, and is left out when it would take more than half a chunk. Names from other files are not followed.
 - A match in code outside any top-level entity, such as an anonymous default export, is a WARN, not a unit. So is a file with units that differs from HEAD: commit the skeleton before `sarhad start`, or `check` sees its other entities as new code.
 
@@ -219,19 +231,19 @@ wrote ../impl/chunk-03.md
 `--fanout <n>` caps the agents directly under any one agent at `n`. It needs `--out`, at least 2, and runs only with `implement`. With `n` chunks or fewer, the files are `chunk-NN.md` and `chunk-NN.yaml` as above. With more, the chunks go under orchestrators, as many levels as it takes for no agent, the lead included, to have more than `n` agents directly below. `chunk-01.md` is an orchestrator's brief, and `chunk-01.02.md` is an agent that orchestrator leads. Every `.yaml` is a nested scope; an orchestrator's scope is all its agents' scopes merged. More than 10 levels is refused.
 
 ```sh
-sarhad split implement . --match skeleton-notimplemented --max-tokens 200 --fanout 3 --out ../plan
+sarhad split implement . --match skeleton-notimplemented --max-tokens 220 --fanout 3 --out ../plan
 ```
 
 ```
-chunk 1 ~178 tokens
-  src/f1.ts:1-3  f1  ~87
+chunk 1 ~198 tokens
+  src/f1.ts:1-3  f1  ~111
 ...
-chunk 9 ~178 tokens
-  src/f9.ts:1-3  f9  ~87
+chunk 9 ~198 tokens
+  src/f9.ts:1-3  f9  ~111
 orchestrator chunk-01 leads chunk-01.01 to chunk-01.03, 3 chunks
 orchestrator chunk-02 leads chunk-02.01 to chunk-02.03, 3 chunks
 orchestrator chunk-03 leads chunk-03.01 to chunk-03.03, 3 chunks
-result: 9 chunks, ~1602 tokens in 9 units, at most 200 per chunk
+result: 9 chunks, ~1782 tokens in 9 units, at most 220 per chunk
 wrote .../plan/chunk-01.md
 ...
 wrote .../plan/chunk-03.03.md
@@ -240,7 +252,7 @@ wrote .../plan/chunk-03.03.md
 The brief of `chunk-01.md`, an orchestrator with three agents:
 
 ````markdown
-# Orchestrator chunk-01, 3 agents, ~534 tokens
+# Orchestrator chunk-01, 3 agents, ~594 tokens
 
 Hand each agent below its own file and nothing else; an agent that leads others gets its file the same way. Write no code yourself. After each batch run sarhad check on the repository, and send each finding in your part to the agent whose scope holds the file.
 
@@ -249,16 +261,19 @@ In sarhad check, your part is the line named chunk-01; the verdict below it is f
 Scope:
 
 ```yaml
-src/f1.ts: { edit: [f1], add: ["f1*"] }
-src/f2.ts: { edit: [f2], add: ["f2*"] }
-src/f3.ts: { edit: [f3], add: ["f3*"] }
+src/f1.ts: { edit: [f1], add: ["f1*", "F1*"] }
+src/f1.test.ts: any
+src/f2.ts: { edit: [f2], add: ["f2*", "F2*"] }
+src/f2.test.ts: any
+src/f3.ts: { edit: [f3], add: ["f3*", "F3*"] }
+src/f3.test.ts: any
 ```
 
 ## Agents
 
-- chunk-01.01.md, ~178 tokens: src/f1.ts (f1)
-- chunk-01.02.md, ~178 tokens: src/f2.ts (f2)
-- chunk-01.03.md, ~178 tokens: src/f3.ts (f3)
+- chunk-01.01.md, ~198 tokens: src/f1.ts (f1)
+- chunk-01.02.md, ~198 tokens: src/f2.ts (f2)
+- chunk-01.03.md, ~198 tokens: src/f3.ts (f3)
 ````
 
 `--json` reports each orchestrator as `orchestrators`, with its `agent`, `children`, `chunkIds` and `scope`. Each chunk carries its own `agent` name. Copy all the `.yaml` files into `.scopes/`, orchestrators' included, before `sarhad scopes` ([nested scopes](/sarhad/scopes/#nested-scopes)). See [the workflow](/sarhad/workflow/#many-orchestrators) for the run.

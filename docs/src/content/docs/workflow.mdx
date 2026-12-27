@@ -65,22 +65,25 @@ export function render(items: Item[]): string {
 ### 2. Split the stubs into agent units
 ```sh
 $ sarhad split implement . --match skeleton-notimplemented --name fill --max-tokens 400 --out ../plan
-chunk 1 ~327 tokens
-  src/cart.ts:11-13  addItem  ~150
-  src/money.ts:5-7  dollars  ~94
-chunk 2 ~226 tokens
-  src/report.ts:4-6  render  ~136
-result: 2 chunks, ~553 tokens in 3 units, at most 400 per chunk
+chunk 1 ~360 tokens
+  src/cart.ts:11-13  addItem  ~170
+  src/money.ts:5-7  dollars  ~115
+chunk 2 ~243 tokens
+  src/report.ts:4-6  render  ~157
+result: 2 chunks, ~603 tokens in 3 units, at most 400 per chunk
 wrote .../plan/fill-01.md
 wrote .../plan/fill-02.md
 $ cat ../plan/fill-01.yaml
-src/cart.ts: { edit: [addItem], add: ["addItem*"] }
-src/money.ts: { edit: [dollars], add: ["dollars*"] }
+src/cart.ts: { edit: [addItem], add: ["addItem*", "AddItem*"] }
+src/cart.test.ts: any
+src/money.ts: { edit: [dollars], add: ["dollars*", "Dollars*"] }
+src/money.test.ts: any
 $ cat ../plan/fill-02.yaml
-src/report.ts: { edit: [render], add: ["render*"] }
+src/report.ts: { edit: [render], add: ["render*", "Render*"] }
+src/report.test.ts: any
 ```
 
-Two chunks mean two agents. `edit` names the stubs an agent may edit; `add` names the name prefixes it may add. See [split](/sarhad/split/).
+Two chunks mean two agents. `edit` names the stubs an agent may edit; `add` names the name prefixes it may add: each stub's name and its capitalised form. The test file beside each TypeScript file is `any` because the repo has none yet. See [split](/sarhad/split/).
 
 ### 3. Copy the scopes, check them, start
 ```sh
@@ -149,7 +152,7 @@ src/cart.ts
 src/money.ts
   ~ dollars            body +1/-1
   + tax                new                CREEP (tax matches none of fill-01's add patterns) suspect: fill-01
-  plan hint (planner only; an editing agent must not edit .scopes or run start): if fill-01's recorded scope was too narrow, set src/money.ts: { edit: [dollars], add: ["dollars*", "tax*"] } in .scopes/fill-01.yaml, then run 'sarhad start --replan .'
+  plan hint (planner only; an editing agent must not edit .scopes or run start): if fill-01's recorded scope was too narrow, set src/money.ts: { edit: [dollars], add: ["dollars*", "Dollars*", "tax*"] } in .scopes/fill-01.yaml, then run 'sarhad start --replan .'
 src/report.ts
   ~ render             body +2/-1
 result: 1 CREEP, 0 new errors
@@ -395,7 +398,7 @@ sarhad: d02a4e0 (d02a4e084250) does not hold base a4791225042c; the base only mo
 When one lead cannot hand out every agent itself, `split --fanout` nests them. The steps are the same at any depth:
 
 1. The lead commits the skeleton, as in step 1.
-2. `sarhad split implement . --match skeleton-notimplemented --max-tokens 200 --fanout 3 --out ../plan` writes orchestrator briefs `chunk-NN.md`, and agents `chunk-NN.MM.md` under them ([split](/sarhad/split/#many-orchestrators)).
+2. `sarhad split implement . --match skeleton-notimplemented --max-tokens 220 --fanout 3 --out ../plan` writes orchestrator briefs `chunk-NN.md`, and agents `chunk-NN.MM.md` under them ([split](/sarhad/split/#many-orchestrators)).
 3. The lead copies every `.yaml` file into `.scopes/`, the orchestrators' included, then runs `sarhad scopes .` and `sarhad start .` once.
 4. The lead hands each top-level agent its `.md` file. An orchestrator starts one agent per file its brief lists, and hands each one its file.
 5. Every agent runs `sarhad check .`. Its line names the orchestrator whose part a finding is in, so the finding goes to that orchestrator.

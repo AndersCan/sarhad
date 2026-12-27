@@ -31,6 +31,7 @@ export interface SplitResult {
   match?: true; // implement --match: only the matching entities are work
   /** implement --fanout: the chunks' agent names and the orchestrators above them. */
   tree?: Tree;
+  repoFiles?: ReadonlySet<string>; // implement --match: the files that exist, for the test file rules; not part of `--json`
 }
 
 function where(unit: Unit): string {
@@ -54,7 +55,7 @@ interface ScopeOfOptions {
 /** What a chunk may change, for the modes that write a scope: implement, callers and conflict. */
 export function scopeOf(chunk: Chunk, options: ScopeOfOptions): Record<string, ScopeRule> | undefined {
   const { result } = options;
-  if (result.mode === "implement") return chunkScope(chunk, { chunks: result.chunks, ...(result.match ? { match: true } : {}) });
+  if (result.mode === "implement") return chunkScope(chunk, { chunks: result.chunks, ...(result.match ? { match: true } : {}), repoFiles: result.repoFiles });
   if (result.mode === "callers") return callerScope(chunk);
   if (result.mode === "conflict") return conflictScope(chunk, { chunks: result.chunks });
   return undefined;

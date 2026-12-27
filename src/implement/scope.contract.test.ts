@@ -209,8 +209,14 @@ test("chunkScope: with match a file's first chunk owning entities gets edit and 
   const first = chunk(1, { units: [unit("src/a.ts", { entities: ["one"], line: 1 })] });
   const second = chunk(2, { units: [unit("src/a.ts", { entities: ["two"], line: 2 })] });
   const chunks = [first, second];
-  assert.deepEqual(chunkScope(first, { chunks, match: true }), { "src/a.ts": { edit: ["one"], add: ["one*"] } });
-  assert.deepEqual(chunkScope(second, { chunks, match: true }), { "src/a.ts": { edit: ["two"], add: ["two*"] } });
+  assert.deepEqual(chunkScope(first, { chunks, match: true }), {
+    "src/a.ts": { edit: ["one"], add: ["one*", "One*"] },
+    "src/a.test.ts": "any",
+  });
+  assert.deepEqual(chunkScope(second, { chunks, match: true }), {
+    "src/a.ts": { edit: ["two"], add: ["two*", "Two*"] },
+    "src/a.two.test.ts": "any",
+  });
 });
 
 test("chunkScope: with match a chunk owning no entity of a file gets nothing for it", () => {
@@ -223,7 +229,8 @@ test("chunkScope: with match a file held by one chunk owning entities gets edit 
   const a = chunk(1, { units: [unit("src/a.ts", { entities: ["one"], line: 1 })] });
   const b = chunk(2, { units: [unit("src/b.ts", { entities: ["g"], line: 1 })] });
   assert.deepEqual(chunkScope(a, { chunks: [a, b], match: true }), {
-    "src/a.ts": { edit: ["one"], add: ["one*"] },
+    "src/a.ts": { edit: ["one"], add: ["one*", "One*"] },
+    "src/a.test.ts": "any",
   });
 });
 
@@ -237,7 +244,7 @@ test("chunkScope: with match an owned entity with no pattern leaves the add key 
   const a = chunk(1, { units: [unit("src/a.ts", { entities: ["#2"], line: 1 })] });
   const b = chunk(2, { units: [unit("src/b.ts", { entities: ["g"], line: 1 })] });
   const scope = chunkScope(a, { chunks: [a, b], match: true });
-  assert.deepEqual(scope, { "src/a.ts": { edit: ["#2"] } });
+  assert.deepEqual(scope, { "src/a.ts": { edit: ["#2"] }, "src/a.test.ts": "any" });
   assert.deepEqual(Object.keys(scope["src/a.ts"]), ["edit"]);
 });
 
@@ -325,10 +332,11 @@ test("chunkScope: with match a renamed unit adds its old path as any", () => {
   const second = chunk(2, { units: [unit("src/new.ts", { entities: ["h"], line: 2 })] });
   const scope = chunkScope(first, { chunks: [first, second], match: true });
   assert.deepEqual(scope, {
-    "src/new.ts": { edit: ["f"], add: ["f*"] },
+    "src/new.ts": { edit: ["f"], add: ["f*", "F*"] },
+    "src/new.test.ts": "any",
     "src/old.ts": "any",
   });
-  assert.deepEqual(Object.keys(scope), ["src/new.ts", "src/old.ts"]);
+  assert.deepEqual(Object.keys(scope), ["src/new.ts", "src/new.test.ts", "src/old.ts"]);
 });
 
 test("chunkScope: a file this chunk does not hold has no key", () => {

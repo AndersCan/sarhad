@@ -9,7 +9,8 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { callerUnits } from "../callers/find.ts";
 import { config } from "../config.ts";
 import { estimateTokens } from "./tokens.ts";
-import { conflictState, git } from "../git.ts";
+import { conflictState, git, gitFields } from "../git.ts";
+import { candidatePatternsOf, type ScopeRule, testFileOf } from "../implement/scope.ts";
 import { describeSides, type Sides, sidesText } from "./conflict/sides.ts";
 import { conflictScopeWarnings } from "./conflict/scope.ts";
 import { globRe } from "../scopes.ts";
@@ -92,14 +93,21 @@ function unitBudget(command: SplitCommand, options: UnitBudgetOptions): number {
 interface ScopeCostOptions {
   /** implement: the scope may name add patterns, one per entity. */
   patterns: boolean;
+  /** implement --match: the scope may also name capitalised patterns and a test file. */
+  match: boolean;
   /** The units' share of a chunk: a context over half of it is dropped, since every part of the unit would repeat it. */
   budget: number;
 }
 
 function withScopeCost(units: Unit[], options: ScopeCostOptions): Unit[] {
   return units.map((unit) => {
-    const add = options.patterns && unit.entities.length > 0 ? { add: unit.entities.map((name) => `${name}*`) } : {};
-    const scope = estimateTokens(scopeYaml({ [unit.file]: { edit: unit.entities, ...add } }));
+    const patterns = options.match ? unit.entities.flatMap(candidatePatternsOf) : unit.entities.map((name) => `${name}*`);
+    const add = options.patterns && unit.entities.length > 0 ? { add: patterns } : {};
+    const rules: Record<string, ScopeRule> = { [unit.file]: { edit: unit.entities, ...add } };
+    // The longest name the test file can get, so the chunk stays in its budget whichever it gets.
+    const test = options.match && unit.entities.length > 0 ? testFileOf(unit.file, { owner: unit.entities[0] }) : undefined;
+    if (test !== undefined) rules[test] = "append";
+    const scope = estimateTokens(scopeYaml(rules));
     const context = unit.context ? estimateTokens(`\n${contextText(unit, { shown: new Set() })}\n`) : 0;
     const withContext = unit.tokens + scope + context;
     if (unit.context && context > options.budget / 2) {
@@ -129,7 +137,7 @@ async function unitsFor(command: SplitCommand, options: UnitsForOptions): Promis
     case "conflict": return { ok: true, units: await conflictUnits(repo, { patterns, budget }) };
     case "implement": {
       const found = await implementUnits(repo, { patterns, match: command.match });
-      return { ok: true, units: withScopeCost(found.units, { patterns: true, budget }), warnings: found.warnings };
+      return { ok: true, units: withScopeCost(found.units, { patterns: true, match: command.match !== undefined, budget }), warnings: found.warnings };
     }
     case "callers": return callersFound(command, { repo, patterns });
     default: return isNever(command.mode);
@@ -149,7 +157,7 @@ function connectServer(top: string): Promise<Session | undefined> {
 async function callersFound(command: SplitCommand, options: CallersFoundOptions): Promise<Found> {
   if (command.symbol === undefined) return { ok: false, message: "split callers needs --symbol <file>::<name>" };
   const found = await callerUnits(options.repo, { symbol: command.symbol, patterns: options.patterns, connect: connectServer });
-  return found.ok ? { ok: true, units: withScopeCost(found.units, { patterns: false, budget: unitBudget(command, {}) }), ...(found.warnings ? { warnings: found.warnings } : {}) } : found;
+  return found.ok ? { ok: true, units: withScopeCost(found.units, { patterns: false, match: false, budget: unitBudget(command, {}) }), ...(found.warnings ? { warnings: found.warnings } : {}) } : found;
 }
 
 function isNever(value: never): never {
@@ -287,7 +295,10 @@ export async function split(command: SplitCommand, options: { repo: string }): P
   const notes = Object.fromEntries(TIERS.flatMap((tier) => (policy[tier].note ? [[tier, policy[tier].note]] : [])));
   const draft: SplitResult = { mode: command.mode, maxTokens: command.maxTokens, ...(base ? { base } : {}), notes, chunks, warnings: [] };
   if (command.symbol) draft.symbol = symbolText(command.symbol);
-  if (command.match) draft.match = true;
+  if (command.match) {
+    draft.match = true;
+    draft.repoFiles = new Set(gitFields(repo, { args: ["ls-files", "-z", "--full-name", "--cached", "--others", "--exclude-standard", "--", ":/"], input: "" }));
+  }
   if (sides) draft.sides = sides;
   if (command.fanout !== undefined) {
     draft.tree = planTree(chunks.map((chunk) => chunk.id), { fanout: command.fanout, prefix });

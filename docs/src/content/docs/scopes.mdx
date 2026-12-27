@@ -234,10 +234,11 @@ In the [workflow](/sarhad/workflow/), `sarhad split implement <repo> --match <re
 
 ```yaml
 # .scopes/impl-01.yaml
-src/cart.ts: { edit: [lineTotal], add: ["lineTotal*"] }
+src/cart.ts: { edit: [lineTotal], add: ["lineTotal*", "LineTotal*"] }
+src/cart.test.ts: any
 ```
 
-With `split implement --match`, chunk scopes use add patterns and never `any` or `add: true`, so chunks from one split check clean together. On a recorded base, a chunk scope that overlaps an existing scope makes `start` exit 2: pick files no scope covers, or narrow the split with `--path`. On a first start with no record, the overlap only prints the ERROR and `start` exits 0 ([split](/sarhad/split/)).
+With `split implement --match`, chunk scopes use add patterns and never `add: true`. A TypeScript or JavaScript file's test file gets `any` or `append` ([split](/sarhad/split/#only-the-entities-still-to-write)), so chunks from one split check clean together. On a recorded base, a chunk scope that overlaps an existing scope makes `start` exit 2: pick files no scope covers, or narrow the split with `--path`. On a first start with no record, the overlap only prints the ERROR and `start` exits 0 ([split](/sarhad/split/)).
 
 If the scope files differ from the record in a way a layer may not (a widening, or a recorded file changed or removed), `start` exits 2 and records nothing, naming each refused agent and the reason. Each reason is one of `removed since recorded`, `changed since recorded`, `matches changed file <file>`, `leaves <file> unclaimed`, `overlaps <agent> on <glob>`, `parent <agent> has no scope file`, `parent <agent> refused`, `reaches outside <parent>: <glob>`, `has an empty name part`, `nests deeper than 10 levels`, `claims <file>::<entity>, which the recorded scopes leave CREEP`, or `scopes do not read`.
 
