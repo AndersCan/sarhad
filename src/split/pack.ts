@@ -16,6 +16,8 @@ export interface Context {
   rows: Row[];
   /** An import statement of the file that a unit's entities or shown declarations use. */
   import?: true;
+  /** The file that declares it, when that is not the unit's own. */
+  from?: string;
 }
 
 export interface Unit {
