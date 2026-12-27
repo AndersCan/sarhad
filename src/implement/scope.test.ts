@@ -44,7 +44,8 @@ test("chunkScope: with match a later chunk's renamed unit adds no old path", () 
     unit("src/new.ts", { entities: ["h"], line: 2, extra: { renamedFrom: "src/old.ts" } }),
   ] });
   assert.deepEqual(chunkScope(second, { chunks: [first, second], match: true }), {
-    "src/new.ts": { edit: ["h"], add: ["h*"] },
+    "src/new.ts": { edit: ["h"], add: ["h*", "H*"] },
+    "src/new.h.test.ts": "any",
   });
 });
 

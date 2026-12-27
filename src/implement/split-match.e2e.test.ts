@@ -83,7 +83,7 @@ interface JsonChunk {
 /** Splits the stubs with a budget that puts each in a chunk of its own, then copies the scopes into `.scopes/`. */
 function splitIntoScopes(repo: string): JsonChunk[] {
   const out = mkdtempSync(join(tmpdir(), "sarhad-match-out-"));
-  const run = sarhad(["split", "implement", ".", "--match", "skeleton-notimplemented", "--max-tokens", "300", "--out", out, "--json"], { cwd: repo });
+  const run = sarhad(["split", "implement", ".", "--match", "skeleton-notimplemented", "--max-tokens", "360", "--out", out, "--json"], { cwd: repo });
   assert.equal(run.status, 0, run.stderr);
   mkdirSync(join(repo, ".scopes"));
   for (const name of readdirSync(out).filter((file) => file.endsWith(".yaml"))) cpSync(join(out, name), join(repo, ".scopes", name));
@@ -96,15 +96,21 @@ test("split implement --match: only the stubs are work, each chunk's scope allow
   const work = chunks.flatMap((chunk) => chunk.units.flatMap((unit) => unit.entities.map((name) => `${unit.file}::${name}`)));
   work.sort();
   assert.deepEqual(work, ["src/cart.ts::lineTotal", "src/cart.ts::total", "src/money.ts::add"]);
-  const edits = chunks.flatMap((chunk) => Object.entries(chunk.scope).flatMap(([file, rule]) => (rule === "any" ? [`${file}: any`] : rule.edit.map((name) => `${file}::${name}`))));
+  const edits = chunks.flatMap((chunk) => Object.entries(chunk.scope).flatMap(([file, rule]) => (rule === "any" ? [] : rule.edit.map((name) => `${file}::${name}`))));
   edits.sort();
   assert.deepEqual(edits, work, "every stub in exactly one edit list, and nothing else");
+  const testFiles = chunks.flatMap((chunk) => Object.entries(chunk.scope).flatMap(([file, rule]) => (rule === "any" ? [`${file}: any`] : [])));
+  assert.deepEqual(testFiles.sort(), ["src/cart.test.ts: any", "src/cart.total.test.ts: any", "src/money.test.ts: any"], "each chunk's test file is any: the first entity's chunk takes the plain name, a later one its own entity's");
   const cartChunks = chunks.filter((chunk) => chunk.scope["src/cart.ts"] !== undefined);
   assert.equal(cartChunks.length, 2, "src/cart.ts is cut over two chunks");
   for (const chunk of chunks) {
-    for (const rule of Object.values(chunk.scope)) {
-      assert.ok(rule !== "any", `chunk ${chunk.id}: no any`);
-      assert.deepEqual(rule.add, rule.edit.map((name) => `${name}*`), `chunk ${chunk.id}: an add pattern per stub`);
+    for (const [file, rule] of Object.entries(chunk.scope)) {
+      if (rule === "any") continue;
+      const expected = rule.edit.flatMap((name) => {
+        const capped = name.charAt(0).toUpperCase() + name.slice(1);
+        return [`${name}*`, `${capped}*`];
+      });
+      assert.deepEqual(rule.add, expected, `chunk ${chunk.id}: ${file} adds a pattern and its capitalised one per stub`);
     }
   }
   const totalChunk = chunks.find((chunk) => chunk.units.some((unit) => unit.entities.includes("total")));

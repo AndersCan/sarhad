@@ -27,7 +27,7 @@ sarhad split conflict . --max-tokens 8000 --out ../conflict   # hand each merge 
 sarhad rebase main .                                          # after the agents' commits are rebased onto main
 ```
 
-`split implement --match` keeps only the top-level entities whose text matches the regex, here the stubs that still throw `skeleton-notimplemented`. The rest of each file is context. Each chunk's scope lists its entities under `edit` and allows `add: ["name*"]`, so a chunk can add helpers that start with a stub's name.
+`split implement --match` keeps only the top-level entities whose text matches the regex, here the stubs that still throw `skeleton-notimplemented`. The rest of each file is context. Each chunk's scope lists its entities under `edit` and allows `add: ["name*", "Name*"]`, so a chunk can add helpers that start with a stub's name or its capitalised form.
 
 Each agent's allowed edits live in `.scopes/<agent>.yaml`, one file per agent. [Scopes](/sarhad/scopes/) gives the format, and [Split](/sarhad/split/) covers the `split` command. The [swarm workflow](/sarhad/workflow/) walks through a full run.
 
