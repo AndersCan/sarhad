@@ -19,6 +19,7 @@ import { sameApi } from "./api-order.ts";
 import { type Finding, scopeFindings } from "./overlap.ts";
 import { nestFindings } from "./grant/grant.ts";
 import { agentsOf, containersOf } from "./nest/names.ts";
+import { subtotalLines, subtotalsOf } from "./nest/subtotals.ts";
 import { copyProjectFiles } from "./plugins/project-files.ts";
 import { newDiags, type Plugin, type Snapshot, type ApiEntry, type Diag } from "./plugins/types.ts";
 import { tscChannel, typescript } from "./plugins/typescript.ts";
@@ -1439,10 +1440,12 @@ async function check(input: string, asJson: boolean): Promise<number> {
     if (finding.level === "ERROR" && isAdded) scopeErrors.push(finding);
   }
   const exit = creep || errors.length || scopeErrors.length ? 1 : 0;
+  // Each orchestrator's part, beside the verdict and never instead of it: a stray edit can sit outside every part.
+  const subtotals = containers.size > 0 ? subtotalsOf(rows, { scopes, containers, errors }) : undefined;
 
   if (asJson) {
     const changeRows = reported.map((row) => ({ ...row, oldTop: undefined }));
-    console.log(JSON.stringify({ base, replans, changes: changeRows, planHints: hints, cosmetic, apiChanges, newErrors: errors, scopeErrors, warnings,
+    console.log(JSON.stringify({ base, replans, changes: changeRows, planHints: hints, cosmetic, apiChanges, newErrors: errors, scopeErrors, warnings, ...(subtotals ? { subtotals } : {}),
       timings: Object.fromEntries(nowSnaps.map((s) => [s.plugin, s.ms])), exit }, null, 2));
     return exit;
   }
@@ -1482,6 +1485,7 @@ async function check(input: string, asJson: boolean): Promise<number> {
   }
   for (const warning of warnings) say(`WARN ${warning}`);
   printFindings(scopeErrors);
+  if (subtotals) for (const line of subtotalLines(subtotals)) say(line);
   const short = base.slice(0, 12);
   const errorWord = errors.length === 1 ? "error" : "errors";
   const changeWord = rows.length === 1 ? "change" : "changes";

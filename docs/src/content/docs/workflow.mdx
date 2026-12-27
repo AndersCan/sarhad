@@ -389,3 +389,16 @@ The base only moves forward; an older base is refused with exit 2 (see [rebase](
 $ sarhad rebase d02a4e0 .
 sarhad: d02a4e0 (d02a4e084250) does not hold base a4791225042c; the base only moves forward, onto the commit the branch was rebased onto
 ```
+
+## Many orchestrators
+
+When one lead cannot hand out every agent itself, `split --fanout` nests them. The steps are the same at any depth:
+
+1. The lead commits the skeleton, as in step 1.
+2. `sarhad split implement . --match skeleton-notimplemented --max-tokens 200 --fanout 3 --out ../plan` writes orchestrator briefs `chunk-NN.md`, and agents `chunk-NN.MM.md` under them ([split](/sarhad/split/#many-orchestrators)).
+3. The lead copies every `.yaml` file into `.scopes/`, the orchestrators' included, then runs `sarhad scopes .` and `sarhad start .` once.
+4. The lead hands each top-level agent its `.md` file. An orchestrator starts one agent per file its brief lists, and hands each one its file.
+5. Every agent runs `sarhad check .`. Its line names the orchestrator whose part a finding is in, so the finding goes to that orchestrator.
+6. The lead's last `sarhad check .` must exit 0.
+
+A nested scope without its parent is an ERROR, so copy the orchestrators' files with the rest. See [scopes](/sarhad/scopes/#nested-scopes).

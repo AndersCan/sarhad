@@ -165,6 +165,25 @@ The text report is coloured only when stdout is a terminal. A pipe or `NO_COLOR`
 | `tsc:` line | red when it adds errors, dim when none |
 | `result:` | green when clean, red and bold otherwise |
 
+### Nested scopes
+
+When one scope holds others (`a.b.yaml` inside `a.yaml`), `check` prints one line per orchestrator, the scope that has others inside it, just above the verdict. This run had two stray edits:
+
+```
+chunk-01: 3 changes, 1 CREEP, 0 new errors
+chunk-02: 3 changes, 0 CREEP, 0 new errors
+chunk-03: 3 changes, 0 CREEP, 0 new errors
+outside every part: 1 CREEP, 0 new errors
+result: 2 CREEP, 0 new errors
+```
+
+- `changes`: the changes an agent below the orchestrator claims.
+- `CREEP` and `new errors`: those in a file that the orchestrator's scope or a scope below it matches. A stray edit in a shared file counts in each part that shares it, whoever made it. A finding also counts in every orchestrator above it, so the lines do not add up to the total.
+- `outside every part`: CREEP and new errors in files that no orchestrator's scope matches. They are the lead's. The line shows only when there is something.
+- A deeper orchestrator is indented two spaces per level.
+
+The verdict and the exit status cover the whole tree. A part with zeros does not mean the tree is clean. Flat scopes print none of these lines.
+
 ### Result and exit codes
 
 The last line is the verdict:
@@ -185,7 +204,7 @@ Exit codes for `check`:
 
 ### `--json`
 
-`sarhad check <repo> --json` prints one object: `base`, `replans`, `changes`, `planHints`, `cosmetic`, `apiChanges`, `newErrors`, `scopeErrors` (the scope ERRORs on files the base does not hold yet, as `scopes --json` prints them), `warnings`, `timings` (milliseconds per plugin) and `exit`. `replans` is how many times `start --replan` replaced this base's recorded scopes; on a base that recorded none, a first plan counts as one when edits are pending or with `--keep-base`. It is 0 when never. Above 0, the first `warnings` entry says so. Each `changes` entry is one row, such as this one from the run above:
+`sarhad check <repo> --json` prints one object: `base`, `replans`, `changes`, `planHints`, `cosmetic`, `apiChanges`, `newErrors`, `scopeErrors` (the scope ERRORs on files the base does not hold yet, as `scopes --json` prints them), `warnings`, `timings` (milliseconds per plugin), `subtotals` and `exit`. `subtotals` is absent for flat scopes; with nested scopes it has `parts`, one per orchestrator with `agent`, `changes`, `creep` and `errors`, and `outside` with `creep` and `errors`, the numbers of the [Nested scopes](#nested-scopes) lines. `replans` is how many times `start --replan` replaced this base's recorded scopes; on a base that recorded none, a first plan counts as one when edits are pending or with `--keep-base`. It is 0 when never. Above 0, the first `warnings` entry says so. Each `changes` entry is one row, such as this one from the run above:
 
 ```json
 {

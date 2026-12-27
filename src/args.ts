@@ -21,10 +21,10 @@ export const USAGE = {
   check: "usage: sarhad check [<repo>] [--json]",
   rebase: "usage: sarhad rebase <onto> [<repo>]",
   scopes: "usage: sarhad scopes [<repo>] [--json]",
-  split: "usage: sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--symbol <file>::<name>] [--path <glob>]... [--match <regex>]... [--out <dir>] [--name <prefix>] [--json]",
+  split: "usage: sarhad split <review|conflict|implement|callers> [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--symbol <file>::<name>] [--path <glob>]... [--match <regex>]... [--out <dir>] [--name <prefix>] [--fanout <n>] [--json]",
   "split review": "usage: sarhad split review [<repo>] --max-tokens <n> [--base <rev>] [--tiers <file>] [--path <glob>]... [--out <dir>] [--name <prefix>] [--json]",
   "split conflict": "usage: sarhad split conflict [<repo>] --max-tokens <n> [--path <glob>]... [--out <dir>] [--name <prefix>] [--json]",
-  "split implement": "usage: sarhad split implement [<repo>] --max-tokens <n> [--path <glob>]... [--match <regex>]... [--out <dir>] [--name <prefix>] [--json]",
+  "split implement": "usage: sarhad split implement [<repo>] --max-tokens <n> [--path <glob>]... [--match <regex>]... [--out <dir>] [--name <prefix>] [--fanout <n>] [--json]",
   "split callers": "usage: sarhad split callers [<repo>] --max-tokens <n> --symbol <file>::<name> [--path <glob>]... [--out <dir>] [--name <prefix>] [--json]",
 };
 
@@ -121,6 +121,12 @@ const OPTION_ENTRIES: { topics: HelpTopic[]; text: string }[] = [
                     chunk), so chunk sets from several splits can sit in one
                     .scopes/; a run removes only the files of its own prefix
 ` },
+  { topics: ["split", "split implement"], text: `  --fanout <n>      split implement --out: when there are more than <n> chunks,
+                    put them under orchestrators, as many levels as it takes
+                    for each to lead at most <n> agents: <prefix>-01.md is
+                    an orchestrator's brief and <prefix>-01.02.md an agent
+                    it leads, each with its nested .yaml scope
+` },
   { topics: ALL_TOPICS, text: `  -h, --help   show this help and exit
 ` },
   { topics: [], text: `  --version    print the version and exit
@@ -188,7 +194,7 @@ export const HELP = helpText();
 const COMMANDS = ["start", "check", "rebase", "scopes", "split"];
 const SPLIT_MODES = ["review", "conflict", "implement", "callers"] as const;
 // Every split option takes a value.
-const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out", "symbol", "name", "match"];
+const SPLIT_OPTIONS = ["max-tokens", "base", "tiers", "path", "out", "symbol", "name", "match", "fanout"];
 
 type Values = ReturnType<typeof nodeParseArgs>["values"];
 type Flags = { json: boolean; replan: boolean; keepBase: boolean; positionals: string[]; values: Values };
@@ -197,7 +203,7 @@ type Broken = { word: string | undefined; unknownOption: string | undefined; mes
 
 const NODE_OPTIONS = {
   json: { type: "boolean" }, replan: { type: "boolean" }, "keep-base": { type: "boolean" }, "max-tokens": { type: "string" }, base: { type: "string" },
-  tiers: { type: "string" }, path: { type: "string", multiple: true }, match: { type: "string", multiple: true }, out: { type: "string" }, symbol: { type: "string" }, name: { type: "string" },
+  tiers: { type: "string" }, path: { type: "string", multiple: true }, match: { type: "string", multiple: true }, out: { type: "string" }, symbol: { type: "string" }, name: { type: "string" }, fanout: { type: "string" },
 } as const;
 
 // The one unsafe call: node:util throws on an unknown option, and that comes back as a value.
@@ -339,7 +345,7 @@ function splitOf(flags: Flags): Parsed {
   if (typeof raw !== "string") return splitError("split needs --max-tokens <n>");
   if (!/^[1-9]\d*$/.test(raw)) return splitError(`--max-tokens must be a positive whole number, not "${raw}"`);
   if (!Number.isSafeInteger(Number(raw))) return splitError(`--max-tokens must be at most ${Number.MAX_SAFE_INTEGER}`);
-  const { base, tiers, out, path, symbol, name, match } = flags.values;
+  const { base, tiers, out, path, symbol, name, match, fanout } = flags.values;
   const emptyOptions = [
     { name: "base", empty: base === "" },
     { name: "tiers", empty: tiers === "" },
@@ -348,6 +354,7 @@ function splitOf(flags: Flags): Parsed {
     { name: "path", empty: Array.isArray(path) && path.some((glob) => glob === "") },
     { name: "name", empty: name === "" },
     { name: "match", empty: Array.isArray(match) && match.some((source) => source === "") },
+    { name: "fanout", empty: fanout === "" },
   ];
   const emptyOption = emptyOptions.find((option) => option.empty);
   if (emptyOption !== undefined) return splitError(`--${emptyOption.name} needs a value`);
@@ -357,6 +364,10 @@ function splitOf(flags: Flags): Parsed {
   if (mode !== "callers" && symbol !== undefined) return splitError(`--symbol is for split callers, not ${mode}`);
   if (mode === "callers" && typeof symbol !== "string") return splitError("split callers needs --symbol <file>::<name>");
   if (mode !== "implement" && match !== undefined) return splitError(`--match is for split implement, not ${mode}`);
+  if (mode !== "implement" && fanout !== undefined) return splitError(`--fanout is for split implement, not ${mode}`);
+  if (fanout !== undefined && out === undefined) return splitError("--fanout is for --out; give --out <dir> too");
+  const isFanout = typeof fanout === "string" && /^[1-9]\d*$/.test(fanout) && Number(fanout) >= 2 && Number.isSafeInteger(Number(fanout));
+  if (fanout !== undefined && !isFanout) return splitError(`--fanout must be a whole number of at least 2, not "${String(fanout)}"`);
   const patterns = Array.isArray(match) ? compileMatch(match.filter((source) => typeof source === "string")) : { ok: true as const, patterns: [] };
   if (!patterns.ok) return splitError(patterns.message);
   const parsed = typeof symbol === "string" ? parseSymbol(symbol) : undefined;
@@ -372,6 +383,7 @@ function splitOf(flags: Flags): Parsed {
   const optional = { base: text(base), tiers: text(tiers), out: text(out), name: prefix };
   for (const [key, value] of Object.entries(optional)) if (value !== undefined) Object.assign(command, { [key]: value });
   if (parsed) command.symbol = parsed.symbol;
+  if (fanout !== undefined) command.fanout = Number(fanout);
   if (patterns.patterns.length > 0) command.match = patterns.patterns;
   return { ok: true, cmd: { kind: "split", ...command } };
 }
