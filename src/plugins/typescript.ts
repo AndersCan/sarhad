@@ -319,7 +319,8 @@ function planEntries(options: PlanEntriesOptions): EntryPlan {
 /** The child's results by job id; a child that did not exit 0 with JSON on stdout gives none. */
 function childResults(child: SpawnSyncReturns<string>): Map<string, ChildResult> {
   const results = new Map<string, ChildResult>();
-  if (child.error || child.status !== 0 || child.signal !== null) return results;
+  const failed = child.error !== undefined || child.status !== 0 || child.signal !== null;
+  if (failed) return results;
   let parsed: ChildResult[];
   try {
     parsed = JSON.parse(child.stdout);
