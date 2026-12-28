@@ -3,7 +3,20 @@
 export type Diag = { file: string; line: number; code: string; msg: string };
 /** One public declaration, keyed like entities: file plus top-level path. `decl` is normalized text. */
 export type ApiEntry = { file: string; path: string; decl: string };
-export type Snapshot = { plugin: string; api: ApiEntry[]; diags: Diag[]; ms: number };
+/** One export of an entry point: the name, and where it is declared (aliases followed). */
+export interface EntryName { name: string; file?: string; path?: string }
+/** The exports of one package entry point, `hono/ssg`. `file` is its TypeScript source. */
+export interface EntryExports { id: string; file: string; names: EntryName[] }
+export interface SkippedEntry { id: string; reason: string }
+/** `entries` and `skippedEntries` are absent in a cache an older sarhad wrote. */
+export type Snapshot = {
+  plugin: string;
+  api: ApiEntry[];
+  diags: Diag[];
+  ms: number;
+  entries?: EntryExports[];
+  skippedEntries?: SkippedEntry[];
+};
 
 export interface Plugin {
   id: string;

@@ -1,12 +1,16 @@
 // TypeScript 7 (native). One tsc run per checkout gives both the errors and the .d.ts API:
 // declaration emit type-checks the whole program.
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { join, resolve, relative, dirname } from "node:path";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { join, resolve, relative, dirname, extname, posix } from "node:path";
+import { fileURLToPath } from "node:url";
 import { config } from "../config.ts";
 import { extract } from "../entities.ts";
 import type { Channel } from "../lsp/session.ts";
-import type { Plugin, Diag, ApiEntry } from "./types.ts";
+import type { Plugin, Diag, ApiEntry, EntryExports, SkippedEntry } from "./types.ts";
+import { entriesOf, sourceOf, type PackageJson } from "./entries.ts";
+import { gitFields } from "../git.ts";
+import type { ChildInput, ChildResult, EntryJob } from "./compiler-child.ts";
 
 function walk(d: string, out: string[] = []) {
   if (existsSync(d)) for (const e of readdirSync(d, { withFileTypes: true })) {
@@ -199,6 +203,86 @@ export function tscChannel(options: TscChannelOptions): Channel {
   };
 }
 
+/** The `package.json` files under `dir` that git does not ignore, relative to it. */
+function packageFiles(dir: string): string[] {
+  const listed = gitFields(dir, { args: ["ls-files", "-co", "--exclude-standard", "-z"], input: "" });
+  return listed.filter((file) => file === "package.json" || file.endsWith("/package.json"));
+}
+
+/** The nearest tsconfig.json from `folder` upward, stopping at `top`, which must hold one (the plugin applies only then). */
+function projectOf(options: { folder: string; top: string }): string {
+  const { top } = options;
+  let folder = options.folder;
+  while (!existsSync(join(folder, "tsconfig.json")) && folder !== top) folder = dirname(folder);
+  return join(folder, "tsconfig.json");
+}
+
+interface EntryPlan {
+  jobs: EntryJob[];
+  files: Map<string, string>; // job id -> source path relative to `dir`
+  skipped: SkippedEntry[];
+}
+
+/** The package entry points under `dir`: one job per entry with a TypeScript source, the rest skipped with a reason. */
+function planEntries(dir: string): EntryPlan {
+  const plan: EntryPlan = { jobs: [], files: new Map(), skipped: [] };
+  for (const manifest of packageFiles(dir)) {
+    const pkg: PackageJson = JSON.parse(readFileSync(join(dir, manifest), "utf8"));
+    if (typeof pkg.name !== "string") continue;
+    const folder = posix.dirname(manifest);
+    const isFile = (path: string) => statSync(join(dir, folder, path), { throwIfNoEntry: false })?.isFile() ?? false;
+    const config = projectOf({ folder: join(dir, folder), top: dir });
+    for (const entry of entriesOf(pkg)) {
+      if (entry.pattern) {
+        plan.skipped.push({ id: entry.id, reason: "pattern" });
+        continue;
+      }
+      const source = entry.targets.map((target) => sourceOf(target, { isFile })).find((found) => found !== undefined);
+      if (source === undefined) {
+        plan.skipped.push({ id: entry.id, reason: "no TypeScript source" });
+        continue;
+      }
+      const relativeSource = posix.join(folder, source);
+      plan.files.set(entry.id, relativeSource);
+      plan.jobs.push({ id: entry.id, file: join(dir, relativeSource), config });
+    }
+  }
+  return plan;
+}
+
+/** The exports of each planned entry, from one compiler child; a child that crashes or times out skips them all. */
+function readEntries(dir: string): { entries: EntryExports[]; skippedEntries: SkippedEntry[] } {
+  const plan = planEntries(dir);
+  const skippedEntries = plan.skipped;
+  if (plan.jobs.length === 0) return { entries: [], skippedEntries };
+  const input: ChildInput = { top: dir, entries: plan.jobs };
+  const ext = extname(fileURLToPath(import.meta.url));
+  const child = spawnSync(process.execPath, [fileURLToPath(new URL(`./compiler-child${ext}`, import.meta.url))], {
+    input: JSON.stringify(input), encoding: "utf8", maxBuffer: 1 << 28, timeout: config.tscTimeoutMs, killSignal: "SIGKILL",
+  });
+  const results = childResults(child);
+  const entries: EntryExports[] = [];
+  for (const job of plan.jobs) {
+    const result = results.get(job.id);
+    const file = plan.files.get(job.id) ?? job.file;
+    if (result === undefined || "reason" in result) {
+      skippedEntries.push({ id: job.id, reason: result?.reason ?? "compiler API failed" });
+    } else {
+      entries.push({ id: job.id, file, names: result.names });
+    }
+  }
+  return { entries, skippedEntries };
+}
+
+/** The child's results by job id; a child that did not exit 0 with JSON on stdout gives none. */
+function childResults(child: SpawnSyncReturnsOf): Map<string, ChildResult> {
+  const results = new Map<string, ChildResult>();
+  if (child.error || child.status !== 0 || child.signal !== null) return results;
+  const parsed: ChildResult[] = JSON.parse(child.stdout);
+  for (const result of parsed) results.set(result.id, result);
+  return results;
+}
+
 export const typescript: Plugin = {
   id: "tsc",
   applies: (dir) => existsSync(join(dir, "tsconfig.json")),
@@ -234,6 +318,7 @@ export const typescript: Plugin = {
       for (const entry of await dtsApi({ file: f, text: readFileSync(f, "utf8") })) api.push({ file, ...entry });
     }
     const reported = dropDeclarationErrors({ diags, declares: declares({ dir }) });
-    return { plugin: "tsc", api, diags: reported, ms: Date.now() - t0 };
+    const { entries, skippedEntries } = readEntries(dir);
+    return { plugin: "tsc", api, diags: reported, ms: Date.now() - t0, entries, skippedEntries };
   },
 };

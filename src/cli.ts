@@ -120,7 +120,12 @@ function rootRelative(snapshot: Snapshot, options: RootRelativeOptions): Snapsho
   for (const entry of snapshot.api) api.push({ ...entry, file: posix.normalize(prefix + entry.file) });
   const diags: Diag[] = [];
   for (const diag of snapshot.diags) diags.push({ ...diag, file: posix.normalize(prefix + diag.file) });
-  return { ...snapshot, api, diags };
+  const entries = snapshot.entries?.map((entry) => ({
+    ...entry,
+    file: posix.normalize(prefix + entry.file),
+    names: entry.names.map((name) => ({ ...name, file: name.file === undefined ? undefined : posix.normalize(prefix + name.file) })),
+  }));
+  return { ...snapshot, api, diags, entries };
 }
 
 async function snapshotAll(dir: string, plugins: Plugin[]) {
@@ -902,7 +907,7 @@ interface CommitSnapshot {
 }
 
 function emptySnapshot(plugin: Plugin): Snapshot {
-  return { plugin: plugin.id, api: [], diags: [], ms: 0 };
+  return { plugin: plugin.id, api: [], diags: [], ms: 0, entries: [] };
 }
 
 /** The plugins' snapshots of a commit, from a checkout of it, with paths relative to its root's `prefix` folder as start writes them. */
