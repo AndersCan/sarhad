@@ -1,14 +1,15 @@
 // TypeScript 7 (native). One tsc run per checkout gives both the errors and the .d.ts API:
 // declaration emit type-checks the whole program.
-import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { join, resolve, relative, dirname, extname, posix } from "node:path";
+import { dirname, extname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "../config.ts";
 import { extract } from "../entities.ts";
 import type { Channel } from "../lsp/session.ts";
-import type { Plugin, Diag, ApiEntry, EntryExports, SkippedEntry } from "./types.ts";
-import { entriesOf, sourceOf, type PackageJson } from "./entries.ts";
+import type { ApiEntry, Diag, EntryExports, Plugin, SkippedEntry } from "./types.ts";
+import { entriesOf, type PackageEntry, sourceOf } from "./entries.ts";
+import { parsePackageJson } from "./parse-package-json.ts";
 import { gitFields } from "../git.ts";
 import type { ChildInput, ChildResult, EntryJob } from "./compiler-child.ts";
 
@@ -203,84 +204,162 @@ export function tscChannel(options: TscChannelOptions): Channel {
   };
 }
 
+/** The filesystem and child-process calls of the entry reader. `unsafeEntryIo` makes them for real; tests can pass others. */
+export interface EntryIo {
+  listFiles: (dir: string) => string[]; // the files git does not ignore, relative to dir
+  isFile: (path: string) => boolean;
+  readManifest: (path: string) => string | undefined; // undefined when the file is gone
+  runChild: (input: string) => SpawnSyncReturns<string>;
+}
+
+function unsafeListFiles(dir: string): string[] {
+  return gitFields(dir, { args: ["ls-files", "-co", "--exclude-standard", "-z"], input: "" });
+}
+
+function unsafeIsFile(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+function unsafeReadManifest(path: string): string | undefined {
+  return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+}
+
+/** The compiler child next to this file: compiler-child.ts in the repo, compiler-child.js in dist. */
+function childFile(): string {
+  const ext = extname(fileURLToPath(import.meta.url));
+  return fileURLToPath(new URL(`./compiler-child${ext}`, import.meta.url));
+}
+
+function unsafeRunChild(input: string): SpawnSyncReturns<string> {
+  return spawnSync(process.execPath, [childFile()], {
+    input, encoding: "utf8", maxBuffer: 1 << 28, timeout: config.tscTimeoutMs, killSignal: "SIGKILL",
+  });
+}
+
+export const unsafeEntryIo: EntryIo = {
+  listFiles: unsafeListFiles,
+  isFile: unsafeIsFile,
+  readManifest: unsafeReadManifest,
+  runChild: unsafeRunChild,
+};
+
 /** The `package.json` files under `dir` that git does not ignore, relative to it. */
-function packageFiles(dir: string): string[] {
-  const listed = gitFields(dir, { args: ["ls-files", "-co", "--exclude-standard", "-z"], input: "" });
-  return listed.filter((file) => file === "package.json" || file.endsWith("/package.json"));
+function packageFiles(dir: string, io: EntryIo): string[] {
+  return io.listFiles(dir).filter((file) => file === "package.json" || file.endsWith("/package.json"));
+}
+
+interface ProjectOfOptions {
+  folder: string;
+  top: string;
+  isFile: (path: string) => boolean;
 }
 
 /** The nearest tsconfig.json from `folder` upward, stopping at `top`, which must hold one (the plugin applies only then). */
-function projectOf(options: { folder: string; top: string }): string {
-  const { top } = options;
+function projectOf(options: ProjectOfOptions): string {
+  const { top, isFile } = options;
   let folder = options.folder;
-  while (!existsSync(join(folder, "tsconfig.json")) && folder !== top) folder = dirname(folder);
+  while (!isFile(join(folder, "tsconfig.json")) && folder !== top) folder = dirname(folder);
   return join(folder, "tsconfig.json");
+}
+
+interface SourceForOptions {
+  dir: string;
+  folder: string; // the package folder, relative to dir
+  io: EntryIo;
+}
+
+/** The first target of an entry that has a TypeScript source, relative to the package folder. */
+function sourceFor(entry: PackageEntry, options: SourceForOptions): string | undefined {
+  const { dir, folder, io } = options;
+  for (const target of entry.targets) {
+    const source = sourceOf(target, { isFile: (path) => io.isFile(join(dir, folder, path)) });
+    if (source !== undefined) return source;
+  }
+  return undefined;
 }
 
 interface EntryPlan {
   jobs: EntryJob[];
-  files: Map<string, string>; // job id -> source path relative to `dir`
+  files: Map<string, string>; // entry id -> source path relative to dir
   skipped: SkippedEntry[];
 }
 
+interface PlanEntriesOptions {
+  dir: string;
+  io: EntryIo;
+}
+
 /** The package entry points under `dir`: one job per entry with a TypeScript source, the rest skipped with a reason. */
-function planEntries(dir: string): EntryPlan {
+function planEntries(options: PlanEntriesOptions): EntryPlan {
+  const { dir, io } = options;
   const plan: EntryPlan = { jobs: [], files: new Map(), skipped: [] };
-  for (const manifest of packageFiles(dir)) {
-    const pkg: PackageJson = JSON.parse(readFileSync(join(dir, manifest), "utf8"));
-    if (typeof pkg.name !== "string") continue;
+  for (const manifest of packageFiles(dir, io)) {
+    const pkg = parsePackageJson(io.readManifest(join(dir, manifest)));
+    if (pkg === undefined || typeof pkg.name !== "string") continue;
     const folder = posix.dirname(manifest);
-    const isFile = (path: string) => statSync(join(dir, folder, path), { throwIfNoEntry: false })?.isFile() ?? false;
-    const config = projectOf({ folder: join(dir, folder), top: dir });
+    const project = projectOf({ folder: join(dir, folder), top: dir, isFile: io.isFile });
     for (const entry of entriesOf(pkg)) {
       if (entry.pattern) {
         plan.skipped.push({ id: entry.id, reason: "pattern" });
         continue;
       }
-      const source = entry.targets.map((target) => sourceOf(target, { isFile })).find((found) => found !== undefined);
+      const source = sourceFor(entry, { dir, folder, io });
       if (source === undefined) {
         plan.skipped.push({ id: entry.id, reason: "no TypeScript source" });
         continue;
       }
       const relativeSource = posix.join(folder, source);
       plan.files.set(entry.id, relativeSource);
-      plan.jobs.push({ id: entry.id, file: join(dir, relativeSource), config });
+      plan.jobs.push({ id: entry.id, file: join(dir, relativeSource), config: project });
     }
   }
   return plan;
 }
 
+/** The child's results by job id; a child that did not exit 0 with JSON on stdout gives none. */
+function childResults(child: SpawnSyncReturns<string>): Map<string, ChildResult> {
+  const results = new Map<string, ChildResult>();
+  if (child.error || child.status !== 0 || child.signal !== null) return results;
+  let parsed: ChildResult[];
+  try {
+    parsed = JSON.parse(child.stdout);
+  } catch {
+    return results;
+  }
+  for (const result of parsed) results.set(result.id, result);
+  return results;
+}
+
+interface ReadEntriesOptions {
+  dir: string;
+  io: EntryIo;
+}
+
+interface ReadEntriesResult {
+  entries: EntryExports[];
+  skippedEntries: SkippedEntry[];
+}
+
 /** The exports of each planned entry, from one compiler child; a child that crashes or times out skips them all. */
-function readEntries(dir: string): { entries: EntryExports[]; skippedEntries: SkippedEntry[] } {
-  const plan = planEntries(dir);
+function readEntries(options: ReadEntriesOptions): ReadEntriesResult {
+  const { dir, io } = options;
+  const plan = planEntries({ dir, io });
   const skippedEntries = plan.skipped;
   if (plan.jobs.length === 0) return { entries: [], skippedEntries };
   const input: ChildInput = { top: dir, entries: plan.jobs };
-  const ext = extname(fileURLToPath(import.meta.url));
-  const child = spawnSync(process.execPath, [fileURLToPath(new URL(`./compiler-child${ext}`, import.meta.url))], {
-    input: JSON.stringify(input), encoding: "utf8", maxBuffer: 1 << 28, timeout: config.tscTimeoutMs, killSignal: "SIGKILL",
-  });
-  const results = childResults(child);
+  const results = childResults(io.runChild(JSON.stringify(input)));
   const entries: EntryExports[] = [];
-  for (const job of plan.jobs) {
-    const result = results.get(job.id);
-    const file = plan.files.get(job.id) ?? job.file;
-    if (result === undefined || "reason" in result) {
-      skippedEntries.push({ id: job.id, reason: result?.reason ?? "compiler API failed" });
+  for (const [id, file] of plan.files) {
+    const result = results.get(id);
+    if (result === undefined) {
+      skippedEntries.push({ id, reason: "compiler API failed" });
+    } else if ("reason" in result) {
+      skippedEntries.push({ id, reason: result.reason });
     } else {
-      entries.push({ id: job.id, file, names: result.names });
+      entries.push({ id, file, names: result.names });
     }
   }
   return { entries, skippedEntries };
-}
-
-/** The child's results by job id; a child that did not exit 0 with JSON on stdout gives none. */
-function childResults(child: SpawnSyncReturnsOf): Map<string, ChildResult> {
-  const results = new Map<string, ChildResult>();
-  if (child.error || child.status !== 0 || child.signal !== null) return results;
-  const parsed: ChildResult[] = JSON.parse(child.stdout);
-  for (const result of parsed) results.set(result.id, result);
-  return results;
 }
 
 export const typescript: Plugin = {
@@ -318,7 +397,7 @@ export const typescript: Plugin = {
       for (const entry of await dtsApi({ file: f, text: readFileSync(f, "utf8") })) api.push({ file, ...entry });
     }
     const reported = dropDeclarationErrors({ diags, declares: declares({ dir }) });
-    const { entries, skippedEntries } = readEntries(dir);
+    const { entries, skippedEntries } = readEntries({ dir, io: unsafeEntryIo });
     return { plugin: "tsc", api, diags: reported, ms: Date.now() - t0, entries, skippedEntries };
   },
 };

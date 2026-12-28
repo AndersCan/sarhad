@@ -4,7 +4,8 @@
  */
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
-import { API, type Checker, type Project, type Snapshot, type SourceFile, SymbolFlags } from "typescript/unstable/sync";
+import type { SourceFile } from "typescript/unstable/ast";
+import { API, type Checker, type Project, type Snapshot, SymbolFlags } from "typescript/unstable/sync";
 
 /** One entry to read: its source file and the tsconfig.json whose program holds it, both absolute. */
 export interface EntryJob {
