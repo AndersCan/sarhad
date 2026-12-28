@@ -6,12 +6,12 @@ import { dirname, extname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "../config.ts";
 import { extract } from "../entities.ts";
+import { gitFields } from "../git.ts";
 import type { Channel } from "../lsp/session.ts";
-import type { ApiEntry, Diag, EntryExports, Plugin, SkippedEntry } from "./types.ts";
+import type { ChildInput, ChildResult, EntryJob } from "./compiler-child.ts";
 import { entriesOf, type PackageEntry, sourceOf } from "./entries.ts";
 import { parsePackageJson } from "./parse-package-json.ts";
-import { gitFields } from "../git.ts";
-import type { ChildInput, ChildResult, EntryJob } from "./compiler-child.ts";
+import type { ApiEntry, Diag, EntryExports, Plugin, SkippedEntry } from "./types.ts";
 
 function walk(d: string, out: string[] = []) {
   if (existsSync(d)) for (const e of readdirSync(d, { withFileTypes: true })) {
