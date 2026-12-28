@@ -331,18 +331,18 @@ function childResults(child: SpawnSyncReturns<string>): Map<string, ChildResult>
   return results;
 }
 
-interface ReadEntriesOptions {
+export interface ReadEntriesOptions {
   dir: string;
   io: EntryIo;
 }
 
-interface ReadEntriesResult {
+export interface ReadEntriesResult {
   entries: EntryExports[];
   skippedEntries: SkippedEntry[];
 }
 
 /** The exports of each planned entry, from one compiler child; a child that crashes or times out skips them all. */
-function readEntries(options: ReadEntriesOptions): ReadEntriesResult {
+export function readEntries(options: ReadEntriesOptions): ReadEntriesResult {
   const { dir, io } = options;
   const plan = planEntries({ dir, io });
   const skippedEntries = plan.skipped;
