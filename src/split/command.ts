@@ -53,10 +53,10 @@ function compilePaths(globs: string[]): { ok: true; patterns: RegExp[] } | { ok:
   return { ok: true, patterns };
 }
 
-/** Each `--path` glob with a leading `**\/`, for those that do not start with one: the same glob at any depth. */
+/** Each `--path` glob at any depth, for those that do not start with `**` already: without its leading slash, which no path has, and with a leading `**\/`. */
 function deeperGlobs(globs: string[]): string[] {
-  const shallow = globs.filter((glob) => !glob.startsWith("**"));
-  return shallow.map((glob) => `**/${glob}`);
+  const shallow = globs.filter((glob) => !glob.startsWith("**")).map((glob) => glob.replace(/^\//, ""));
+  return shallow.map((glob) => (glob.startsWith("**") ? glob : `**/${glob}`));
 }
 
 function loadPolicy(file: string | undefined): { ok: true; policy: TierPolicy } | { ok: false; message: string } {
