@@ -67,6 +67,8 @@ const REVIEWS: Record<string, { globs: string[]; ending: string }> = {
   "two globs, of which one matches nowhere": { globs: ["*.py", "*.ts"], ending: `; ${HINT} '**/*.ts'` },
   "a glob that matches nowhere": { globs: ["*.py"], ending: "" },
   "a glob that matches only files without changes": { globs: ["stub.ts"], ending: "" },
+  "a glob with a leading slash": { globs: ["/src/*.ts"], ending: `; ${HINT} '**/src/*.ts'` },
+  "a leading slash before **/": { globs: ["/**/util.ts"], ending: `; ${HINT} '**/util.ts'` },
   "a glob that starts with **/": { globs: ["**/*.py"], ending: "" },
 };
 
